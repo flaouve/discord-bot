@@ -13,7 +13,7 @@
 - **Database:** `modernc.org/sqlite` (pure Go, CGO-free) via `database/sql` with `PRAGMA foreign_keys = ON` and `PRAGMA journal_mode = WAL` (or in-memory `:memory:` for tests).
 - **Logging:** Standard library `log/slog` structured JSON/text logging; no third-party logger.
 - **Testability:** All Discord API interactions in handlers/services go through an `internal/bot.DiscordClient` interface so all business logic and handlers are unit-tested without a live Discord connection.
-- **Configuration:** Environment variables only (`DISCORD_TOKEN` required, `DISCORD_GUILD_ID` optional for dev command scoping, `DB_PATH` default `./alpha.db`).
+- **Configuration:** Environment variables only (`DISCORD_TOKEN` required, `BOT_NAME` default `Alpha`, `DB_PATH` default `./alpha.db`). Slash commands are registered globally without requiring a guild ID in `.env`.
 
 ## Architecture
 - `internal/config`: Loads and validates environment variables.
@@ -21,6 +21,7 @@
 - `internal/bot`: Defines `DiscordClient` interface, `SessionAdapter` for `*discordgo.Session`, and `Router` for dispatching slash commands, button/select component interactions, and guild member join events with permission checks.
 - `internal/moderation`: Moderation commands (`/ban`, `/kick`, `/timeout`, `/warn`, `/warnings`, `/modlog`) and audit-log embed dispatch.
 - `internal/onboarding`: Welcome message + autorole on `GuildMemberAdd`, `/welcome`, `/autorole`, and button-based `/rolemenu`.
+- `internal/setup`: `/setup` one-shot server configuration and `/settings` (`view`, `set`, `profile`) for post-setup updates and per-guild bot nickname.
 
 ## Feature Specifications
 

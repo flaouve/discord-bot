@@ -13,7 +13,8 @@ var schemaStatements = []string{
 		modlog_channel_id TEXT NOT NULL DEFAULT '',
 		welcome_channel_id TEXT NOT NULL DEFAULT '',
 		welcome_message TEXT NOT NULL DEFAULT '',
-		autorole_id TEXT NOT NULL DEFAULT ''
+		autorole_id TEXT NOT NULL DEFAULT '',
+		bot_nickname TEXT NOT NULL DEFAULT ''
 	);`,
 	`CREATE TABLE IF NOT EXISTS warnings (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,5 +38,40 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		}
 	}
 
+	if err := ensureColumn(ctx, db, "guild_settings", "bot_nickname", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+
 	return nil
+}
+
+func ensureColumn(ctx context.Context, db *sql.DB, table, column, def string) error {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s;", table, column, def))
+	return err
 }

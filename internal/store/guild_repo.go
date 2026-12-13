@@ -14,6 +14,7 @@ type GuildSettings struct {
 	WelcomeChannelID string
 	WelcomeMessage   string
 	AutoroleID       string
+	BotNickname      string
 }
 
 // GuildRepo persists and retrieves GuildSettings in SQLite.
@@ -37,7 +38,7 @@ func (r *GuildRepo) Get(ctx context.Context, guildID string) (GuildSettings, err
 	}
 
 	const query = `
-		SELECT guild_id, modlog_channel_id, welcome_channel_id, welcome_message, autorole_id
+		SELECT guild_id, modlog_channel_id, welcome_channel_id, welcome_message, autorole_id, bot_nickname
 		FROM guild_settings
 		WHERE guild_id = ?
 	`
@@ -49,6 +50,7 @@ func (r *GuildRepo) Get(ctx context.Context, guildID string) (GuildSettings, err
 		&s.WelcomeChannelID,
 		&s.WelcomeMessage,
 		&s.AutoroleID,
+		&s.BotNickname,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GuildSettings{GuildID: guildID}, nil
@@ -75,13 +77,15 @@ func (r *GuildRepo) Upsert(ctx context.Context, s GuildSettings) error {
 			modlog_channel_id,
 			welcome_channel_id,
 			welcome_message,
-			autorole_id
-		) VALUES (?, ?, ?, ?, ?)
+			autorole_id,
+			bot_nickname
+		) VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(guild_id) DO UPDATE SET
 			modlog_channel_id = excluded.modlog_channel_id,
 			welcome_channel_id = excluded.welcome_channel_id,
 			welcome_message = excluded.welcome_message,
-			autorole_id = excluded.autorole_id
+			autorole_id = excluded.autorole_id,
+			bot_nickname = excluded.bot_nickname
 	`
 
 	_, err := r.db.ExecContext(
@@ -92,6 +96,7 @@ func (r *GuildRepo) Upsert(ctx context.Context, s GuildSettings) error {
 		s.WelcomeChannelID,
 		s.WelcomeMessage,
 		s.AutoroleID,
+		s.BotNickname,
 	)
 	if err != nil {
 		return fmt.Errorf("guild repo upsert: %w", err)

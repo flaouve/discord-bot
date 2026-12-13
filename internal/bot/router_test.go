@@ -66,6 +66,10 @@ func (f *fakeClient) MemberHasRole(string, string, string) (bool, error) {
 	return false, nil
 }
 
+func (f *fakeClient) GuildMemberNickname(string, string, string) error {
+	return nil
+}
+
 func newTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }

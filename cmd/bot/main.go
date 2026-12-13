@@ -12,6 +12,7 @@ import (
 	"alpha-bot/internal/config"
 	"alpha-bot/internal/moderation"
 	"alpha-bot/internal/onboarding"
+	"alpha-bot/internal/setup"
 	"alpha-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
@@ -55,6 +56,7 @@ func run(logger *slog.Logger) error {
 	router := bot.NewRouter(logger)
 	moderation.Register(router, guilds, warnings)
 	onboarding.Register(router, guilds)
+	setup.Register(router, guilds, cfg.BotName)
 
 	token := cfg.Token
 	if !strings.HasPrefix(token, "Bot ") {
@@ -85,11 +87,15 @@ func run(logger *slog.Logger) error {
 		}
 	}()
 
-	if _, err := session.ApplicationCommandBulkOverwrite(session.State.User.ID, cfg.GuildID, router.Commands()); err != nil {
+	if _, err := session.ApplicationCommandBulkOverwrite(session.State.User.ID, "", router.Commands()); err != nil {
 		return err
 	}
 
-	logger.Info("alpha bot is running", "bot_user_id", session.State.User.ID, "guild_scope", cfg.GuildID)
+	if err := session.UpdateGameStatus(0, cfg.BotName); err != nil {
+		logger.Warn("failed to set bot status", "error", err)
+	}
+
+	logger.Info("bot is running", "bot_name", cfg.BotName, "bot_user_id", session.State.User.ID)
 
 	<-ctx.Done()
 	logger.Info("shutdown signal received")

@@ -5,12 +5,15 @@ import (
 	"os"
 )
 
-const defaultDBPath = "./alpha.db"
+const (
+	defaultBotName = "Alpha"
+	defaultDBPath  = "./alpha.db"
+)
 
 // Config holds runtime configuration loaded from environment variables.
 type Config struct {
 	Token   string
-	GuildID string
+	BotName string
 	DBPath  string
 }
 
@@ -21,6 +24,11 @@ func Load() (Config, error) {
 		return Config{}, errors.New("DISCORD_TOKEN is required")
 	}
 
+	botName := os.Getenv("BOT_NAME")
+	if botName == "" {
+		botName = defaultBotName
+	}
+
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
 		dbPath = defaultDBPath
@@ -28,7 +36,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Token:   token,
-		GuildID: os.Getenv("DISCORD_GUILD_ID"),
+		BotName: botName,
 		DBPath:  dbPath,
 	}, nil
 }

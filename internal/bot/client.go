@@ -21,6 +21,7 @@ type DiscordClient interface {
 	GuildMemberRoleAdd(guildID, userID, roleID string) error
 	GuildMemberRoleRemove(guildID, userID, roleID string) error
 	MemberHasRole(guildID, userID, roleID string) (bool, error)
+	GuildMemberNickname(guildID, userID, nickname string) error
 }
 
 // SessionAdapter implements DiscordClient over a live *discordgo.Session.
@@ -134,4 +135,12 @@ func (a *SessionAdapter) MemberHasRole(guildID, userID, roleID string) (bool, er
 		return false, nil
 	}
 	return slices.Contains(member.Roles, roleID), nil
+}
+
+// GuildMemberNickname sets or clears a member's nickname in guildID (use "@me" for the bot itself).
+func (a *SessionAdapter) GuildMemberNickname(guildID, userID, nickname string) error {
+	if a == nil || a.Session == nil {
+		return errNilSession
+	}
+	return a.Session.GuildMemberNickname(guildID, userID, nickname)
 }

@@ -127,6 +127,10 @@ func (f *fakeClient) MemberHasRole(guildID, userID, roleID string) (bool, error)
 	return f.memberRoles[guildID+":"+userID+":"+roleID], nil
 }
 
+func (f *fakeClient) GuildMemberNickname(string, string, string) error {
+	return nil
+}
+
 func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *fakeClient) {
 	t.Helper()
 

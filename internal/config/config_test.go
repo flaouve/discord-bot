@@ -12,28 +12,28 @@ func TestLoadRequiresToken(t *testing.T) {
 
 func TestLoadDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("DISCORD_TOKEN", "tok-123")
-	t.Setenv("DISCORD_GUILD_ID", "guild-456")
+	t.Setenv("BOT_NAME", "")
 	t.Setenv("DB_PATH", "")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Token != "tok-123" || cfg.GuildID != "guild-456" || cfg.DBPath != "./alpha.db" {
+	if cfg.Token != "tok-123" || cfg.BotName != "Alpha" || cfg.DBPath != "./alpha.db" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }
 
-func TestLoadCustomDBPath(t *testing.T) {
+func TestLoadCustomBotNameAndDBPath(t *testing.T) {
 	t.Setenv("DISCORD_TOKEN", "tok-123")
-	t.Setenv("DISCORD_GUILD_ID", "")
+	t.Setenv("BOT_NAME", "Atlas")
 	t.Setenv("DB_PATH", "/tmp/custom.db")
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Token != "tok-123" || cfg.GuildID != "" || cfg.DBPath != "/tmp/custom.db" {
+	if cfg.BotName != "Atlas" || cfg.DBPath != "/tmp/custom.db" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

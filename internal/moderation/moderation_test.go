@@ -114,6 +114,10 @@ func (f *fakeClient) MemberHasRole(string, string, string) (bool, error) {
 	return false, nil
 }
 
+func (f *fakeClient) GuildMemberNickname(string, string, string) error {
+	return nil
+}
+
 func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *store.WarningRepo, *fakeClient) {
 	t.Helper()
 	db, err := store.Open(":memory:")
