@@ -85,8 +85,41 @@ func TestRulesViewAllowedForEveryone(t *testing.T) {
 
 	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "view"))
 
-	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "**43.** test43") {
-		t.Fatalf("expected rules list preserving #43 without markdown list renumbering, got %+v", client.responses)
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 embed response, got %+v", client.responses)
+	}
+	resp := client.responses[0].Data
+	if resp.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral by default, got flags=%d", resp.Flags)
+	}
+	if resp.Embeds[0].Title != "Server Rules" || !strings.Contains(resp.Embeds[0].Description, "**43.** test43") {
+		t.Fatalf("expected rules embed preserving #43, got %+v", resp.Embeds[0])
+	}
+}
+
+func TestRulesViewSpecificNumberPublicAndMissing(t *testing.T) {
+	router, repo, client := setupTestEnv(t)
+	_, _ = repo.Set(context.Background(), "guild-1", 43, "test43")
+
+	// Specific existing rule with public=true
+	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "view",
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(43)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "public", Type: discordgo.ApplicationCommandOptionBoolean, Value: true},
+	))
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 embed response, got %+v", client.responses)
+	}
+	pub := client.responses[0].Data
+	if pub.Flags != 0 || pub.Embeds[0].Title != "Rule #43" || pub.Embeds[0].Description != "test43" {
+		t.Fatalf("unexpected public rule embed: %+v", pub)
+	}
+
+	// Non-existent rule number
+	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "view",
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(999)},
+	))
+	if len(client.responses) != 2 || !strings.Contains(client.responses[1].Data.Content, "Rule #999 does not exist.") {
+		t.Fatalf("expected missing rule error, got %+v", client.responses[1])
 	}
 }
 

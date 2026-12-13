@@ -35,7 +35,7 @@ func (s *Service) HandleRules(ctx context.Context, client bot.DiscordClient, i *
 	sub := subs[0]
 	switch sub.Name {
 	case "view":
-		s.viewRules(ctx, client, i)
+		s.viewRules(ctx, client, i, optionMap(sub.Options))
 	case "add":
 		if !bot.HasPermission(i.Member, discordgo.PermissionManageGuild) {
 			bot.ReplyEphemeral(client, i.Interaction, "You do not have permission to manage server rules.")
@@ -53,7 +53,35 @@ func (s *Service) HandleRules(ctx context.Context, client bot.DiscordClient, i *
 	}
 }
 
-func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
+func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {
+	isPublic := boolOption(opts, "public")
+	var flags discordgo.MessageFlags
+	if !isPublic {
+		flags = discordgo.MessageFlagsEphemeral
+	}
+
+	if num, hasNum := intOption(opts, "number"); hasNum {
+		if num < 1 {
+			bot.ReplyEphemeral(client, i.Interaction, "Rule number must be at least 1.")
+			return
+		}
+		rule, err := s.rules.Get(ctx, i.GuildID, num)
+		if errors.Is(err, store.ErrRuleNotFound) {
+			bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Rule #%d does not exist.", num))
+			return
+		}
+		if err != nil {
+			bot.ReplyEphemeral(client, i.Interaction, "Failed to load rule.")
+			return
+		}
+		replyEmbed(client, i.Interaction, &discordgo.MessageEmbed{
+			Title:       fmt.Sprintf("Rule #%d", rule.Number),
+			Description: rule.Text,
+			Color:       0x5865F2,
+		}, flags)
+		return
+	}
+
 	list, err := s.rules.List(ctx, i.GuildID)
 	if err != nil {
 		bot.ReplyEphemeral(client, i.Interaction, "Failed to load server rules.")
@@ -65,11 +93,14 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 	}
 
 	var b strings.Builder
-	b.WriteString("**Server Rules**\n")
 	for _, r := range list {
 		fmt.Fprintf(&b, "**%d.** %s\n", r.Number, r.Text)
 	}
-	bot.ReplyEphemeral(client, i.Interaction, strings.TrimSpace(b.String()))
+	replyEmbed(client, i.Interaction, &discordgo.MessageEmbed{
+		Title:       "Server Rules",
+		Description: strings.TrimSpace(b.String()),
+		Color:       0x5865F2,
+	}, flags)
 }
 
 func (s *Service) addRule(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {
@@ -139,6 +170,28 @@ func stringOption(opts map[string]*discordgo.ApplicationCommandInteractionDataOp
 	}
 	v, ok := opt.Value.(string)
 	return v, ok
+}
+
+func boolOption(opts map[string]*discordgo.ApplicationCommandInteractionDataOption, name string) bool {
+	opt, ok := opts[name]
+	if !ok || opt == nil {
+		return false
+	}
+	v, ok := opt.Value.(bool)
+	return ok && v
+}
+
+func replyEmbed(client bot.DiscordClient, i *discordgo.Interaction, embed *discordgo.MessageEmbed, flags discordgo.MessageFlags) {
+	if client == nil || i == nil || embed == nil {
+		return
+	}
+	_ = client.InteractionRespond(i, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Data: &discordgo.InteractionResponseData{
+			Embeds: []*discordgo.MessageEmbed{embed},
+			Flags:  flags,
+		},
+	})
 }
 
 func intOption(opts map[string]*discordgo.ApplicationCommandInteractionDataOption, name string) (int, bool) {

@@ -20,7 +20,20 @@ func Register(r *bot.Router, rules *store.RuleRepo) {
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
 				Name:        "view",
-				Description: "View all server rules",
+				Description: "View server rules (all or a specific rule number)",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionInteger,
+						Name:        "number",
+						Description: "Specific rule number to view",
+						MinValue:    &minRule,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "public",
+						Description: "Show publicly in the channel (default: false, only visible to you)",
+					},
+				},
 			},
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
