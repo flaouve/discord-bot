@@ -67,7 +67,7 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 	var b strings.Builder
 	b.WriteString("**Server Rules**\n")
 	for _, r := range list {
-		fmt.Fprintf(&b, "%d. %s\n", r.Number, r.Text)
+		fmt.Fprintf(&b, "**%d.** %s\n", r.Number, r.Text)
 	}
 	bot.ReplyEphemeral(client, i.Interaction, strings.TrimSpace(b.String()))
 }

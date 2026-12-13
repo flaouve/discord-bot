@@ -80,12 +80,13 @@ func rulesInteraction(perms int64, sub string, opts ...*discordgo.ApplicationCom
 
 func TestRulesViewAllowedForEveryone(t *testing.T) {
 	router, repo, client := setupTestEnv(t)
-	_, _ = repo.AddAuto(context.Background(), "guild-1", "No spam")
+	_, _ = repo.Set(context.Background(), "guild-1", 2, "No spam")
+	_, _ = repo.Set(context.Background(), "guild-1", 43, "test43")
 
 	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "view"))
 
-	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "1. No spam") {
-		t.Fatalf("expected rules list for regular user, got %+v", client.responses)
+	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "**43.** test43") {
+		t.Fatalf("expected rules list preserving #43 without markdown list renumbering, got %+v", client.responses)
 	}
 }
 
