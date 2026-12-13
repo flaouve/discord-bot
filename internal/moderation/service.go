@@ -29,56 +29,64 @@ var (
 type Service struct {
 	guilds   *store.GuildRepo
 	warnings *store.WarningRepo
+	rules    *store.RuleRepo
 	logger   *slog.Logger
 }
 
 // NewService creates a moderation Service using the given repositories and logger.
-func NewService(guilds *store.GuildRepo, warnings *store.WarningRepo, logger *slog.Logger) *Service {
+func NewService(guilds *store.GuildRepo, warnings *store.WarningRepo, rules *store.RuleRepo, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Service{
 		guilds:   guilds,
 		warnings: warnings,
+		rules:    rules,
 		logger:   logger,
 	}
 }
 
 // Ban bans targetID from guildID, logs to the modlog channel if configured, and returns a user-facing message.
-func (s *Service) Ban(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, reason string, deleteDays int) (string, error) {
+func (s *Service) Ban(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID string, ruleNumber int, reason string, deleteDays int) (string, error) {
 	if err := validateTarget(client, modID, targetID); err != nil {
+		return "", err
+	}
+	fullReason, err := s.resolveRuleReason(ctx, guildID, ruleNumber, reason)
+	if err != nil {
 		return "", err
 	}
 	if deleteDays < 0 || deleteDays > 7 {
 		deleteDays = 0
 	}
-	reason = normalizeReason(reason)
 
-	if err := client.GuildBanCreateWithReason(guildID, targetID, reason, deleteDays); err != nil {
+	if err := client.GuildBanCreateWithReason(guildID, targetID, fullReason, deleteDays); err != nil {
 		return "", fmt.Errorf("failed to ban user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Ban", targetID, modID, reason, "")
-	return fmt.Sprintf("Banned <@%s>. Reason: %s", targetID, reason), nil
+	s.logModAction(ctx, client, guildID, "Ban", targetID, modID, fullReason, "")
+	return fmt.Sprintf("Banned <@%s>. Reason: %s", targetID, fullReason), nil
 }
 
 // Kick kicks targetID from guildID, logs to the modlog channel if configured, and returns a user-facing message.
-func (s *Service) Kick(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, reason string) (string, error) {
+func (s *Service) Kick(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID string, ruleNumber int, reason string) (string, error) {
 	if err := validateTarget(client, modID, targetID); err != nil {
 		return "", err
 	}
-	reason = normalizeReason(reason)
+	fullReason, err := s.resolveRuleReason(ctx, guildID, ruleNumber, reason)
+	if err != nil {
+		return "", err
+	}
 
-	if err := client.GuildMemberDeleteWithReason(guildID, targetID, reason); err != nil {
+	if err := client.GuildMemberDeleteWithReason(guildID, targetID, fullReason); err != nil {
 		return "", fmt.Errorf("failed to kick user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Kick", targetID, modID, reason, "")
-	return fmt.Sprintf("Kicked <@%s>. Reason: %s", targetID, reason), nil
+	s.logModAction(ctx, client, guildID, "Kick", targetID, modID, fullReason, "")
+	return fmt.Sprintf("Kicked <@%s>. Reason: %s", targetID, fullReason), nil
 }
 
 // Timeout times out targetID for durationStr, logs to the modlog channel if configured, and returns a user-facing message.
-func (s *Service) Timeout(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, durationStr, reason string) (string, error) {
+func (s *Service) Timeout(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, durationStr string, ruleNumber int, reason string) (string, error) {
 	if err := validateTarget(client, modID, targetID); err != nil {
 		return "", err
 	}
@@ -86,31 +94,37 @@ func (s *Service) Timeout(ctx context.Context, client bot.DiscordClient, guildID
 	if err != nil {
 		return "", err
 	}
-	reason = normalizeReason(reason)
+	fullReason, err := s.resolveRuleReason(ctx, guildID, ruleNumber, reason)
+	if err != nil {
+		return "", err
+	}
 
 	until := time.Now().Add(d)
 	if err := client.GuildMemberTimeout(guildID, targetID, &until); err != nil {
 		return "", fmt.Errorf("failed to timeout user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Timeout", targetID, modID, reason, d.String())
-	return fmt.Sprintf("Timed out <@%s> for %s. Reason: %s", targetID, d, reason), nil
+	s.logModAction(ctx, client, guildID, "Timeout", targetID, modID, fullReason, d.String())
+	return fmt.Sprintf("Timed out <@%s> for %s. Reason: %s", targetID, d, fullReason), nil
 }
 
 // Warn persists a warning for targetID, logs to the modlog channel if configured, and returns a user-facing message.
-func (s *Service) Warn(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, reason string) (string, error) {
+func (s *Service) Warn(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID string, ruleNumber int, reason string) (string, error) {
 	if err := validateTarget(client, modID, targetID); err != nil {
 		return "", err
 	}
-	reason = normalizeReason(reason)
+	fullReason, err := s.resolveRuleReason(ctx, guildID, ruleNumber, reason)
+	if err != nil {
+		return "", err
+	}
 
-	id, err := s.warnings.Add(ctx, guildID, targetID, modID, reason)
+	id, err := s.warnings.Add(ctx, guildID, targetID, modID, fullReason)
 	if err != nil {
 		return "", fmt.Errorf("failed to record warning: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Warn", targetID, modID, reason, fmt.Sprintf("#%d", id))
-	return fmt.Sprintf("Warned <@%s> (Warning #%d). Reason: %s", targetID, id, reason), nil
+	s.logModAction(ctx, client, guildID, "Warn", targetID, modID, fullReason, fmt.Sprintf("#%d", id))
+	return fmt.Sprintf("Warned <@%s> (Warning #%d). Reason: %s", targetID, id, fullReason), nil
 }
 
 // ListWarnings formats up to the 10 most recent warnings for targetID in guildID.
@@ -198,6 +212,28 @@ func validateTarget(client bot.DiscordClient, invokerID, targetID string) error 
 		return errSelfOrBotTarget
 	}
 	return nil
+}
+
+func (s *Service) resolveRuleReason(ctx context.Context, guildID string, ruleNumber int, customReason string) (string, error) {
+	if ruleNumber < 1 {
+		return "", errors.New("rule_number is required and must be >= 1")
+	}
+	if s.rules == nil {
+		return "", errors.New("rules repository is not configured")
+	}
+	rule, err := s.rules.Get(ctx, guildID, ruleNumber)
+	if errors.Is(err, store.ErrRuleNotFound) {
+		return "", fmt.Errorf("rule #%d does not exist; use /rules view to see available rules or /rules add to create one", ruleNumber)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to verify rule #%d: %w", ruleNumber, err)
+	}
+
+	custom := strings.TrimSpace(customReason)
+	if custom == "" {
+		return fmt.Sprintf("Rule #%d: %s", rule.Number, rule.Text), nil
+	}
+	return fmt.Sprintf("Rule #%d (%s): %s", rule.Number, rule.Text, custom), nil
 }
 
 func normalizeReason(reason string) string {

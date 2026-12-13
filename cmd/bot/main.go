@@ -12,6 +12,7 @@ import (
 	"alpha-bot/internal/config"
 	"alpha-bot/internal/moderation"
 	"alpha-bot/internal/onboarding"
+	"alpha-bot/internal/rules"
 	"alpha-bot/internal/setup"
 	"alpha-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
@@ -52,11 +53,13 @@ func run(logger *slog.Logger) error {
 
 	guilds := store.NewGuildRepo(db)
 	warnings := store.NewWarningRepo(db)
+	ruleRepo := store.NewRuleRepo(db)
 
 	router := bot.NewRouter(logger)
-	moderation.Register(router, guilds, warnings)
+	moderation.Register(router, guilds, warnings, ruleRepo)
 	onboarding.Register(router, guilds)
 	setup.Register(router, guilds, cfg.BotName)
+	rules.Register(router, ruleRepo)
 
 	token := cfg.Token
 	if !strings.HasPrefix(token, "Bot ") {

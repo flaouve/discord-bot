@@ -267,3 +267,43 @@ func TestWarningRepoAddAndList(t *testing.T) {
 		t.Fatalf("expected 0 warnings for unknown user, got %d", len(empty))
 	}
 }
+
+func TestRuleRepoLifecycleAndGaps(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewRuleRepo(db)
+	ctx := context.Background()
+
+	r1, err := repo.AddAuto(ctx, "guild-1", "No spam")
+	if err != nil || r1.Number != 1 {
+		t.Fatalf("expected rule #1, got %+v, err=%v", r1, err)
+	}
+	r2, err := repo.AddAuto(ctx, "guild-1", "Be respectful")
+	if err != nil || r2.Number != 2 {
+		t.Fatalf("expected rule #2, got %+v, err=%v", r2, err)
+	}
+
+	// Remove rule 1; gap #1 stays empty on next AddAuto.
+	if err := repo.Remove(ctx, "guild-1", 1); err != nil {
+		t.Fatalf("Remove #1 failed: %v", err)
+	}
+	r3, err := repo.AddAuto(ctx, "guild-1", "No NSFW")
+	if err != nil || r3.Number != 3 {
+		t.Fatalf("expected rule #3 (leaving #1 empty), got %+v, err=%v", r3, err)
+	}
+
+	// Set explicitly fills #1 or overwrites #2.
+	if _, err := repo.Set(ctx, "guild-1", 1, "No advertising"); err != nil {
+		t.Fatalf("Set #1 failed: %v", err)
+	}
+	if _, err := repo.Set(ctx, "guild-1", 2, "Be kind"); err != nil {
+		t.Fatalf("Set #2 overwrite failed: %v", err)
+	}
+
+	all, err := repo.List(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if len(all) != 3 || all[0].Number != 1 || all[0].Text != "No advertising" || all[1].Text != "Be kind" || all[2].Number != 3 {
+		t.Fatalf("unexpected rules list: %+v", all)
+	}
+}

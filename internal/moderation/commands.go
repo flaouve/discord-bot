@@ -10,17 +10,18 @@ import (
 )
 
 // Register registers all moderation slash commands (/ban, /kick, /timeout, /warn, /warnings, /modlog) on r.
-func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRepo) {
+func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRepo, rules *store.RuleRepo) {
 	if r == nil {
 		return
 	}
 
-	svc := NewService(guilds, warnings, slog.Default())
+	svc := NewService(guilds, warnings, rules, slog.Default())
 	banPerms := int64(discordgo.PermissionBanMembers)
 	kickPerms := int64(discordgo.PermissionKickMembers)
 	modPerms := int64(discordgo.PermissionModerateMembers)
 	managePerms := int64(discordgo.PermissionManageGuild)
 	minDeleteDays := float64(0)
+	minRuleNum := float64(1)
 
 	r.RegisterCommand(
 		&discordgo.ApplicationCommand{
@@ -35,9 +36,16 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 					Required:    true,
 				},
 				{
+					Type:        discordgo.ApplicationCommandOptionInteger,
+					Name:        "rule_number",
+					Description: "Server rule number violated (from /rules)",
+					Required:    true,
+					MinValue:    &minRuleNum,
+				},
+				{
 					Type:        discordgo.ApplicationCommandOptionString,
 					Name:        "reason",
-					Description: "Reason for the ban",
+					Description: "Additional reason for the ban",
 					Required:    false,
 				},
 				{
@@ -59,6 +67,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				i.GuildID,
 				invokerID(i),
 				stringOption(opts, "user"),
+				intOption(opts, "rule_number"),
 				stringOption(opts, "reason"),
 				intOption(opts, "delete_days"),
 			)
@@ -79,9 +88,16 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 					Required:    true,
 				},
 				{
+					Type:        discordgo.ApplicationCommandOptionInteger,
+					Name:        "rule_number",
+					Description: "Server rule number violated (from /rules)",
+					Required:    true,
+					MinValue:    &minRuleNum,
+				},
+				{
 					Type:        discordgo.ApplicationCommandOptionString,
 					Name:        "reason",
-					Description: "Reason for the kick",
+					Description: "Additional reason for the kick",
 					Required:    false,
 				},
 			},
@@ -95,6 +111,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				i.GuildID,
 				invokerID(i),
 				stringOption(opts, "user"),
+				intOption(opts, "rule_number"),
 				stringOption(opts, "reason"),
 			)
 			replyResult(client, i.Interaction, msg, err)
@@ -120,9 +137,16 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 					Required:    true,
 				},
 				{
+					Type:        discordgo.ApplicationCommandOptionInteger,
+					Name:        "rule_number",
+					Description: "Server rule number violated (from /rules)",
+					Required:    true,
+					MinValue:    &minRuleNum,
+				},
+				{
 					Type:        discordgo.ApplicationCommandOptionString,
 					Name:        "reason",
-					Description: "Reason for the timeout",
+					Description: "Additional reason for the timeout",
 					Required:    false,
 				},
 			},
@@ -137,6 +161,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				invokerID(i),
 				stringOption(opts, "user"),
 				stringOption(opts, "duration"),
+				intOption(opts, "rule_number"),
 				stringOption(opts, "reason"),
 			)
 			replyResult(client, i.Interaction, msg, err)
@@ -156,9 +181,16 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 					Required:    true,
 				},
 				{
+					Type:        discordgo.ApplicationCommandOptionInteger,
+					Name:        "rule_number",
+					Description: "Server rule number violated (from /rules)",
+					Required:    true,
+					MinValue:    &minRuleNum,
+				},
+				{
 					Type:        discordgo.ApplicationCommandOptionString,
 					Name:        "reason",
-					Description: "Reason for the warning",
+					Description: "Additional reason for the warning",
 					Required:    false,
 				},
 			},
@@ -172,6 +204,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				i.GuildID,
 				invokerID(i),
 				stringOption(opts, "user"),
+				intOption(opts, "rule_number"),
 				stringOption(opts, "reason"),
 			)
 			replyResult(client, i.Interaction, msg, err)

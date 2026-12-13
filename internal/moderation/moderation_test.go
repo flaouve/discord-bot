@@ -133,9 +133,13 @@ func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *store.WarningRe
 
 	guilds := store.NewGuildRepo(db)
 	warnings := store.NewWarningRepo(db)
+	rules := store.NewRuleRepo(db)
+	if _, err := rules.Set(context.Background(), "guild-1", 1, "No spam"); err != nil {
+		t.Fatalf("seed rule failed: %v", err)
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router := bot.NewRouter(logger)
-	moderation.Register(router, guilds, warnings)
+	moderation.Register(router, guilds, warnings, rules)
 
 	return router, guilds, warnings, &fakeClient{botUserID: "bot-1"}
 }
@@ -227,6 +231,11 @@ func TestBanLogsToModlogChannel(t *testing.T) {
 			Value: "target-1",
 		},
 		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:  "rule_number",
+			Type:  discordgo.ApplicationCommandOptionInteger,
+			Value: float64(1),
+		},
+		&discordgo.ApplicationCommandInteractionDataOption{
 			Name:  "reason",
 			Type:  discordgo.ApplicationCommandOptionString,
 			Value: "spam",
@@ -237,7 +246,7 @@ func TestBanLogsToModlogChannel(t *testing.T) {
 	if len(client.bans) != 1 {
 		t.Fatalf("expected 1 ban call, got %d", len(client.bans))
 	}
-	if client.bans[0].userID != "target-1" || client.bans[0].reason != "spam" {
+	if client.bans[0].userID != "target-1" || client.bans[0].reason != "Rule #1 (No spam): spam" {
 		t.Fatalf("unexpected ban args: %+v", client.bans[0])
 	}
 	if len(client.embeds) != 1 {
@@ -302,6 +311,11 @@ func TestTimeoutValidDuration(t *testing.T) {
 			Type:  discordgo.ApplicationCommandOptionString,
 			Value: "10m",
 		},
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:  "rule_number",
+			Type:  discordgo.ApplicationCommandOptionInteger,
+			Value: float64(1),
+		},
 	)
 	router.HandleInteraction(ctx, client, timeoutInt)
 
@@ -337,6 +351,11 @@ func TestWarnPersistsAndWarningsLists(t *testing.T) {
 			Value: "target-1",
 		},
 		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:  "rule_number",
+			Type:  discordgo.ApplicationCommandOptionInteger,
+			Value: float64(1),
+		},
+		&discordgo.ApplicationCommandInteractionDataOption{
 			Name:  "reason",
 			Type:  discordgo.ApplicationCommandOptionString,
 			Value: "rude behavior",
@@ -353,7 +372,7 @@ func TestWarnPersistsAndWarningsLists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("warnings.ListRecent failed: %v", err)
 	}
-	if len(saved) != 1 || saved[0].Reason != "rude behavior" {
+	if len(saved) != 1 || saved[0].Reason != "Rule #1 (No spam): rude behavior" {
 		t.Fatalf("unexpected saved warnings: %+v", saved)
 	}
 
@@ -391,20 +410,25 @@ func TestKickDefaultReasonAndModlogCommand(t *testing.T) {
 		t.Fatalf("expected ModlogChannelID modlog-ch-2, got %q", settings.ModlogChannelID)
 	}
 
-	// Kick without reason -> defaults to "No reason provided"
+	// Kick without custom reason -> uses rule text
 	kickInt := newSlashInteraction("guild-1", "mod-1", "kick", discordgo.PermissionKickMembers,
 		&discordgo.ApplicationCommandInteractionDataOption{
 			Name:  "user",
 			Type:  discordgo.ApplicationCommandOptionUser,
 			Value: "target-2",
 		},
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:  "rule_number",
+			Type:  discordgo.ApplicationCommandOptionInteger,
+			Value: float64(1),
+		},
 	)
 	router.HandleInteraction(ctx, client, kickInt)
 	if len(client.kicks) != 1 {
 		t.Fatalf("expected 1 kick call, got %d", len(client.kicks))
 	}
-	if client.kicks[0].reason != "No reason provided" {
-		t.Fatalf("expected default reason %q, got %q", "No reason provided", client.kicks[0].reason)
+	if client.kicks[0].reason != "Rule #1: No spam" {
+		t.Fatalf("expected rule reason %q, got %q", "Rule #1: No spam", client.kicks[0].reason)
 	}
 	if len(client.embeds) != 1 || client.embeds[0].channelID != "modlog-ch-2" {
 		t.Fatalf("expected modlog embed in modlog-ch-2, got %+v", client.embeds)
@@ -419,5 +443,30 @@ func TestKickDefaultReasonAndModlogCommand(t *testing.T) {
 	}
 	if settings.ModlogChannelID != "" {
 		t.Fatalf("expected empty ModlogChannelID after clear, got %q", settings.ModlogChannelID)
+	}
+}
+
+func TestModerationRejectsMissingOrUnknownRule(t *testing.T) {
+	router, _, warnings, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	// Unknown rule_number=99 on ban
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(99)},
+	))
+	assertEphemeralResponse(t, client, 0, "rule #99 does not exist")
+	if len(client.bans) != 0 {
+		t.Fatalf("expected 0 bans for unknown rule, got %d", len(client.bans))
+	}
+
+	// Missing rule_number on warn
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "warn", discordgo.PermissionModerateMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+	))
+	assertEphemeralResponse(t, client, 1, "rule_number is required")
+	saved, _ := warnings.ListRecent(ctx, "guild-1", "target-1", 10)
+	if len(saved) != 0 {
+		t.Fatalf("expected 0 warnings when rule_number is missing, got %d", len(saved))
 	}
 }

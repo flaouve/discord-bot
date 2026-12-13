@@ -24,6 +24,13 @@ var schemaStatements = []string{
 		reason TEXT NOT NULL,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);`,
+	`CREATE TABLE IF NOT EXISTS rules (
+		guild_id TEXT NOT NULL,
+		rule_number INTEGER NOT NULL,
+		text TEXT NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (guild_id, rule_number)
+	);`,
 }
 
 // Migrate applies idempotent schema migrations to the SQLite database.
