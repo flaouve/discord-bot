@@ -1,0 +1,249 @@
+package bot_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"alpha-bot/internal/bot"
+	"github.com/bwmarrin/discordgo"
+)
+
+type recordedResponse struct {
+	interaction *discordgo.Interaction
+	resp        *discordgo.InteractionResponse
+}
+
+type fakeClient struct {
+	botUserID string
+	responses []recordedResponse
+}
+
+func (f *fakeClient) BotUserID() string {
+	return f.botUserID
+}
+
+func (f *fakeClient) GuildName(string) string {
+	return ""
+}
+
+func (f *fakeClient) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
+	f.responses = append(f.responses, recordedResponse{interaction: i, resp: resp})
+	return nil
+}
+
+func (f *fakeClient) ChannelMessageSendEmbed(string, *discordgo.MessageEmbed) (*discordgo.Message, error) {
+	return &discordgo.Message{}, nil
+}
+
+func (f *fakeClient) ChannelMessageSendComplex(string, *discordgo.MessageSend) (*discordgo.Message, error) {
+	return &discordgo.Message{}, nil
+}
+
+func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberDeleteWithReason(string, string, string) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberTimeout(string, string, *time.Time) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberRoleAdd(string, string, string) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberRoleRemove(string, string, string) error {
+	return nil
+}
+
+func (f *fakeClient) MemberHasRole(string, string, string) (bool, error) {
+	return false, nil
+}
+
+func newTestLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func newCommandInteraction(name string, perms int64) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-1",
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: perms,
+				User:        &discordgo.User{ID: "user-1"},
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				ID:   "cmd-1",
+				Name: name,
+			},
+		},
+	}
+}
+
+func TestRouterDispatchesCommandAndChecksPermissions(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	called := 0
+	router.RegisterCommand(
+		&discordgo.ApplicationCommand{Name: "ban", Description: "Ban a user"},
+		discordgo.PermissionBanMembers,
+		func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+			called++
+		},
+	)
+
+	// Member without permission should be rejected ephemerally and handler not called.
+	router.HandleInteraction(context.Background(), client, newCommandInteraction("ban", discordgo.PermissionSendMessages))
+
+	if called != 0 {
+		t.Fatalf("expected handler not to be called, got %d calls", called)
+	}
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 ephemeral response, got %d", len(client.responses))
+	}
+	resp := client.responses[0].resp
+	if resp.Type != discordgo.InteractionResponseChannelMessageWithSource {
+		t.Fatalf("expected InteractionResponseChannelMessageWithSource, got %v", resp.Type)
+	}
+	if resp.Data == nil || resp.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral message flag, got %+v", resp.Data)
+	}
+	if resp.Data.Content != "You do not have permission to use this command." {
+		t.Fatalf("unexpected denial content: %q", resp.Data.Content)
+	}
+
+	// Member with exact required permission should invoke the handler.
+	router.HandleInteraction(context.Background(), client, newCommandInteraction("ban", discordgo.PermissionBanMembers))
+	if called != 1 {
+		t.Fatalf("expected handler to be called once, got %d", called)
+	}
+
+	// Administrator should also satisfy the permission check.
+	router.HandleInteraction(context.Background(), client, newCommandInteraction("ban", discordgo.PermissionAdministrator))
+	if called != 2 {
+		t.Fatalf("expected administrator to invoke handler (2 calls), got %d", called)
+	}
+}
+
+func TestRouterDispatchesComponentByPrefix(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	var gotCustomID string
+	router.RegisterComponent("role_toggle:", func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+		gotCustomID = i.MessageComponentData().CustomID
+	})
+
+	interaction := &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-2",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User: &discordgo.User{ID: "user-2"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "role_toggle:123",
+			},
+		},
+	}
+
+	router.HandleInteraction(context.Background(), client, interaction)
+
+	if gotCustomID != "role_toggle:123" {
+		t.Fatalf("expected component handler to receive custom_id %q, got %q", "role_toggle:123", gotCustomID)
+	}
+}
+
+func TestRouterCommandsAndMemberAdd(t *testing.T) {
+	router := bot.NewRouter(nil)
+	client := &fakeClient{botUserID: "bot-1"}
+
+	cmd1 := &discordgo.ApplicationCommand{Name: "ban", Description: "Ban"}
+	cmd2 := &discordgo.ApplicationCommand{Name: "kick", Description: "Kick"}
+	router.RegisterCommand(cmd1, discordgo.PermissionBanMembers, func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+	router.RegisterCommand(cmd2, discordgo.PermissionKickMembers, func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+
+	cmds := router.Commands()
+	if len(cmds) != 2 || cmds[0].Name != "ban" || cmds[1].Name != "kick" {
+		t.Fatalf("unexpected commands list: %+v", cmds)
+	}
+
+	joinedUserID := ""
+	router.RegisterMemberAdd(func(ctx context.Context, c bot.DiscordClient, m *discordgo.GuildMemberAdd) {
+		joinedUserID = m.User.ID
+	})
+
+	router.HandleMemberAdd(context.Background(), client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "guild-1",
+			User:    &discordgo.User{ID: "new-user"},
+		},
+	})
+
+	if joinedUserID != "new-user" {
+		t.Fatalf("expected member add handler to receive user %q, got %q", "new-user", joinedUserID)
+	}
+
+	// Nil events and unknown commands/components should not panic.
+	router.HandleInteraction(context.Background(), client, nil)
+	router.HandleMemberAdd(context.Background(), client, nil)
+	router.HandleInteraction(context.Background(), client, newCommandInteraction("does_not_exist", 0))
+}
+
+func TestHasPermission(t *testing.T) {
+	if bot.HasPermission(nil, discordgo.PermissionBanMembers) {
+		t.Fatal("expected nil member to return false")
+	}
+	if bot.HasPermission(&discordgo.Member{Permissions: discordgo.PermissionKickMembers}, discordgo.PermissionBanMembers) {
+		t.Fatal("expected member without required perm to return false")
+	}
+	if !bot.HasPermission(&discordgo.Member{Permissions: discordgo.PermissionBanMembers}, discordgo.PermissionBanMembers) {
+		t.Fatal("expected member with required perm to return true")
+	}
+	if !bot.HasPermission(&discordgo.Member{Permissions: discordgo.PermissionAdministrator}, discordgo.PermissionBanMembers) {
+		t.Fatal("expected administrator to return true")
+	}
+}
+
+func TestSessionAdapterStateAndNilGuards(t *testing.T) {
+	var nilAdapter *bot.SessionAdapter
+	if got := nilAdapter.BotUserID(); got != "" {
+		t.Fatalf("expected empty BotUserID on nil adapter, got %q", got)
+	}
+	if got := nilAdapter.GuildName("g-1"); got != "" {
+		t.Fatalf("expected empty GuildName on nil adapter, got %q", got)
+	}
+	if err := nilAdapter.InteractionRespond(&discordgo.Interaction{}, &discordgo.InteractionResponse{}); err == nil {
+		t.Fatal("expected error from InteractionRespond on nil adapter")
+	}
+	if _, err := nilAdapter.MemberHasRole("g-1", "u-1", "r-1"); err == nil {
+		t.Fatal("expected error from MemberHasRole on nil adapter")
+	}
+
+	state := discordgo.NewState()
+	state.User = &discordgo.User{ID: "bot-99"}
+	if err := state.GuildAdd(&discordgo.Guild{ID: "guild-42", Name: "Alpha Server"}); err != nil {
+		t.Fatalf("GuildAdd failed: %v", err)
+	}
+
+	adapter := bot.NewSessionAdapter(&discordgo.Session{State: state})
+	if got := adapter.BotUserID(); got != "bot-99" {
+		t.Fatalf("expected BotUserID %q, got %q", "bot-99", got)
+	}
+	if got := adapter.GuildName("guild-42"); got != "Alpha Server" {
+		t.Fatalf("expected GuildName %q, got %q", "Alpha Server", got)
+	}
+	if got := adapter.GuildName("missing"); got != "" {
+		t.Fatalf("expected empty GuildName for missing guild, got %q", got)
+	}
+}
