@@ -20,6 +20,12 @@ type fakeClient struct {
 	responses   []*discordgo.InteractionResponse
 	nickCalls   []nickCall
 	nickErr     error
+	sentEmbeds  []sentEmbed
+}
+
+type sentEmbed struct {
+	channelID string
+	embed     *discordgo.MessageEmbed
 }
 
 type nickCall struct {
@@ -34,7 +40,8 @@ func (f *fakeClient) InteractionRespond(_ *discordgo.Interaction, r *discordgo.I
 	f.responses = append(f.responses, r)
 	return nil
 }
-func (f *fakeClient) ChannelMessageSendEmbed(string, *discordgo.MessageEmbed) (*discordgo.Message, error) {
+func (f *fakeClient) ChannelMessageSendEmbed(ch string, embed *discordgo.MessageEmbed) (*discordgo.Message, error) {
+	f.sentEmbeds = append(f.sentEmbeds, sentEmbed{channelID: ch, embed: embed})
 	return &discordgo.Message{}, nil
 }
 func (f *fakeClient) ChannelMessageSendComplex(string, *discordgo.MessageSend) (*discordgo.Message, error) {
@@ -197,5 +204,56 @@ func TestSettingsProfileHandlesDiscordErrorGracefully(t *testing.T) {
 
 	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Failed") {
 		t.Fatalf("expected failure reply, got %+v", client.responses)
+	}
+}
+
+func TestSettingsEmbedAndAnnouncementEmbedCommand(t *testing.T) {
+	router, guilds, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	// Invalid hex color rejected
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "embed",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "color", Type: discordgo.ApplicationCommandOptionString, Value: "zzzzzz"},
+		},
+	}))
+	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "6-digit hex") {
+		t.Fatalf("expected hex color validation error, got %+v", client.responses)
+	}
+
+	// Valid embed theme & localized titles
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "embed",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "color", Type: discordgo.ApplicationCommandOptionString, Value: "#FF5733"},
+			{Name: "footer", Type: discordgo.ApplicationCommandOptionString, Value: "Sunucu Yönetimi"},
+			{Name: "welcome_title", Type: discordgo.ApplicationCommandOptionString, Value: "Hoş Geldin!"},
+			{Name: "rules_title", Type: discordgo.ApplicationCommandOptionString, Value: "Sunucu Kuralları"},
+			{Name: "modlog_title", Type: discordgo.ApplicationCommandOptionString, Value: "Moderasyon: {action}"},
+		},
+	}))
+
+	s, _ := guilds.Get(ctx, "guild-1")
+	if s.EmbedColor != "#FF5733" || s.EmbedFooter != "Sunucu Yönetimi" || s.WelcomeTitle != "Hoş Geldin!" || s.RulesTitle != "Sunucu Kuralları" || s.ModlogTitle != "Moderasyon: {action}" {
+		t.Fatalf("unexpected embed theme saved: %+v", s)
+	}
+
+	// /embed uses guild theme by default and converts \n to newline
+	ann := cmdInteraction("embed",
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "title", Type: discordgo.ApplicationCommandOptionString, Value: "Duyuru"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "description", Type: discordgo.ApplicationCommandOptionString, Value: `Satır 1\nSatır 2`},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-ann"},
+	)
+	router.HandleInteraction(ctx, client, ann)
+
+	if len(client.sentEmbeds) != 1 || client.sentEmbeds[0].channelID != "ch-ann" {
+		t.Fatalf("expected embed sent to ch-ann, got %+v", client.sentEmbeds)
+	}
+	got := client.sentEmbeds[0].embed
+	if got.Color != 0xFF5733 || got.Footer == nil || got.Footer.Text != "Sunucu Yönetimi" || got.Description != "Satır 1\nSatır 2" {
+		t.Fatalf("unexpected announcement embed: %+v", got)
 	}
 }

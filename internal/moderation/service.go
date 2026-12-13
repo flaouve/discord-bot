@@ -189,11 +189,21 @@ func (s *Service) logModAction(ctx context.Context, client bot.DiscordClient, gu
 		fields = append(fields, &discordgo.MessageEmbedField{Name: "Details", Value: extra, Inline: true})
 	}
 
+	titleTmpl := strings.TrimSpace(settings.ModlogTitle)
+	if titleTmpl == "" {
+		titleTmpl = "Moderation: {action}"
+	}
+	title := strings.ReplaceAll(titleTmpl, "{action}", action)
+	if !strings.Contains(titleTmpl, "{action}") {
+		title = fmt.Sprintf("%s: %s", titleTmpl, action)
+	}
+
 	embed := &discordgo.MessageEmbed{
-		Title:     fmt.Sprintf("Moderation: %s", action),
+		Title:     title,
 		Fields:    fields,
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
 	}
+	bot.ApplyGuildTheme(embed, settings.EmbedColor, settings.EmbedFooter, bot.DefaultEmbedColor)
 
 	if _, err := client.ChannelMessageSendEmbed(settings.ModlogChannelID, embed); err != nil {
 		s.logger.Error("failed to send modlog embed", "guild_id", guildID, "channel_id", settings.ModlogChannelID, "error", err)

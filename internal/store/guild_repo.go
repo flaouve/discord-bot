@@ -15,6 +15,11 @@ type GuildSettings struct {
 	WelcomeMessage   string
 	AutoroleID       string
 	BotNickname      string
+	EmbedColor       string
+	EmbedFooter      string
+	WelcomeTitle     string
+	RulesTitle       string
+	ModlogTitle      string
 }
 
 // GuildRepo persists and retrieves GuildSettings in SQLite.
@@ -38,7 +43,8 @@ func (r *GuildRepo) Get(ctx context.Context, guildID string) (GuildSettings, err
 	}
 
 	const query = `
-		SELECT guild_id, modlog_channel_id, welcome_channel_id, welcome_message, autorole_id, bot_nickname
+		SELECT guild_id, modlog_channel_id, welcome_channel_id, welcome_message, autorole_id, bot_nickname,
+		       embed_color, embed_footer, welcome_title, rules_title, modlog_title
 		FROM guild_settings
 		WHERE guild_id = ?
 	`
@@ -51,6 +57,11 @@ func (r *GuildRepo) Get(ctx context.Context, guildID string) (GuildSettings, err
 		&s.WelcomeMessage,
 		&s.AutoroleID,
 		&s.BotNickname,
+		&s.EmbedColor,
+		&s.EmbedFooter,
+		&s.WelcomeTitle,
+		&s.RulesTitle,
+		&s.ModlogTitle,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GuildSettings{GuildID: guildID}, nil
@@ -78,14 +89,24 @@ func (r *GuildRepo) Upsert(ctx context.Context, s GuildSettings) error {
 			welcome_channel_id,
 			welcome_message,
 			autorole_id,
-			bot_nickname
-		) VALUES (?, ?, ?, ?, ?, ?)
+			bot_nickname,
+			embed_color,
+			embed_footer,
+			welcome_title,
+			rules_title,
+			modlog_title
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(guild_id) DO UPDATE SET
 			modlog_channel_id = excluded.modlog_channel_id,
 			welcome_channel_id = excluded.welcome_channel_id,
 			welcome_message = excluded.welcome_message,
 			autorole_id = excluded.autorole_id,
-			bot_nickname = excluded.bot_nickname
+			bot_nickname = excluded.bot_nickname,
+			embed_color = excluded.embed_color,
+			embed_footer = excluded.embed_footer,
+			welcome_title = excluded.welcome_title,
+			rules_title = excluded.rules_title,
+			modlog_title = excluded.modlog_title
 	`
 
 	_, err := r.db.ExecContext(
@@ -97,6 +118,11 @@ func (r *GuildRepo) Upsert(ctx context.Context, s GuildSettings) error {
 		s.WelcomeMessage,
 		s.AutoroleID,
 		s.BotNickname,
+		s.EmbedColor,
+		s.EmbedFooter,
+		s.WelcomeTitle,
+		s.RulesTitle,
+		s.ModlogTitle,
 	)
 	if err != nil {
 		return fmt.Errorf("guild repo upsert: %w", err)

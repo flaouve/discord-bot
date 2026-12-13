@@ -9,8 +9,8 @@ import (
 
 // Register registers the /rules slash command on the router.
 // View is open to everyone; add/remove enforce Manage Server / Administrator inside the handler.
-func Register(r *bot.Router, rules *store.RuleRepo) {
-	svc := NewService(rules)
+func Register(r *bot.Router, rules *store.RuleRepo, guilds *store.GuildRepo) {
+	svc := NewService(rules, guilds)
 	minRule := 1.0
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{

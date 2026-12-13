@@ -161,10 +161,15 @@ func (s *Service) HandleMemberAdd(ctx context.Context, client bot.DiscordClient,
 			"{server}", guildName,
 		).Replace(tmpl)
 
+		title := strings.TrimSpace(settings.WelcomeTitle)
+		if title == "" {
+			title = "Welcome!"
+		}
 		embed := &discordgo.MessageEmbed{
-			Title:       "Welcome!",
+			Title:       title,
 			Description: rendered,
 		}
+		bot.ApplyGuildTheme(embed, settings.EmbedColor, settings.EmbedFooter, bot.DefaultEmbedColor)
 		if _, err := client.ChannelMessageSendEmbed(settings.WelcomeChannelID, embed); err != nil {
 			s.logger.Error("failed to send welcome embed", "guild_id", m.GuildID, "channel_id", settings.WelcomeChannelID, "error", err)
 		}

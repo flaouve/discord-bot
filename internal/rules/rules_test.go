@@ -50,8 +50,9 @@ func setupTestEnv(t *testing.T) (*bot.Router, *store.RuleRepo, *fakeClient) {
 	}
 
 	repo := store.NewRuleRepo(db)
+	guilds := store.NewGuildRepo(db)
 	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	rules.Register(router, repo)
+	rules.Register(router, repo, guilds)
 	return router, repo, &fakeClient{}
 }
 

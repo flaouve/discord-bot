@@ -59,7 +59,7 @@ func run(logger *slog.Logger) error {
 	moderation.Register(router, guilds, warnings, ruleRepo)
 	onboarding.Register(router, guilds)
 	setup.Register(router, guilds, cfg.BotName)
-	rules.Register(router, ruleRepo)
+	rules.Register(router, ruleRepo, guilds)
 
 	token := cfg.Token
 	if !strings.HasPrefix(token, "Bot ") {

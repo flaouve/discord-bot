@@ -81,6 +81,76 @@ func Register(r *bot.Router, guilds *store.GuildRepo, botName string) {
 					},
 				},
 			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "embed",
+				Description: "Customize per-server embed theme and localized titles",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "color",
+						Description: "Hex embed color (e.g. #FF5733)",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "footer",
+						Description: "Footer text on bot embeds",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "welcome_title",
+						Description: "Title for welcome embeds (e.g. Hoş Geldin!)",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "rules_title",
+						Description: "Title for /rules view embeds (e.g. Sunucu Kuralları)",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "modlog_title",
+						Description: "Title template for modlog embeds (supports {action})",
+					},
+				},
+			},
 		},
 	}, manageGuildPerm, svc.HandleSettings)
+
+	r.RegisterCommand(&discordgo.ApplicationCommand{
+		Name:                     "embed",
+		Description:              "Send a custom announcement embed to a channel",
+		DefaultMemberPermissions: &manageGuildPerm,
+		Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "title",
+				Description: "Embed title",
+				Required:    true,
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "description",
+				Description: "Embed body (use \\n for new lines)",
+				Required:    true,
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionChannel,
+				Name:        "channel",
+				Description: "Target channel (defaults to current channel)",
+				ChannelTypes: []discordgo.ChannelType{
+					discordgo.ChannelTypeGuildText,
+				},
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "color",
+				Description: "Hex color override (e.g. #FF5733; defaults to server embed color)",
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "footer",
+				Description: "Footer override (defaults to server embed footer)",
+			},
+		},
+	}, manageGuildPerm, svc.SendAnnouncementEmbed)
 }

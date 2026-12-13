@@ -13,12 +13,13 @@ import (
 
 // Service implements /rules view, add, and remove business logic.
 type Service struct {
-	rules *store.RuleRepo
+	rules  *store.RuleRepo
+	guilds *store.GuildRepo
 }
 
-// NewService constructs a rules Service backed by RuleRepo.
-func NewService(rules *store.RuleRepo) *Service {
-	return &Service{rules: rules}
+// NewService constructs a rules Service backed by RuleRepo and optional GuildRepo.
+func NewService(rules *store.RuleRepo, guilds *store.GuildRepo) *Service {
+	return &Service{rules: rules, guilds: guilds}
 }
 
 // HandleRules dispatches /rules subcommands.
@@ -60,6 +61,13 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 		flags = discordgo.MessageFlagsEphemeral
 	}
 
+	var theme store.GuildSettings
+	if s.guilds != nil {
+		if loaded, err := s.guilds.Get(ctx, i.GuildID); err == nil {
+			theme = loaded
+		}
+	}
+
 	if num, hasNum := intOption(opts, "number"); hasNum {
 		if num < 1 {
 			bot.ReplyEphemeral(client, i.Interaction, "Rule number must be at least 1.")
@@ -74,11 +82,12 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 			bot.ReplyEphemeral(client, i.Interaction, "Failed to load rule.")
 			return
 		}
-		replyEmbed(client, i.Interaction, &discordgo.MessageEmbed{
+		embed := &discordgo.MessageEmbed{
 			Title:       fmt.Sprintf("Rule #%d", rule.Number),
 			Description: rule.Text,
-			Color:       0x5865F2,
-		}, flags)
+		}
+		bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
+		replyEmbed(client, i.Interaction, embed, flags)
 		return
 	}
 
@@ -96,11 +105,16 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 	for _, r := range list {
 		fmt.Fprintf(&b, "**%d.** %s\n", r.Number, r.Text)
 	}
-	replyEmbed(client, i.Interaction, &discordgo.MessageEmbed{
-		Title:       "Server Rules",
+	title := strings.TrimSpace(theme.RulesTitle)
+	if title == "" {
+		title = "Server Rules"
+	}
+	embed := &discordgo.MessageEmbed{
+		Title:       title,
 		Description: strings.TrimSpace(b.String()),
-		Color:       0x5865F2,
-	}, flags)
+	}
+	bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
+	replyEmbed(client, i.Interaction, embed, flags)
 }
 
 func (s *Service) addRule(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {

@@ -14,7 +14,12 @@ var schemaStatements = []string{
 		welcome_channel_id TEXT NOT NULL DEFAULT '',
 		welcome_message TEXT NOT NULL DEFAULT '',
 		autorole_id TEXT NOT NULL DEFAULT '',
-		bot_nickname TEXT NOT NULL DEFAULT ''
+		bot_nickname TEXT NOT NULL DEFAULT '',
+		embed_color TEXT NOT NULL DEFAULT '',
+		embed_footer TEXT NOT NULL DEFAULT '',
+		welcome_title TEXT NOT NULL DEFAULT '',
+		rules_title TEXT NOT NULL DEFAULT '',
+		modlog_title TEXT NOT NULL DEFAULT ''
 	);`,
 	`CREATE TABLE IF NOT EXISTS warnings (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,8 +50,18 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		}
 	}
 
-	if err := ensureColumn(ctx, db, "guild_settings", "bot_nickname", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return fmt.Errorf("migrate: %w", err)
+	extraColumns := []string{
+		"bot_nickname",
+		"embed_color",
+		"embed_footer",
+		"welcome_title",
+		"rules_title",
+		"modlog_title",
+	}
+	for _, col := range extraColumns {
+		if err := ensureColumn(ctx, db, "guild_settings", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
 	}
 
 	return nil
