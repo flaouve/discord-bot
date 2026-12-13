@@ -2,9 +2,25 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 )
+
+func setupTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	if err := Migrate(context.Background(), db); err != nil {
+		t.Fatalf("Migrate failed: %v", err)
+	}
+	return db
+}
 
 func TestOpenAndMigrateCreatesTables(t *testing.T) {
 	db, err := Open(":memory:")
@@ -107,5 +123,147 @@ func TestMigrateSchemaColumnsAndDefaults(t *testing.T) {
 	}
 	if id != 1 || createdAt == "" {
 		t.Fatalf("expected id=1 and non-empty created_at, got id=%d created_at=%q", id, createdAt)
+	}
+}
+
+func TestGuildRepoGetAndPreserveFields(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewGuildRepo(db)
+	ctx := context.Background()
+
+	// Unknown guild returns zero-value GuildSettings with GuildID populated and nil error.
+	got, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get unknown guild failed: %v", err)
+	}
+	wantEmpty := GuildSettings{GuildID: "guild-1"}
+	if got != wantEmpty {
+		t.Fatalf("expected %+v, got %+v", wantEmpty, got)
+	}
+
+	// Set modlog channel via read-modify-write.
+	s1, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get before modlog upsert failed: %v", err)
+	}
+	s1.ModlogChannelID = "modlog-ch-1"
+	if err := repo.Upsert(ctx, s1); err != nil {
+		t.Fatalf("Upsert modlog failed: %v", err)
+	}
+
+	// Update welcome settings via read-modify-write and verify ModlogChannelID is preserved.
+	s2, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get before welcome upsert failed: %v", err)
+	}
+	s2.WelcomeChannelID = "welcome-ch-1"
+	s2.WelcomeMessage = "Welcome {user} to {server}!"
+	if err := repo.Upsert(ctx, s2); err != nil {
+		t.Fatalf("Upsert welcome failed: %v", err)
+	}
+
+	got, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after welcome upsert failed: %v", err)
+	}
+	want := GuildSettings{
+		GuildID:          "guild-1",
+		ModlogChannelID:  "modlog-ch-1",
+		WelcomeChannelID: "welcome-ch-1",
+		WelcomeMessage:   "Welcome {user} to {server}!",
+	}
+	if got != want {
+		t.Fatalf("expected %+v, got %+v", want, got)
+	}
+
+	// Update autorole and then clear it via read-modify-write.
+	s3, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get before autorole upsert failed: %v", err)
+	}
+	s3.AutoroleID = "role-1"
+	if err := repo.Upsert(ctx, s3); err != nil {
+		t.Fatalf("Upsert autorole failed: %v", err)
+	}
+
+	s4, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get before autorole clear failed: %v", err)
+	}
+	if s4.AutoroleID != "role-1" || s4.ModlogChannelID != "modlog-ch-1" || s4.WelcomeChannelID != "welcome-ch-1" {
+		t.Fatalf("unexpected settings after autorole upsert: %+v", s4)
+	}
+	s4.AutoroleID = ""
+	if err := repo.Upsert(ctx, s4); err != nil {
+		t.Fatalf("Upsert autorole clear failed: %v", err)
+	}
+
+	got, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after autorole clear failed: %v", err)
+	}
+	if got != want {
+		t.Fatalf("expected %+v after clearing autorole, got %+v", want, got)
+	}
+}
+
+func TestWarningRepoAddAndList(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewWarningRepo(db)
+	ctx := context.Background()
+
+	id1, err := repo.Add(ctx, "guild-1", "user-1", "mod-1", "first warning")
+	if err != nil {
+		t.Fatalf("Add 1 failed: %v", err)
+	}
+	id2, err := repo.Add(ctx, "guild-1", "user-1", "mod-2", "second warning")
+	if err != nil {
+		t.Fatalf("Add 2 failed: %v", err)
+	}
+	id3, err := repo.Add(ctx, "guild-1", "user-1", "mod-1", "third warning")
+	if err != nil {
+		t.Fatalf("Add 3 failed: %v", err)
+	}
+	// Other user and other guild warnings should be isolated.
+	if _, err := repo.Add(ctx, "guild-1", "user-2", "mod-1", "other user"); err != nil {
+		t.Fatalf("Add other user failed: %v", err)
+	}
+	if _, err := repo.Add(ctx, "guild-2", "user-1", "mod-1", "other guild"); err != nil {
+		t.Fatalf("Add other guild failed: %v", err)
+	}
+
+	if !(id1 < id2 && id2 < id3) {
+		t.Fatalf("expected strictly increasing warning ids, got %d, %d, %d", id1, id2, id3)
+	}
+
+	recent, err := repo.ListRecent(ctx, "guild-1", "user-1", 2)
+	if err != nil {
+		t.Fatalf("ListRecent failed: %v", err)
+	}
+	if len(recent) != 2 {
+		t.Fatalf("expected 2 warnings, got %d", len(recent))
+	}
+
+	if recent[0].ID != id3 || recent[0].Reason != "third warning" || recent[0].ModeratorID != "mod-1" {
+		t.Fatalf("unexpected first recent warning: %+v", recent[0])
+	}
+	if recent[1].ID != id2 || recent[1].Reason != "second warning" || recent[1].ModeratorID != "mod-2" {
+		t.Fatalf("unexpected second recent warning: %+v", recent[1])
+	}
+	for i, w := range recent {
+		if w.GuildID != "guild-1" || w.UserID != "user-1" {
+			t.Fatalf("warning[%d] has wrong guild/user: %+v", i, w)
+		}
+		if w.CreatedAt.IsZero() {
+			t.Fatalf("warning[%d] expected non-zero CreatedAt", i)
+		}
+	}
+
+	empty, err := repo.ListRecent(ctx, "guild-1", "unknown-user", 10)
+	if err != nil {
+		t.Fatalf("ListRecent unknown user failed: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected 0 warnings for unknown user, got %d", len(empty))
 	}
 }
