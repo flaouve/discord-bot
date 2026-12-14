@@ -1,0 +1,437 @@
+package onboarding_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"alpha-bot/internal/bot"
+	"alpha-bot/internal/onboarding"
+	"alpha-bot/internal/store"
+	"github.com/bwmarrin/discordgo"
+)
+
+type recordedResponse struct {
+	interaction *discordgo.Interaction
+	resp        *discordgo.InteractionResponse
+}
+
+type recordedEmbed struct {
+	channelID string
+	embed     *discordgo.MessageEmbed
+}
+
+type recordedMessage struct {
+	channelID string
+	content   string
+}
+
+type recordedComplex struct {
+	channelID string
+	data      *discordgo.MessageSend
+}
+
+type recordedRoleOp struct {
+	guildID string
+	userID  string
+	roleID  string
+}
+
+type fakeClient struct {
+	botUserID   string
+	guildNames  map[string]string
+	memberRoles map[string]bool
+
+	addRoleErr    error
+	removeRoleErr error
+	hasRoleErr    error
+	sendComplexErr error
+
+	responses []recordedResponse
+	messages  []recordedMessage
+	embeds    []recordedEmbed
+	complexes []recordedComplex
+	added     []recordedRoleOp
+	removed   []recordedRoleOp
+}
+
+func (f *fakeClient) BotUserID() string {
+	return f.botUserID
+}
+
+func (f *fakeClient) GuildName(guildID string) string {
+	if f.guildNames == nil {
+		return ""
+	}
+	return f.guildNames[guildID]
+}
+
+func (f *fakeClient) ChannelName(string) string {
+	return ""
+}
+
+func (f *fakeClient) RoleName(string, string) string {
+	return ""
+}
+
+func (f *fakeClient) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
+	f.responses = append(f.responses, recordedResponse{interaction: i, resp: resp})
+	return nil
+}
+
+func (f *fakeClient) ChannelMessageSend(channelID, content string) (*discordgo.Message, error) {
+	f.messages = append(f.messages, recordedMessage{channelID: channelID, content: content})
+	return &discordgo.Message{}, nil
+}
+
+func (f *fakeClient) ChannelMessageSendEmbed(channelID string, embed *discordgo.MessageEmbed) (*discordgo.Message, error) {
+	f.embeds = append(f.embeds, recordedEmbed{channelID: channelID, embed: embed})
+	return &discordgo.Message{}, nil
+}
+
+func (f *fakeClient) ChannelMessageSendComplex(channelID string, data *discordgo.MessageSend) (*discordgo.Message, error) {
+	if f.sendComplexErr != nil {
+		return nil, f.sendComplexErr
+	}
+	f.complexes = append(f.complexes, recordedComplex{channelID: channelID, data: data})
+	return &discordgo.Message{}, nil
+}
+
+func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error {
+	return nil
+}
+
+func (f *fakeClient) GuildBanDelete(string, string) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberDeleteWithReason(string, string, string) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberTimeout(string, string, *time.Time) error {
+	return nil
+}
+
+func (f *fakeClient) GuildMemberRoleAdd(guildID, userID, roleID string) error {
+	if f.addRoleErr != nil {
+		return f.addRoleErr
+	}
+	f.added = append(f.added, recordedRoleOp{guildID: guildID, userID: userID, roleID: roleID})
+	if f.memberRoles == nil {
+		f.memberRoles = make(map[string]bool)
+	}
+	f.memberRoles[guildID+":"+userID+":"+roleID] = true
+	return nil
+}
+
+func (f *fakeClient) GuildMemberRoleRemove(guildID, userID, roleID string) error {
+	if f.removeRoleErr != nil {
+		return f.removeRoleErr
+	}
+	f.removed = append(f.removed, recordedRoleOp{guildID: guildID, userID: userID, roleID: roleID})
+	if f.memberRoles != nil {
+		delete(f.memberRoles, guildID+":"+userID+":"+roleID)
+	}
+	return nil
+}
+
+func (f *fakeClient) MemberHasRole(guildID, userID, roleID string) (bool, error) {
+	if f.hasRoleErr != nil {
+		return false, f.hasRoleErr
+	}
+	if f.memberRoles == nil {
+		return false, nil
+	}
+	return f.memberRoles[guildID+":"+userID+":"+roleID], nil
+}
+
+func (f *fakeClient) GuildMemberNickname(string, string, string) error {
+	return nil
+}
+
+func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *fakeClient) {
+	t.Helper()
+
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	if err := store.Migrate(context.Background(), db); err != nil {
+		t.Fatalf("store.Migrate: %v", err)
+	}
+
+	guilds := store.NewGuildRepo(db)
+	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	onboarding.Register(router, guilds)
+
+	client := &fakeClient{
+		botUserID:  "bot-1",
+		guildNames: map[string]string{"guild-1": "Alpha Server"},
+	}
+	return router, guilds, client
+}
+
+func TestMemberAddSendsWelcomeAndAssignsAutorole(t *testing.T) {
+	router, guilds, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:          "guild-1",
+		WelcomeChannelID: "welcome-ch",
+		WelcomeMessage:   "Welcome {user} to {server}!",
+		AutoroleID:       "role-member",
+	})
+	if err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	router.HandleMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "guild-1",
+			User:    &discordgo.User{ID: "user-42", Username: "alice"},
+		},
+	})
+
+	if len(client.embeds) != 1 {
+		t.Fatalf("expected 1 welcome embed, got %d", len(client.embeds))
+	}
+	embed := client.embeds[0]
+	if embed.channelID != "welcome-ch" {
+		t.Fatalf("expected welcome channel welcome-ch, got %q", embed.channelID)
+	}
+	if !strings.Contains(embed.embed.Description, "<@user-42>") {
+		t.Fatalf("expected embed description %q to contain <@user-42>", embed.embed.Description)
+	}
+	if !strings.Contains(embed.embed.Description, "Alpha Server") {
+		t.Fatalf("expected embed description %q to contain guild name Alpha Server", embed.embed.Description)
+	}
+
+	if len(client.added) != 1 {
+		t.Fatalf("expected 1 autorole call, got %d", len(client.added))
+	}
+	if client.added[0] != (recordedRoleOp{guildID: "guild-1", userID: "user-42", roleID: "role-member"}) {
+		t.Fatalf("unexpected autorole op: %+v", client.added[0])
+	}
+}
+
+func TestMemberAddUnconfiguredIsNoopAndFallsBackToGuildID(t *testing.T) {
+	router, guilds, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	// Unconfigured guild must be a safe no-op.
+	router.HandleMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "unconfigured-guild",
+			User:    &discordgo.User{ID: "user-1"},
+		},
+	})
+
+	if len(client.embeds) != 0 || len(client.added) != 0 {
+		t.Fatalf("expected no-op for unconfigured guild, got embeds=%d added=%d", len(client.embeds), len(client.added))
+	}
+
+	// Configured welcome with unavailable guild name falls back to guildID.
+	err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:          "guild-no-name",
+		WelcomeChannelID: "welcome-ch",
+		WelcomeMessage:   "Hello {user} at {server}",
+	})
+	if err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	router.HandleMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "guild-no-name",
+			User:    &discordgo.User{ID: "user-2"},
+		},
+	})
+
+	if len(client.embeds) != 1 {
+		t.Fatalf("expected 1 welcome embed, got %d", len(client.embeds))
+	}
+	if !strings.Contains(client.embeds[0].embed.Description, "guild-no-name") {
+		t.Fatalf("expected fallback to guild ID in description %q", client.embeds[0].embed.Description)
+	}
+	if len(client.added) != 0 {
+		t.Fatalf("expected no autorole when unconfigured, got %d", len(client.added))
+	}
+}
+
+func TestRoleToggleAddsAndRemovesRole(t *testing.T) {
+	router, _, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	interaction := &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User: &discordgo.User{ID: "user-99"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID:      "role_toggle:role-1",
+				ComponentType: discordgo.ButtonComponent,
+			},
+		},
+	}
+
+	// First click: member lacks role -> add role.
+	router.HandleInteraction(ctx, client, interaction)
+
+	if len(client.added) != 1 || client.added[0].roleID != "role-1" || client.added[0].userID != "user-99" {
+		t.Fatalf("expected GuildMemberRoleAdd for role-1, got %+v", client.added)
+	}
+	if len(client.responses) != 1 || client.responses[0].resp.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected 1 ephemeral response after add, got %+v", client.responses)
+	}
+
+	// Second click: member has role -> remove role.
+	router.HandleInteraction(ctx, client, interaction)
+
+	if len(client.removed) != 1 || client.removed[0].roleID != "role-1" || client.removed[0].userID != "user-99" {
+		t.Fatalf("expected GuildMemberRoleRemove for role-1, got %+v", client.removed)
+	}
+	if len(client.responses) != 2 || client.responses[1].resp.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected 2nd ephemeral response after remove, got %+v", client.responses)
+	}
+}
+
+func TestRoleToggleHandlesDiscordErrorGracefully(t *testing.T) {
+	router, _, client := setupTestEnv(t)
+	ctx := context.Background()
+	client.addRoleErr = errors.New("missing permissions")
+
+	interaction := &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User: &discordgo.User{ID: "user-99"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID:      "role_toggle:role-1",
+				ComponentType: discordgo.ButtonComponent,
+			},
+		},
+	}
+
+	router.HandleInteraction(ctx, client, interaction)
+
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 ephemeral error response, got %d", len(client.responses))
+	}
+	resp := client.responses[0].resp
+	if resp.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral flag, got %v", resp.Data.Flags)
+	}
+	if !strings.Contains(strings.ToLower(resp.Data.Content), "failed") && !strings.Contains(strings.ToLower(resp.Data.Content), "error") {
+		t.Fatalf("expected error message in response, got %q", resp.Data.Content)
+	}
+}
+
+func TestWelcomeAndAutoroleCommandsPreserveExistingSettings(t *testing.T) {
+	router, guilds, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:         "guild-1",
+		ModlogChannelID: "modlog-ch",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: "welcome",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{
+					{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "welcome-ch"},
+					{Name: "message", Type: discordgo.ApplicationCommandOptionString, Value: "Hi {user}!"},
+				},
+			},
+		},
+	})
+
+	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageRoles,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: "autorole",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{
+					{Name: "role", Type: discordgo.ApplicationCommandOptionRole, Value: "role-auto"},
+				},
+			},
+		},
+	})
+
+	got, err := guilds.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("guilds.Get: %v", err)
+	}
+	if got.ModlogChannelID != "modlog-ch" || got.WelcomeChannelID != "welcome-ch" || got.WelcomeMessage != "Hi {user}!" || got.AutoroleID != "role-auto" {
+		t.Fatalf("unexpected guild settings: %+v", got)
+	}
+}
+
+func TestRoleMenuCommandSplitsRowsAndParsesMentions(t *testing.T) {
+	router, _, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:      discordgo.InteractionApplicationCommand,
+			GuildID:   "guild-1",
+			ChannelID: "roles-ch",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageRoles,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: "rolemenu",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{
+					{Name: "title", Type: discordgo.ApplicationCommandOptionString, Value: "Pick Roles"},
+					{Name: "roles", Type: discordgo.ApplicationCommandOptionString, Value: "<@&r1>, r2, r3, r4, r5, <@&r6>, r2"},
+				},
+			},
+		},
+	})
+
+	if len(client.complexes) != 1 {
+		t.Fatalf("expected 1 role menu message, got %d", len(client.complexes))
+	}
+	sent := client.complexes[0]
+	if sent.channelID != "roles-ch" {
+		t.Fatalf("expected channel roles-ch, got %q", sent.channelID)
+	}
+	if len(sent.data.Components) != 2 {
+		t.Fatalf("expected 2 action rows for 6 unique roles, got %d", len(sent.data.Components))
+	}
+	row1 := sent.data.Components[0].(discordgo.ActionsRow)
+	row2 := sent.data.Components[1].(discordgo.ActionsRow)
+	if len(row1.Components) != 5 || len(row2.Components) != 1 {
+		t.Fatalf("unexpected row button counts: %d, %d", len(row1.Components), len(row2.Components))
+	}
+	btn6 := row2.Components[0].(discordgo.Button)
+	if btn6.CustomID != "role_toggle:r6" {
+		t.Fatalf("expected custom_id role_toggle:r6, got %q", btn6.CustomID)
+	}
+}
