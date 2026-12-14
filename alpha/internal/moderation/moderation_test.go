@@ -514,20 +514,16 @@ func TestWarnPersistsAndWarningsLists(t *testing.T) {
 	assertEphemeralResponse(t, client, 1, "rude behavior")
 }
 
-func TestKickDefaultReasonAndModlogCommand(t *testing.T) {
-	router, guilds, _, client := setupTestEnv(t)
+func TestKickDefaultReasonAndSetModlog(t *testing.T) {
+	router, guilds, warnings, client := setupTestEnv(t)
 	ctx := context.Background()
+	svc := moderation.NewService(guilds, warnings, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	// Set modlog channel via /modlog
-	modlogSet := newSlashInteraction("guild-1", "admin-1", "modlog", discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name:  "channel",
-			Type:  discordgo.ApplicationCommandOptionChannel,
-			Value: "modlog-ch-2",
-		},
-	)
-	router.HandleInteraction(ctx, client, modlogSet)
-	assertEphemeralResponse(t, client, 0, "modlog-ch-2")
+	// Set modlog channel via service (slash command /modlog removed in favor of /settings)
+	msg, err := svc.SetModlog(ctx, "guild-1", "modlog-ch-2")
+	if err != nil || !strings.Contains(msg, "modlog-ch-2") {
+		t.Fatalf("svc.SetModlog failed: msg=%q err=%v", msg, err)
+	}
 
 	settings, err := guilds.Get(ctx, "guild-1")
 	if err != nil {
@@ -561,9 +557,10 @@ func TestKickDefaultReasonAndModlogCommand(t *testing.T) {
 		t.Fatalf("expected modlog embed in modlog-ch-2, got %+v", client.embeds)
 	}
 
-	// Clear modlog channel via /modlog with no options
-	modlogClear := newSlashInteraction("guild-1", "admin-1", "modlog", discordgo.PermissionManageGuild)
-	router.HandleInteraction(ctx, client, modlogClear)
+	// Clear modlog channel via service
+	if _, err := svc.SetModlog(ctx, "guild-1", ""); err != nil {
+		t.Fatalf("svc.SetModlog clear failed: %v", err)
+	}
 	settings, err = guilds.Get(ctx, "guild-1")
 	if err != nil {
 		t.Fatalf("guilds.Get after clear failed: %v", err)
@@ -1020,7 +1017,10 @@ func TestNoMuteCommandRegistered(t *testing.T) {
 		if seen["mute"] {
 			t.Fatalf("%s: /mute command MUST NOT be registered", name)
 		}
-		for _, required := range []string{"ban", "unban", "kick", "timeout", "untimeout", "warn", "warnings", "modlog"} {
+		if seen["modlog"] {
+			t.Fatalf("%s: /modlog command MUST NOT be registered", name)
+		}
+		for _, required := range []string{"ban", "unban", "kick", "timeout", "untimeout", "warn", "warnings"} {
 			if !seen[required] {
 				t.Fatalf("%s: expected /%s command to be registered", name, required)
 			}

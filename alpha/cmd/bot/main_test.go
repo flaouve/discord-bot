@@ -212,23 +212,30 @@ func TestBuildAppRegistersExpectedCommandsAndNoMute(t *testing.T) {
 		cmds[cmd.Name] = cmd
 	}
 
-	if _, hasMute := cmds["mute"]; hasMute {
-		t.Fatal("expected /mute command NOT to be registered")
+	for _, removedCmd := range []string{"mute", "modlog", "welcome", "autorole"} {
+		if _, has := cmds[removedCmd]; has {
+			t.Fatalf("expected /%s command NOT to be registered", removedCmd)
+		}
 	}
 
-	for _, requiredCmd := range []string{"settings", "ban", "unban", "untimeout", "kick", "timeout", "warn", "warnings", "modlog", "setup", "embed", "welcome", "autorole", "rolemenu", "rules"} {
+	for _, requiredCmd := range []string{"settings", "ban", "unban", "untimeout", "kick", "timeout", "warn", "warnings", "setup", "embed", "rolemenu", "rules"} {
 		if _, ok := cmds[requiredCmd]; !ok {
 			t.Fatalf("expected command %q to be registered", requiredCmd)
 		}
 	}
 
-	settingsSubs := make(map[string]bool)
-	for _, opt := range cmds["settings"].Options {
-		settingsSubs[opt.Name] = true
+	if len(cmds["settings"].Options) != 1 || cmds["settings"].Options[0].Name != "section" {
+		t.Fatalf("expected /settings to have single 'section' option, got %+v", cmds["settings"].Options)
 	}
-	for _, wantSub := range []string{"view", "set", "profile", "embed", "logs", "log_toggle", "log_channel", "log_format"} {
-		if !settingsSubs[wantSub] {
-			t.Fatalf("expected /settings subcommand %q, got %+v", wantSub, settingsSubs)
+	sectionChoices := make(map[string]bool)
+	for _, ch := range cmds["settings"].Options[0].Choices {
+		if v, ok := ch.Value.(string); ok {
+			sectionChoices[v] = true
+		}
+	}
+	for _, wantSec := range []string{"overview", "moderation", "onboarding", "appearance", "profile", "logging"} {
+		if !sectionChoices[wantSec] {
+			t.Fatalf("expected /settings section choice %q, got %+v", wantSec, sectionChoices)
 		}
 	}
 
@@ -257,20 +264,22 @@ func TestEndToEndTimedBanLoggingAndAutoExpiryWiring(t *testing.T) {
 		t.Fatalf("rules.Set: %v", err)
 	}
 
-	// 1. Configure logging destination via /settings log_channel.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_channel",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "log-ch-1"},
+	// 1. Configure logging destination via interactive settings_log:ch component.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-log-ch",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_log:ch:moderation:mod_ban",
+				Values:   []string{"log-ch-1"},
 			},
 		},
-	))
+	})
 
 	logCfg, err := app.logs.Get(ctx, "guild-1")
 	if err != nil {
@@ -329,21 +338,21 @@ func TestEndToEndTimedBanLoggingAndAutoExpiryWiring(t *testing.T) {
 		t.Fatalf("expected Unban embed title, got %q", embeds[1].embed.Title)
 	}
 
-	// 4. Toggle moderation format to plain text via /settings log_format and verify /untimeout logs plain text.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_format",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "embed", Type: discordgo.ApplicationCommandOptionBoolean, Value: false},
-				{Name: "category", Type: discordgo.ApplicationCommandOptionString, Value: "moderation"},
+	// 4. Toggle moderation format to plain text via settings_log:cat_fmt and verify /untimeout logs plain text.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-log-fmt",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_log:cat_fmt:moderation:mod_ban",
 			},
 		},
-	))
+	})
 	app.router.HandleInteraction(ctx, client, newSlashInteraction(
 		"guild-1",
 		"mod-1",
@@ -378,52 +387,33 @@ func TestEndToEndDefaultDisabledNewEventsAndPerEventRouting(t *testing.T) {
 		t.Fatalf("rules.Set: %v", err)
 	}
 
-	// Configure legacy modlog channel for fallback verification.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "set",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "modlog_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "legacy-modlog"},
+	// Configure legacy modlog channel via settings_ui:mod_ch for fallback verification.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-mod-ch",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_ui:mod_ch",
+				Values:   []string{"legacy-modlog"},
 			},
 		},
-	))
+	})
 
 	// Configure per-event channels for member_join and message_reaction_add.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_channel",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
-				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "member_join"},
-				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-joins"},
-			},
-		},
-	))
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_channel",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
-				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "message_reaction_add"},
-				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-reacts"},
-			},
-		},
-	))
+	if err := app.logs.SetRoutingMode(ctx, "guild-1", store.RoutingModePerEvent); err != nil {
+		t.Fatalf("SetRoutingMode: %v", err)
+	}
+	if err := app.logs.SetEventChannel(ctx, "guild-1", store.LogEventMemberJoin, "ch-joins"); err != nil {
+		t.Fatalf("SetEventChannel member_join: %v", err)
+	}
+	if err := app.logs.SetEventChannel(ctx, "guild-1", store.LogEventMessageReactionAdd, "ch-reacts"); err != nil {
+		t.Fatalf("SetEventChannel message_reaction_add: %v", err)
+	}
 
 	// Without enabling member_join or message_reaction_add, both must be disabled by default.
 	app.logSvc.OnGuildMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
@@ -445,21 +435,21 @@ func TestEndToEndDefaultDisabledNewEventsAndPerEventRouting(t *testing.T) {
 		t.Fatalf("expected 0 embeds when new events are disabled by default, got %+v", embeds)
 	}
 
-	// Enable member_join via /settings log_toggle and fire OnGuildMemberAdd -> routed to ch-joins.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_toggle",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "enabled", Type: discordgo.ApplicationCommandOptionBoolean, Value: true},
-				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "member_join"},
+	// Enable member_join via settings_log:ev_toggle and fire OnGuildMemberAdd -> routed to ch-joins.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-ev-join",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_log:ev_toggle:member:member_join",
 			},
 		},
-	))
+	})
 	app.logSvc.OnGuildMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
 		Member: &discordgo.Member{
 			GuildID: "guild-1",
@@ -472,21 +462,21 @@ func TestEndToEndDefaultDisabledNewEventsAndPerEventRouting(t *testing.T) {
 		t.Fatalf("expected 1 member_join embed in ch-joins, got %+v", embeds)
 	}
 
-	// Enable message_reaction_add via /settings log_toggle and fire OnMessageReactionAdd -> routed to ch-reacts.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_toggle",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "enabled", Type: discordgo.ApplicationCommandOptionBoolean, Value: true},
-				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "message_reaction_add"},
+	// Enable message_reaction_add via settings_log:ev_toggle and fire OnMessageReactionAdd -> routed to ch-reacts.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-ev-react",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_log:ev_toggle:reactions:message_reaction_add",
 			},
 		},
-	))
+	})
 	app.logSvc.OnMessageReactionAdd(ctx, client, &discordgo.MessageReactionAdd{
 		MessageReaction: &discordgo.MessageReaction{
 			GuildID:   "guild-1",
@@ -518,22 +508,22 @@ func TestEndToEndDefaultDisabledNewEventsAndPerEventRouting(t *testing.T) {
 		t.Fatalf("expected /ban embed fallback to legacy-modlog, got %+v", embeds)
 	}
 
-	// Configure per-event channel for mod_ban -> /ban routes to ch-bans.
-	app.router.HandleInteraction(ctx, client, newSlashInteraction(
-		"guild-1",
-		"admin-1",
-		"settings",
-		discordgo.PermissionManageGuild,
-		&discordgo.ApplicationCommandInteractionDataOption{
-			Name: "log_channel",
-			Type: discordgo.ApplicationCommandOptionSubCommand,
-			Options: []*discordgo.ApplicationCommandInteractionDataOption{
-				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
-				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "mod_ban"},
-				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-bans"},
+	// Configure per-event channel for mod_ban via settings_log:ch -> /ban routes to ch-bans.
+	app.router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-ch-ban",
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageGuild,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: "settings_log:ch:moderation:mod_ban",
+				Values:   []string{"ch-bans"},
 			},
 		},
-	))
+	})
 	app.router.HandleInteraction(ctx, client, newSlashInteraction(
 		"guild-1",
 		"mod-1",

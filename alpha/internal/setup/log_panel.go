@@ -13,21 +13,13 @@ import (
 
 const settingsLogPrefix = "settings_log:"
 
-func (s *Service) openLogPanel(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {
+func (s *Service) openLogPanel(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, respType discordgo.InteractionResponseType) {
 	if s.logs == nil {
 		bot.ReplyEphemeral(client, i.Interaction, "Event logging is not configured.")
 		return
 	}
 
 	cat := store.LogCatModeration
-	if catRaw, ok := stringOption(opts, "category"); ok && strings.TrimSpace(catRaw) != "" {
-		cand := store.LogCategory(strings.ToLower(strings.TrimSpace(catRaw)))
-		if !store.IsValidCategory(cand) {
-			bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Unknown logging category %q.", catRaw))
-			return
-		}
-		cat = cand
-	}
 	ev := firstEventForCategory(cat)
 
 	settings, err := s.logs.Get(ctx, i.GuildID)
@@ -39,7 +31,7 @@ func (s *Service) openLogPanel(ctx context.Context, client bot.DiscordClient, i 
 
 	embed, components := buildLogPanel(client, i.GuildID, settings, guildCfg, cat, ev)
 	err = client.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseChannelMessageWithSource,
+		Type: respType,
 		Data: &discordgo.InteractionResponseData{
 			Embeds:     []*discordgo.MessageEmbed{embed},
 			Components: components,
@@ -518,6 +510,11 @@ func buildLogPanel(
 					Label:    "Clear Channel",
 					Style:    discordgo.DangerButton,
 					CustomID: fmt.Sprintf("%sclear_ch:%s:%s", settingsLogPrefix, cat, ev),
+				},
+				discordgo.Button{
+					Label:    "Back to Settings",
+					Style:    discordgo.SecondaryButton,
+					CustomID: settingsUIPrefix + "nav:overview",
 				},
 			},
 		},

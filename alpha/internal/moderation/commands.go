@@ -9,7 +9,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// Register registers all moderation slash commands (/ban, /unban, /kick, /timeout, /untimeout, /warn, /warnings, /modlog) on r.
+// Register registers all moderation slash commands (/ban, /unban, /kick, /timeout, /untimeout, /warn, /warnings) on r.
 func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRepo, rules *store.RuleRepo) {
 	RegisterWithDeps(r, guilds, warnings, rules, nil, nil, slog.Default())
 }
@@ -33,7 +33,6 @@ func RegisterWithDeps(
 	banPerms := int64(discordgo.PermissionBanMembers)
 	kickPerms := int64(discordgo.PermissionKickMembers)
 	modPerms := int64(discordgo.PermissionModerateMembers)
-	managePerms := int64(discordgo.PermissionManageGuild)
 	minDeleteDays := float64(0)
 	minRuleNum := float64(1)
 
@@ -320,29 +319,6 @@ func RegisterWithDeps(
 		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
 			opts := optionMap(i.ApplicationCommandData().Options)
 			msg, err := svc.ListWarnings(ctx, i.GuildID, stringOption(opts, "user"))
-			replyResult(client, i.Interaction, msg, err)
-		},
-	)
-
-	r.RegisterCommand(
-		&discordgo.ApplicationCommand{
-			Name:                     "modlog",
-			Description:              "Configure or clear the moderation audit-log channel",
-			DefaultMemberPermissions: &managePerms,
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:         discordgo.ApplicationCommandOptionChannel,
-					Name:         "channel",
-					Description:  "Channel for moderation audit logs (omit to clear)",
-					Required:     false,
-					ChannelTypes: []discordgo.ChannelType{discordgo.ChannelTypeGuildText},
-				},
-			},
-		},
-		discordgo.PermissionManageGuild,
-		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
-			opts := optionMap(i.ApplicationCommandData().Options)
-			msg, err := svc.SetModlog(ctx, i.GuildID, stringOption(opts, "channel"))
 			replyResult(client, i.Interaction, msg, err)
 		},
 	)

@@ -9,7 +9,7 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// Register registers onboarding slash commands (/welcome, /autorole, /rolemenu),
+// Register registers the /rolemenu slash command,
 // the role_toggle: component handler, and the GuildMemberAdd handler on r.
 func Register(r *bot.Router, guilds *store.GuildRepo) {
 	if r == nil {
@@ -17,59 +17,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo) {
 	}
 
 	svc := NewService(guilds, slog.Default())
-	manageGuildPerms := int64(discordgo.PermissionManageGuild)
 	manageRolesPerms := int64(discordgo.PermissionManageRoles)
-
-	r.RegisterCommand(
-		&discordgo.ApplicationCommand{
-			Name:                     "welcome",
-			Description:              "Configure or disable welcome messages for new members",
-			DefaultMemberPermissions: &manageGuildPerms,
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:         discordgo.ApplicationCommandOptionChannel,
-					Name:         "channel",
-					Description:  "Channel for welcome messages (omit to disable)",
-					Required:     false,
-					ChannelTypes: []discordgo.ChannelType{discordgo.ChannelTypeGuildText},
-				},
-				{
-					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "message",
-					Description: "Welcome message template (supports {user} and {server})",
-					Required:    false,
-				},
-			},
-		},
-		discordgo.PermissionManageGuild,
-		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
-			opts := optionMap(i.ApplicationCommandData().Options)
-			msg, err := svc.SetWelcome(ctx, i.GuildID, stringOption(opts, "channel"), stringOption(opts, "message"))
-			replyResult(client, i.Interaction, msg, err)
-		},
-	)
-
-	r.RegisterCommand(
-		&discordgo.ApplicationCommand{
-			Name:                     "autorole",
-			Description:              "Configure or clear the role automatically assigned to new members",
-			DefaultMemberPermissions: &manageRolesPerms,
-			Options: []*discordgo.ApplicationCommandOption{
-				{
-					Type:        discordgo.ApplicationCommandOptionRole,
-					Name:        "role",
-					Description: "Role to assign on join (omit to clear)",
-					Required:    false,
-				},
-			},
-		},
-		discordgo.PermissionManageRoles,
-		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
-			opts := optionMap(i.ApplicationCommandData().Options)
-			msg, err := svc.SetAutorole(ctx, i.GuildID, stringOption(opts, "role"))
-			replyResult(client, i.Interaction, msg, err)
-		},
-	)
 
 	r.RegisterCommand(
 		&discordgo.ApplicationCommand{

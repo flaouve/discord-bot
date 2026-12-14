@@ -337,9 +337,20 @@ func TestRoleToggleHandlesDiscordErrorGracefully(t *testing.T) {
 	}
 }
 
-func TestWelcomeAndAutoroleCommandsPreserveExistingSettings(t *testing.T) {
-	router, guilds, client := setupTestEnv(t)
+func TestWelcomeAndAutoroleServicePreserveExistingSettingsAndNotRegisteredAsCommands(t *testing.T) {
+	router, guilds, _ := setupTestEnv(t)
 	ctx := context.Background()
+
+	seen := make(map[string]bool)
+	for _, cmd := range router.Commands() {
+		seen[cmd.Name] = true
+	}
+	if seen["welcome"] || seen["autorole"] {
+		t.Fatalf("expected /welcome and /autorole NOT to be registered, got %+v", seen)
+	}
+	if !seen["rolemenu"] {
+		t.Fatalf("expected /rolemenu to be registered, got %+v", seen)
+	}
 
 	if err := guilds.Upsert(ctx, store.GuildSettings{
 		GuildID:         "guild-1",
@@ -348,40 +359,13 @@ func TestWelcomeAndAutoroleCommandsPreserveExistingSettings(t *testing.T) {
 		t.Fatalf("guilds.Upsert: %v", err)
 	}
 
-	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
-		Interaction: &discordgo.Interaction{
-			Type:    discordgo.InteractionApplicationCommand,
-			GuildID: "guild-1",
-			Member: &discordgo.Member{
-				Permissions: discordgo.PermissionManageGuild,
-				User:        &discordgo.User{ID: "admin-1"},
-			},
-			Data: discordgo.ApplicationCommandInteractionData{
-				Name: "welcome",
-				Options: []*discordgo.ApplicationCommandInteractionDataOption{
-					{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "welcome-ch"},
-					{Name: "message", Type: discordgo.ApplicationCommandOptionString, Value: "Hi {user}!"},
-				},
-			},
-		},
-	})
-
-	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
-		Interaction: &discordgo.Interaction{
-			Type:    discordgo.InteractionApplicationCommand,
-			GuildID: "guild-1",
-			Member: &discordgo.Member{
-				Permissions: discordgo.PermissionManageRoles,
-				User:        &discordgo.User{ID: "admin-1"},
-			},
-			Data: discordgo.ApplicationCommandInteractionData{
-				Name: "autorole",
-				Options: []*discordgo.ApplicationCommandInteractionDataOption{
-					{Name: "role", Type: discordgo.ApplicationCommandOptionRole, Value: "role-auto"},
-				},
-			},
-		},
-	})
+	svc := onboarding.NewService(guilds, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := svc.SetWelcome(ctx, "guild-1", "welcome-ch", "Hi {user}!"); err != nil {
+		t.Fatalf("svc.SetWelcome: %v", err)
+	}
+	if _, err := svc.SetAutorole(ctx, "guild-1", "role-auto"); err != nil {
+		t.Fatalf("svc.SetAutorole: %v", err)
+	}
 
 	got, err := guilds.Get(ctx, "guild-1")
 	if err != nil {
