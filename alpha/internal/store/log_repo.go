@@ -15,16 +15,17 @@ type CategoryConfig struct {
 	EmbedOverride *bool
 }
 
-// EventConfig stores per-event logging overrides.
+// EventConfig stores per-event logging overrides and channel routing.
 type EventConfig struct {
 	Enabled       *bool
+	ChannelID     string
 	EmbedOverride *bool
 }
 
 // LogSettings is a resolved snapshot of a guild's event logging configuration.
 type LogSettings struct {
 	GuildID         string
-	RoutingMode     RoutingMode // "single" | "per_category"
+	RoutingMode     RoutingMode // "single" | "per_category" | "per_event"
 	SingleChannelID string
 	GlobalEmbed     bool // default true
 	Categories      map[LogCategory]CategoryConfig
@@ -64,7 +65,7 @@ func (s LogSettings) UseEmbed(eventType LogEventType) bool {
 // ResolveChannel returns the target Discord channel ID for cat given the routing mode
 // and optional legacyModlogChannelID fallback for moderation logs.
 func (s LogSettings) ResolveChannel(cat LogCategory, legacyModlogChannelID string) string {
-	if s.RoutingMode == RoutingModePerCategory {
+	if s.RoutingMode == RoutingModePerCategory || s.RoutingMode == RoutingModePerEvent {
 		if c, ok := s.Categories[cat]; ok && c.ChannelID != "" {
 			return c.ChannelID
 		}
@@ -81,6 +82,28 @@ func (s LogSettings) ResolveChannel(cat LogCategory, legacyModlogChannelID strin
 		return legacyModlogChannelID
 	}
 	return ""
+}
+
+// ResolveChannelForEvent returns the target Discord channel ID for ev given the routing mode
+// and optional legacyModlogChannelID fallback for moderation logs.
+func (s LogSettings) ResolveChannelForEvent(ev LogEventType, legacyModlogChannelID string) string {
+	cat, ok := CategoryForEvent(ev)
+	if !ok {
+		return ""
+	}
+	if s.RoutingMode == RoutingModePerEvent {
+		if e, ok := s.Events[ev]; ok && e.ChannelID != "" {
+			return e.ChannelID
+		}
+		if c, ok := s.Categories[cat]; ok && c.ChannelID != "" {
+			return c.ChannelID
+		}
+		if cat == LogCatModeration {
+			return legacyModlogChannelID
+		}
+		return ""
+	}
+	return s.ResolveChannel(cat, legacyModlogChannelID)
 }
 
 // LogRepo persists and retrieves guild logging configuration in SQLite.
@@ -125,8 +148,9 @@ func (r *LogRepo) Get(ctx context.Context, guildID string) (LogSettings, error) 
 		return LogSettings{}, fmt.Errorf("log repo get config: %w", err)
 	}
 	if err == nil {
-		if mode == string(RoutingModePerCategory) {
-			settings.RoutingMode = RoutingModePerCategory
+		parsedMode := RoutingMode(mode)
+		if IsValidRoutingMode(parsedMode) {
+			settings.RoutingMode = parsedMode
 		} else {
 			settings.RoutingMode = RoutingModeSingle
 		}
@@ -166,7 +190,7 @@ func (r *LogRepo) Get(ctx context.Context, guildID string) (LogSettings, error) 
 	}
 
 	const evQuery = `
-		SELECT event_type, enabled, embed_override
+		SELECT event_type, enabled, channel_id, embed_override
 		FROM guild_log_events
 		WHERE guild_id = ?
 	`
@@ -180,13 +204,15 @@ func (r *LogRepo) Get(ctx context.Context, guildID string) (LogSettings, error) 
 		var (
 			evName        string
 			enabled       sql.NullInt64
+			channelID     string
 			embedOverride sql.NullInt64
 		)
-		if err := evRows.Scan(&evName, &enabled, &embedOverride); err != nil {
+		if err := evRows.Scan(&evName, &enabled, &channelID, &embedOverride); err != nil {
 			return LogSettings{}, fmt.Errorf("log repo get events scan: %w", err)
 		}
 		settings.Events[LogEventType(evName)] = EventConfig{
 			Enabled:       nullIntToBoolPtr(enabled),
+			ChannelID:     channelID,
 			EmbedOverride: nullIntToBoolPtr(embedOverride),
 		}
 	}
@@ -276,7 +302,7 @@ func (r *LogRepo) SetEventEnabled(ctx context.Context, guildID string, ev LogEve
 	return nil
 }
 
-// SetRoutingMode updates the guild's channel routing mode ("single" or "per_category").
+// SetRoutingMode updates the guild's channel routing mode ("single", "per_category", or "per_event").
 func (r *LogRepo) SetRoutingMode(ctx context.Context, guildID string, mode RoutingMode) error {
 	if r == nil || r.db == nil {
 		return errors.New("log repo set routing mode: db is nil")
@@ -284,7 +310,7 @@ func (r *LogRepo) SetRoutingMode(ctx context.Context, guildID string, mode Routi
 	if guildID == "" {
 		return errors.New("log repo set routing mode: guild_id is required")
 	}
-	if mode != RoutingModeSingle && mode != RoutingModePerCategory {
+	if !IsValidRoutingMode(mode) {
 		return fmt.Errorf("log repo set routing mode: invalid routing mode %q", mode)
 	}
 
@@ -341,6 +367,30 @@ func (r *LogRepo) SetCategoryChannel(ctx context.Context, guildID string, cat Lo
 	`
 	if _, err := r.db.ExecContext(ctx, query, guildID, string(cat), channelID); err != nil {
 		return fmt.Errorf("log repo set category channel: %w", err)
+	}
+	return nil
+}
+
+// SetEventChannel updates the destination channel ID for ev (empty string clears it).
+func (r *LogRepo) SetEventChannel(ctx context.Context, guildID string, ev LogEventType, channelID string) error {
+	if r == nil || r.db == nil {
+		return errors.New("log repo set event channel: db is nil")
+	}
+	if guildID == "" {
+		return errors.New("log repo set event channel: guild_id is required")
+	}
+	if !IsValidEventType(ev) {
+		return fmt.Errorf("log repo set event channel: unknown event type %q", ev)
+	}
+
+	const query = `
+		INSERT INTO guild_log_events (guild_id, event_type, channel_id)
+		VALUES (?, ?, ?)
+		ON CONFLICT(guild_id, event_type) DO UPDATE SET
+			channel_id = excluded.channel_id
+	`
+	if _, err := r.db.ExecContext(ctx, query, guildID, string(ev), channelID); err != nil {
+		return fmt.Errorf("log repo set event channel: %w", err)
 	}
 	return nil
 }

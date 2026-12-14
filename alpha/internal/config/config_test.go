@@ -25,7 +25,7 @@ func TestLoadDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if cfg.Token != "tok-123" || cfg.BotName != "Alpha" || cfg.DBPath != "./alpha.db" {
+	if cfg.Token != "tok-123" || cfg.BotName != "Kekse" || cfg.DBPath != "./kekse.db" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 }

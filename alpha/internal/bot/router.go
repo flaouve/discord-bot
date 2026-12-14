@@ -15,6 +15,9 @@ type CommandHandler func(ctx context.Context, client DiscordClient, i *discordgo
 // ComponentHandler handles a message component (button/select) interaction.
 type ComponentHandler func(ctx context.Context, client DiscordClient, i *discordgo.InteractionCreate)
 
+// AutocompleteHandler handles an application command autocomplete interaction.
+type AutocompleteHandler func(ctx context.Context, client DiscordClient, i *discordgo.InteractionCreate)
+
 type commandEntry struct {
 	def          *discordgo.ApplicationCommand
 	requiredPerm int64
@@ -28,12 +31,13 @@ type componentEntry struct {
 
 // Router dispatches Discord interactions and member-join events to registered handlers.
 type Router struct {
-	mu          sync.RWMutex
-	logger      *slog.Logger
-	commands    map[string]commandEntry
-	commandDefs []*discordgo.ApplicationCommand
-	components  []componentEntry
-	memberAdd   []func(context.Context, DiscordClient, *discordgo.GuildMemberAdd)
+	mu            sync.RWMutex
+	logger        *slog.Logger
+	commands      map[string]commandEntry
+	commandDefs   []*discordgo.ApplicationCommand
+	components    []componentEntry
+	autocompletes map[string]AutocompleteHandler
+	memberAdd     []func(context.Context, DiscordClient, *discordgo.GuildMemberAdd)
 }
 
 // NewRouter creates a Router that logs diagnostics to logger (or slog.Default if nil).
@@ -42,8 +46,9 @@ func NewRouter(logger *slog.Logger) *Router {
 		logger = slog.Default()
 	}
 	return &Router{
-		logger:   logger,
-		commands: make(map[string]commandEntry),
+		logger:        logger,
+		commands:      make(map[string]commandEntry),
+		autocompletes: make(map[string]AutocompleteHandler),
 	}
 }
 
@@ -96,6 +101,21 @@ func (r *Router) RegisterComponent(prefix string, h ComponentHandler) {
 	})
 }
 
+// RegisterAutocomplete registers an autocomplete handler for the given command name.
+func (r *Router) RegisterAutocomplete(commandName string, h AutocompleteHandler) {
+	if r == nil || commandName == "" || h == nil {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.autocompletes == nil {
+		r.autocompletes = make(map[string]AutocompleteHandler)
+	}
+	r.autocompletes[commandName] = h
+}
+
 // RegisterMemberAdd registers a handler invoked on GuildMemberAdd events.
 func (r *Router) RegisterMemberAdd(h func(context.Context, DiscordClient, *discordgo.GuildMemberAdd)) {
 	if r == nil || h == nil {
@@ -130,7 +150,10 @@ func (r *Router) HandleInteraction(ctx context.Context, client DiscordClient, i 
 
 	switch i.Type {
 	case discordgo.InteractionApplicationCommand:
-		data := i.ApplicationCommandData()
+		data, ok := i.Data.(discordgo.ApplicationCommandInteractionData)
+		if !ok {
+			return
+		}
 
 		r.mu.RLock()
 		entry, ok := r.commands[data.Name]
@@ -151,7 +174,10 @@ func (r *Router) HandleInteraction(ctx context.Context, client DiscordClient, i 
 		entry.handler(ctx, client, i)
 
 	case discordgo.InteractionMessageComponent:
-		data := i.MessageComponentData()
+		data, ok := i.Data.(discordgo.MessageComponentInteractionData)
+		if !ok {
+			return
+		}
 
 		r.mu.RLock()
 		var matched ComponentHandler
@@ -169,6 +195,22 @@ func (r *Router) HandleInteraction(ctx context.Context, client DiscordClient, i 
 		}
 
 		matched(ctx, client, i)
+
+	case discordgo.InteractionApplicationCommandAutocomplete:
+		data, ok := i.Data.(discordgo.ApplicationCommandInteractionData)
+		if !ok {
+			return
+		}
+
+		r.mu.RLock()
+		h, ok := r.autocompletes[data.Name]
+		r.mu.RUnlock()
+
+		if !ok || h == nil {
+			return
+		}
+
+		h(ctx, client, i)
 	}
 }
 

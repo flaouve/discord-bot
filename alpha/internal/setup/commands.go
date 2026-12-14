@@ -3,8 +3,8 @@ package setup
 import (
 	"github.com/bwmarrin/discordgo"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 )
 
 // Register registers /setup, /settings, and /embed slash commands on the router.
@@ -162,16 +162,17 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 						Choices:     categoryChoices,
 					},
 					{
-						Type:        discordgo.ApplicationCommandOptionString,
-						Name:        "event",
-						Description: "Specific event key (e.g. mod_ban, message_edit, member_avatar)",
+						Type:         discordgo.ApplicationCommandOptionString,
+						Name:         "event",
+						Description:  "Specific event key (e.g. mod_ban, message_edit, member_avatar)",
+						Autocomplete: true,
 					},
 				},
 			},
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
 				Name:        "log_channel",
-				Description: "Configure single or per-category event log destination channels",
+				Description: "Configure single, per-category, or per-event log destination channels",
 				Options: []*discordgo.ApplicationCommandOption{
 					{
 						Type:        discordgo.ApplicationCommandOptionString,
@@ -180,6 +181,7 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 						Choices: []*discordgo.ApplicationCommandOptionChoice{
 							{Name: "Single channel (all logs)", Value: string(store.RoutingModeSingle)},
 							{Name: "Per-category channels", Value: string(store.RoutingModePerCategory)},
+							{Name: "Per-event channels", Value: string(store.RoutingModePerEvent)},
 						},
 					},
 					{
@@ -187,6 +189,12 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 						Name:        "category",
 						Description: "Category whose channel to set or clear",
 						Choices:     categoryChoices,
+					},
+					{
+						Type:         discordgo.ApplicationCommandOptionString,
+						Name:         "event",
+						Description:  "Specific event key whose channel to set or clear",
+						Autocomplete: true,
 					},
 					{
 						Type:        discordgo.ApplicationCommandOptionChannel,
@@ -216,9 +224,10 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 						Choices:     categoryChoices,
 					},
 					{
-						Type:        discordgo.ApplicationCommandOptionString,
-						Name:        "event",
-						Description: "Specific event key to override (e.g. mod_ban, typing_start)",
+						Type:         discordgo.ApplicationCommandOptionString,
+						Name:         "event",
+						Description:  "Specific event key to override (e.g. mod_ban, typing_start)",
+						Autocomplete: true,
 					},
 					{
 						Type:        discordgo.ApplicationCommandOptionBoolean,
@@ -231,6 +240,7 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 	}, manageGuildPerm, svc.HandleSettings)
 
 	r.RegisterComponent(settingsLogPrefix, svc.HandleLogComponent)
+	r.RegisterAutocomplete("settings", svc.HandleSettingsAutocomplete)
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{
 		Name:                     "embed",

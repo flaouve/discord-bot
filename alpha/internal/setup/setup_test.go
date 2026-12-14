@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/setup"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/setup"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -78,7 +78,7 @@ func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *fakeClient) {
 
 	guilds := store.NewGuildRepo(db)
 	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	setup.Register(router, guilds, "Alpha")
+	setup.Register(router, guilds, "Kekse")
 	return router, guilds, &fakeClient{botID: "bot-1"}
 }
 
@@ -123,7 +123,7 @@ func TestSetupConfiguresAllFieldsAndNickname(t *testing.T) {
 	if s.ModlogChannelID != "ch-mod" || s.WelcomeChannelID != "ch-wel" || s.WelcomeMessage != "Hi {user}!" || s.AutoroleID != "role-1" || s.BotNickname != "Sunucu Botu" {
 		t.Fatalf("unexpected saved settings: %+v", s)
 	}
-	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Alpha") {
+	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Kekse") {
 		t.Fatalf("expected summary mentioning bot name, got %+v", client.responses)
 	}
 }
@@ -173,13 +173,13 @@ func TestSettingsProfileUpdatesAndResetsBotNickname(t *testing.T) {
 		Name: "profile",
 		Type: discordgo.ApplicationCommandOptionSubCommand,
 		Options: []*discordgo.ApplicationCommandInteractionDataOption{
-			{Name: "nickname", Type: discordgo.ApplicationCommandOptionString, Value: "Alpha TR"},
+			{Name: "nickname", Type: discordgo.ApplicationCommandOptionString, Value: "Kekse TR"},
 		},
 	}))
 
 	s, _ := guilds.Get(context.Background(), "guild-1")
-	if s.BotNickname != "Alpha TR" {
-		t.Fatalf("expected BotNickname 'Alpha TR', got %q", s.BotNickname)
+	if s.BotNickname != "Kekse TR" {
+		t.Fatalf("expected BotNickname 'Kekse TR', got %q", s.BotNickname)
 	}
 
 	// Reset nickname (omitted nickname option -> "")
@@ -205,7 +205,7 @@ func TestSettingsProfileHandlesDiscordErrorGracefully(t *testing.T) {
 		Name: "profile",
 		Type: discordgo.ApplicationCommandOptionSubCommand,
 		Options: []*discordgo.ApplicationCommandInteractionDataOption{
-			{Name: "nickname", Type: discordgo.ApplicationCommandOptionString, Value: "Alpha TR"},
+			{Name: "nickname", Type: discordgo.ApplicationCommandOptionString, Value: "Kekse TR"},
 		},
 	}))
 
@@ -279,7 +279,7 @@ func setupTestEnvWithLogs(t *testing.T) (*bot.Router, *store.GuildRepo, *store.L
 	guilds := store.NewGuildRepo(db)
 	logs := store.NewLogRepo(db)
 	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	svc := setup.RegisterWithLogs(router, guilds, logs, "Alpha")
+	svc := setup.RegisterWithLogs(router, guilds, logs, "Kekse")
 	return router, guilds, logs, svc, &fakeClient{botID: "bot-1"}
 }
 
@@ -669,7 +669,7 @@ func TestSettingsLogsInteractivePanelAndComponentActions(t *testing.T) {
 	// Verify 5 rows structure
 	row1 := resp.Data.Components[0].(discordgo.ActionsRow)
 	catMenu := row1.Components[0].(discordgo.SelectMenu)
-	if catMenu.CustomID != "settings_log:cat" || len(catMenu.Options) != 7 {
+	if catMenu.CustomID != "settings_log:cat" || len(catMenu.Options) != len(store.AllCategories()) {
 		t.Fatalf("unexpected row 1 category menu: %+v", catMenu)
 	}
 	row2 := resp.Data.Components[1].(discordgo.ActionsRow)
@@ -695,7 +695,7 @@ func TestSettingsLogsInteractivePanelAndComponentActions(t *testing.T) {
 		t.Fatalf("expected InteractionResponseUpdateMessage, got %v", upd.Type)
 	}
 	evMenu2 := upd.Data.Components[1].(discordgo.ActionsRow).Components[0].(discordgo.SelectMenu)
-	if evMenu2.CustomID != "settings_log:ev:messages" || len(evMenu2.Options) != 3 {
+	if evMenu2.CustomID != "settings_log:ev:messages" || len(evMenu2.Options) != len(store.EventsForCategory(store.LogCatMessages)) {
 		t.Fatalf("expected messages event menu, got %+v", evMenu2)
 	}
 
@@ -883,4 +883,583 @@ func TestSettingsLogsAndAnnouncementEmbedBoundFooterAndTotalLen(t *testing.T) {
 		t.Fatalf("expected 1 sent embed, got %d", len(client.sentEmbeds))
 	}
 	assertEmbedBounds("/embed", client.sentEmbeds[0].embed)
+}
+
+func autocompleteInteraction(perm int64, commandName, subcommand string, opts ...*discordgo.ApplicationCommandInteractionDataOption) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommandAutocomplete,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "admin-1"},
+				Permissions: perm,
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: commandName,
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{
+					{
+						Name:    subcommand,
+						Type:    discordgo.ApplicationCommandOptionSubCommand,
+						Options: opts,
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestSettingsLogChannelPerEventAndMismatch(t *testing.T) {
+	router, _, logs, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	// 1. Set event channel without explicit mode -> auto-switches to per_event
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "voice_join"},
+			{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-vj"},
+		},
+	}))
+	s, err := logs.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("logs.Get: %v", err)
+	}
+	if s.RoutingMode != store.RoutingModePerEvent {
+		t.Fatalf("expected auto-switch to RoutingModePerEvent, got %q", s.RoutingMode)
+	}
+	if s.Events[store.LogEventVoiceJoin].ChannelID != "ch-vj" {
+		t.Fatalf("expected voice_join channel ch-vj, got %q", s.Events[store.LogEventVoiceJoin].ChannelID)
+	}
+
+	// 2. Set another event channel with matching category provided -> sets event channel without mutating category channel
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "category", Type: discordgo.ApplicationCommandOptionString, Value: "voice"},
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "voice_stream"},
+			{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-vs"},
+		},
+	}))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.Events[store.LogEventVoiceStream].ChannelID != "ch-vs" {
+		t.Fatalf("expected voice_stream channel ch-vs, got %q", s.Events[store.LogEventVoiceStream].ChannelID)
+	}
+	if s.Categories[store.LogCatVoice].ChannelID != "" {
+		t.Fatalf("expected voice category channel to remain empty, got %q", s.Categories[store.LogCatVoice].ChannelID)
+	}
+
+	// 3. Clear event channel by omitting channel
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "voice_join"},
+		},
+	}))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.Events[store.LogEventVoiceJoin].ChannelID != "" {
+		t.Fatalf("expected voice_join channel cleared, got %q", s.Events[store.LogEventVoiceJoin].ChannelID)
+	}
+	if s.Events[store.LogEventVoiceStream].ChannelID != "ch-vs" {
+		t.Fatalf("expected voice_stream channel ch-vs preserved, got %q", s.Events[store.LogEventVoiceStream].ChannelID)
+	}
+
+	// 4. Switch to single then explicitly back to per_event
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "single"},
+		},
+	}))
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
+		},
+	}))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerEvent || s.Events[store.LogEventVoiceStream].ChannelID != "ch-vs" {
+		t.Fatalf("expected per_event mode preserving ch-vs, got %+v", s)
+	}
+
+	// 5. Validation errors must NOT mutate routing mode or event channels
+	// Invalid mode
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "invalid_mode"},
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "voice_join"},
+			{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-bad"},
+		},
+	}))
+	if !strings.Contains(client.responses[len(client.responses)-1].Data.Content, "Invalid routing mode") {
+		t.Fatalf("expected invalid routing mode error, got %q", client.responses[len(client.responses)-1].Data.Content)
+	}
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerEvent || s.Events[store.LogEventVoiceJoin].ChannelID != "" {
+		t.Fatalf("expected no mutation on invalid mode, got %+v", s)
+	}
+
+	// Invalid event WITH mode: single -> mode MUST NOT change to single!
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "single"},
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "not_an_event"},
+			{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-bad"},
+		},
+	}))
+	if !strings.Contains(client.responses[len(client.responses)-1].Data.Content, "Unknown logging event") {
+		t.Fatalf("expected unknown event error, got %q", client.responses[len(client.responses)-1].Data.Content)
+	}
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerEvent {
+		t.Fatalf("expected mode to remain per_event after invalid event error, got %q", s.RoutingMode)
+	}
+
+	// Mismatched category + event WITH mode: single -> mode MUST NOT change to single!
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "log_channel",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+		Options: []*discordgo.ApplicationCommandInteractionDataOption{
+			{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "single"},
+			{Name: "category", Type: discordgo.ApplicationCommandOptionString, Value: "messages"},
+			{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "voice_join"},
+			{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-bad"},
+		},
+	}))
+	if !strings.Contains(client.responses[len(client.responses)-1].Data.Content, "belongs to") {
+		t.Fatalf("expected category/event mismatch error, got %q", client.responses[len(client.responses)-1].Data.Content)
+	}
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerEvent || s.Events[store.LogEventVoiceJoin].ChannelID != "" {
+		t.Fatalf("expected no mutation on category/event mismatch, got %+v", s)
+	}
+}
+
+func TestSettingsEventAutocomplete(t *testing.T) {
+	router, _, _, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	// Verify command definitions advertise Autocomplete on event options & per_event mode choice
+	var settingsCmd *discordgo.ApplicationCommand
+	for _, cmd := range router.Commands() {
+		if cmd.Name == "settings" {
+			settingsCmd = cmd
+			break
+		}
+	}
+	if settingsCmd == nil {
+		t.Fatal("missing /settings command")
+	}
+	subMap := make(map[string]*discordgo.ApplicationCommandOption)
+	for _, sub := range settingsCmd.Options {
+		subMap[sub.Name] = sub
+	}
+	for _, subName := range []string{"log_toggle", "log_channel", "log_format"} {
+		sub := subMap[subName]
+		if sub == nil {
+			t.Fatalf("missing subcommand %q", subName)
+		}
+		var evOpt, modeOpt *discordgo.ApplicationCommandOption
+		for _, opt := range sub.Options {
+			if opt.Name == "event" {
+				evOpt = opt
+			}
+			if opt.Name == "mode" {
+				modeOpt = opt
+			}
+		}
+		if evOpt == nil || !evOpt.Autocomplete {
+			t.Fatalf("expected %s.event option with Autocomplete=true, got %+v", subName, evOpt)
+		}
+		if subName == "log_channel" {
+			if modeOpt == nil {
+				t.Fatal("expected log_channel.mode option")
+			}
+			hasPerEvent := false
+			for _, ch := range modeOpt.Choices {
+				if ch.Value == string(store.RoutingModePerEvent) {
+					hasPerEvent = true
+					break
+				}
+			}
+			if !hasPerEvent {
+				t.Fatalf("expected log_channel.mode choices to include %q", store.RoutingModePerEvent)
+			}
+		}
+	}
+
+	// 1. Query "voice" on log_channel without category
+	router.HandleInteraction(ctx, client, autocompleteInteraction(discordgo.PermissionManageGuild, "settings", "log_channel",
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:    "event",
+			Type:    discordgo.ApplicationCommandOptionString,
+			Value:   "voice",
+			Focused: true,
+		},
+	))
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 autocomplete response, got %d", len(client.responses))
+	}
+	resp := client.responses[0]
+	if resp.Type != discordgo.InteractionApplicationCommandAutocompleteResult {
+		t.Fatalf("expected InteractionApplicationCommandAutocompleteResult, got %v", resp.Type)
+	}
+	choices := resp.Data.Choices
+	if len(choices) == 0 || len(choices) > 25 {
+		t.Fatalf("expected 1..25 choices for 'voice', got %d", len(choices))
+	}
+	gotVals := make(map[string]bool, len(choices))
+	for _, ch := range choices {
+		if len(ch.Name) == 0 || len(ch.Name) > 100 {
+			t.Fatalf("choice Name out of bounds: %q", ch.Name)
+		}
+		val, _ := ch.Value.(string)
+		if len(val) == 0 || len(val) > 100 {
+			t.Fatalf("choice Value out of bounds: %v", ch.Value)
+		}
+		gotVals[val] = true
+	}
+	if !gotVals[string(store.LogEventVoiceJoin)] || !gotVals[string(store.LogEventVoiceStream)] {
+		t.Fatalf("expected voice_join and voice_stream in choices, got %+v", gotVals)
+	}
+
+	// 2. Query "" on log_toggle with category: "voice" -> all 11 voice events only
+	router.HandleInteraction(ctx, client, autocompleteInteraction(discordgo.PermissionManageGuild, "settings", "log_toggle",
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:  "category",
+			Type:  discordgo.ApplicationCommandOptionString,
+			Value: "voice",
+		},
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:    "event",
+			Type:    discordgo.ApplicationCommandOptionString,
+			Value:   "",
+			Focused: true,
+		},
+	))
+	voiceChoices := client.responses[1].Data.Choices
+	if len(voiceChoices) != len(store.EventsForCategory(store.LogCatVoice)) {
+		t.Fatalf("expected %d voice choices, got %d", len(store.EventsForCategory(store.LogCatVoice)), len(voiceChoices))
+	}
+	for _, ch := range voiceChoices {
+		owner, ok := store.CategoryForEvent(store.LogEventType(ch.Value.(string)))
+		if !ok || owner != store.LogCatVoice {
+			t.Fatalf("expected only voice category events, got %v (owner=%q)", ch.Value, owner)
+		}
+	}
+
+	// 3. Query "" without category -> capped at 25
+	router.HandleInteraction(ctx, client, autocompleteInteraction(discordgo.PermissionManageGuild, "settings", "log_format",
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:    "event",
+			Type:    discordgo.ApplicationCommandOptionString,
+			Value:   "",
+			Focused: true,
+		},
+	))
+	if len(client.responses[2].Data.Choices) != 25 {
+		t.Fatalf("expected empty query across all events to cap at 25, got %d", len(client.responses[2].Data.Choices))
+	}
+
+	// 4. Unauthorized member gets empty choices
+	router.HandleInteraction(ctx, client, autocompleteInteraction(discordgo.PermissionSendMessages, "settings", "log_channel",
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name:    "event",
+			Type:    discordgo.ApplicationCommandOptionString,
+			Value:   "voice",
+			Focused: true,
+		},
+	))
+	if len(client.responses[3].Data.Choices) != 0 {
+		t.Fatalf("expected empty choices for unauthorized member, got %d", len(client.responses[3].Data.Choices))
+	}
+}
+
+func TestSettingsViewPerEventSummaryBoundedUTF8(t *testing.T) {
+	router, guilds, logs, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	if err := logs.SetRoutingMode(ctx, "guild-1", store.RoutingModePerEvent); err != nil {
+		t.Fatalf("SetRoutingMode: %v", err)
+	}
+	if err := logs.SetCategoryChannel(ctx, "guild-1", store.LogCatMessages, "ch-cat-msg"); err != nil {
+		t.Fatalf("SetCategoryChannel: %v", err)
+	}
+	allEvents := store.AllEvents()
+	for idx, ev := range allEvents {
+		if idx >= 35 {
+			break
+		}
+		if err := logs.SetEventChannel(ctx, "guild-1", ev, "ch-ev-"+string(ev)); err != nil {
+			t.Fatalf("SetEventChannel(%s): %v", ev, err)
+		}
+	}
+
+	// Normal guild settings + 35 per-event channels
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "view",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+	}))
+	summary := client.responses[0].Data.Content
+	if !strings.Contains(summary, "per_event") {
+		t.Fatalf("expected /settings view to mention per_event, got:\n%s", summary)
+	}
+	if len(summary) > 2000 || !utf8.ValidString(summary) {
+		t.Fatalf("expected summary <= 2000 bytes valid UTF-8, got len=%d valid=%v", len(summary), utf8.ValidString(summary))
+	}
+
+	// Oversized multi-byte UTF-8 guild settings + 35 per-event channels
+	longText := strings.Repeat("Şğüİöç", 300)
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:         "guild-1",
+		ModlogChannelID: "ch-modlog",
+		WelcomeMessage:  longText,
+		EmbedFooter:     longText,
+		WelcomeTitle:    longText,
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+	router.HandleInteraction(ctx, client, cmdInteraction("settings", &discordgo.ApplicationCommandInteractionDataOption{
+		Name: "view",
+		Type: discordgo.ApplicationCommandOptionSubCommand,
+	}))
+	bounded := client.responses[1].Data.Content
+	if len(bounded) > 2000 {
+		t.Fatalf("expected bounded summary <= 2000 bytes, got %d", len(bounded))
+	}
+	if !utf8.ValidString(bounded) {
+		t.Fatal("expected bounded summary to be valid UTF-8")
+	}
+}
+
+func TestSettingsLogsPanelPerEventModeAndBounds(t *testing.T) {
+	router, guilds, logs, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:         "guild-1",
+		ModlogChannelID: "ch-legacy-modlog",
+		EmbedFooter:     "Footer",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	// 1. Cycle routing mode: single -> per_category -> per_event -> single
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:mode:voice:voice_join"))
+	s, _ := logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerCategory {
+		t.Fatalf("expected per_category after 1st click, got %q", s.RoutingMode)
+	}
+
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:mode:voice:voice_join"))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModePerEvent {
+		t.Fatalf("expected per_event after 2nd click, got %q", s.RoutingMode)
+	}
+	modeResp := client.responses[len(client.responses)-1]
+	row4 := modeResp.Data.Components[3].(discordgo.ActionsRow)
+	modeBtn := row4.Components[2].(discordgo.Button)
+	if modeBtn.Label != "Routing: Per-Event" {
+		t.Fatalf("expected button label 'Routing: Per-Event', got %q", modeBtn.Label)
+	}
+
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:mode:voice:voice_join"))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.RoutingMode != store.RoutingModeSingle {
+		t.Fatalf("expected single after 3rd click, got %q", s.RoutingMode)
+	}
+
+	// 2. Switch back to per_event and test ch + clear_ch on voice_join
+	_ = logs.SetRoutingMode(ctx, "guild-1", store.RoutingModePerEvent)
+	_ = logs.SetCategoryChannel(ctx, "guild-1", store.LogCatVoice, "ch-voice-cat")
+
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:ch:voice:voice_join", "ch-vj-panel"))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.Events[store.LogEventVoiceJoin].ChannelID != "ch-vj-panel" {
+		t.Fatalf("expected voice_join channel ch-vj-panel, got %q", s.Events[store.LogEventVoiceJoin].ChannelID)
+	}
+	chResp := client.responses[len(client.responses)-1]
+	destField := chResp.Data.Embeds[0].Fields[1]
+	if !strings.Contains(destField.Value, "<#ch-vj-panel>") {
+		t.Fatalf("expected destination field to mention <#ch-vj-panel>, got %q", destField.Value)
+	}
+
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:clear_ch:voice:voice_join"))
+	s, _ = logs.Get(ctx, "guild-1")
+	if s.Events[store.LogEventVoiceJoin].ChannelID != "" {
+		t.Fatalf("expected voice_join channel cleared, got %q", s.Events[store.LogEventVoiceJoin].ChannelID)
+	}
+	clearResp := client.responses[len(client.responses)-1]
+	destFieldAfterClear := clearResp.Data.Embeds[0].Fields[1]
+	if !strings.Contains(destFieldAfterClear.Value, "<#ch-voice-cat>") || !strings.Contains(destFieldAfterClear.Value, "category fallback") {
+		t.Fatalf("expected category fallback indicator after clearing event channel, got %q", destFieldAfterClear.Value)
+	}
+
+	// 3. Assign channels across all 12 categories and all events in per_category and per_event modes, verify Discord UI bounds
+	for _, cat := range store.AllCategories() {
+		_ = logs.SetCategoryEnabled(ctx, "guild-1", cat, true)
+		_ = logs.SetCategoryChannel(ctx, "guild-1", cat, "123456789012345678")
+	}
+	for _, ev := range store.AllEvents() {
+		_ = logs.SetEventChannel(ctx, "guild-1", ev, "987654321098765432")
+	}
+
+	assertPanelBounds := func(label string, resp *discordgo.InteractionResponse) {
+		t.Helper()
+		if len(resp.Data.Embeds) != 1 {
+			t.Fatalf("%s: expected 1 embed", label)
+		}
+		e := resp.Data.Embeds[0]
+		if len(e.Title) > 256 || len(e.Description) > 4096 {
+			t.Fatalf("%s: embed title/desc exceeds bounds", label)
+		}
+		total := len(e.Title) + len(e.Description)
+		if e.Footer != nil {
+			if len(e.Footer.Text) > 2048 {
+				t.Fatalf("%s: footer exceeds 2048", label)
+			}
+			total += len(e.Footer.Text)
+		}
+		for _, f := range e.Fields {
+			if len(f.Name) > 256 || len(f.Value) > 1024 {
+				t.Fatalf("%s: field %q exceeds bounds (name=%d, val=%d)", label, f.Name, len(f.Name), len(f.Value))
+			}
+			if !utf8.ValidString(f.Name) || !utf8.ValidString(f.Value) {
+				t.Fatalf("%s: field %q invalid UTF-8", label, f.Name)
+			}
+			total += len(f.Name) + len(f.Value)
+		}
+		if total > 6000 {
+			t.Fatalf("%s: total embed length %d > 6000", label, total)
+		}
+
+		for rIdx, comp := range resp.Data.Components {
+			row := comp.(discordgo.ActionsRow)
+			for _, c := range row.Components {
+				switch item := c.(type) {
+				case discordgo.SelectMenu:
+					if len(item.CustomID) > 100 || len(item.Placeholder) > 100 {
+						t.Fatalf("%s row %d: select menu bounds exceeded (cid=%d, ph=%d)", label, rIdx, len(item.CustomID), len(item.Placeholder))
+					}
+					if len(item.Options) > 25 {
+						t.Fatalf("%s row %d: select menu options %d > 25", label, rIdx, len(item.Options))
+					}
+					for _, opt := range item.Options {
+						if len(opt.Label) > 100 || len(opt.Value) > 100 || len(opt.Description) > 100 {
+							t.Fatalf("%s row %d: option %q bounds exceeded (label=%d, val=%d, desc=%d)", label, rIdx, opt.Value, len(opt.Label), len(opt.Value), len(opt.Description))
+						}
+						if !utf8.ValidString(opt.Label) || !utf8.ValidString(opt.Description) {
+							t.Fatalf("%s row %d: option %q invalid UTF-8", label, rIdx, opt.Value)
+						}
+					}
+				case discordgo.Button:
+					if len(item.CustomID) > 100 || len(item.Label) > 80 {
+						t.Fatalf("%s row %d: button bounds exceeded (cid=%d, label=%d)", label, rIdx, len(item.CustomID), len(item.Label))
+					}
+				}
+			}
+		}
+	}
+
+	for _, mode := range []store.RoutingMode{store.RoutingModePerCategory, store.RoutingModePerEvent} {
+		_ = logs.SetRoutingMode(ctx, "guild-1", mode)
+		for _, cat := range store.AllCategories() {
+			router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_log:cat", string(cat)))
+			assertPanelBounds(string(mode)+"/"+string(cat), client.responses[len(client.responses)-1])
+		}
+	}
+}
+
+func TestSetupNilInteractionDataAndOptionGuards(t *testing.T) {
+	_, _, _, svc, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	adminMember := &discordgo.Member{
+		User:        &discordgo.User{ID: "admin-1"},
+		Permissions: discordgo.PermissionManageGuild,
+	}
+
+	nilDataCmd := func(tType discordgo.InteractionType) *discordgo.InteractionCreate {
+		return &discordgo.InteractionCreate{
+			Interaction: &discordgo.Interaction{
+				Type:    tType,
+				GuildID: "guild-1",
+				Member:  adminMember,
+				Data:    nil,
+			},
+		}
+	}
+
+	nilSubOptCmd := func(tType discordgo.InteractionType, name string) *discordgo.InteractionCreate {
+		return &discordgo.InteractionCreate{
+			Interaction: &discordgo.Interaction{
+				Type:    tType,
+				GuildID: "guild-1",
+				Member:  adminMember,
+				Data: discordgo.ApplicationCommandInteractionData{
+					Name:    name,
+					Options: []*discordgo.ApplicationCommandInteractionDataOption{nil},
+				},
+			},
+		}
+	}
+
+	// None of these synthetic malformed interactions may panic.
+	svc.Setup(ctx, client, nilDataCmd(discordgo.InteractionApplicationCommand))
+	svc.HandleSettings(ctx, client, nilDataCmd(discordgo.InteractionApplicationCommand))
+	svc.HandleSettings(ctx, client, nilSubOptCmd(discordgo.InteractionApplicationCommand, "settings"))
+	svc.HandleSettingsAutocomplete(ctx, client, nilDataCmd(discordgo.InteractionApplicationCommandAutocomplete))
+	svc.HandleSettingsAutocomplete(ctx, client, nilSubOptCmd(discordgo.InteractionApplicationCommandAutocomplete, "settings"))
+	svc.SendAnnouncementEmbed(ctx, client, nilDataCmd(discordgo.InteractionApplicationCommand))
+	svc.HandleLogComponent(ctx, client, nilDataCmd(discordgo.InteractionMessageComponent))
+
+	// Wrong Data concrete types also must not panic.
+	svc.HandleSettings(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member:  adminMember,
+			Data:    discordgo.MessageComponentInteractionData{CustomID: "settings_log:cat"},
+		},
+	})
+	svc.HandleLogComponent(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member:  adminMember,
+			Data:    discordgo.ApplicationCommandInteractionData{Name: "settings"},
+		},
+	})
+}
+
+func TestSetupDefaultsBotNameToKekseWhenEmpty(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := store.Migrate(context.Background(), db); err != nil {
+		t.Fatalf("store.Migrate: %v", err)
+	}
+
+	guilds := store.NewGuildRepo(db)
+	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	setup.Register(router, guilds, "")
+	client := &fakeClient{botID: "bot-1"}
+
+	router.HandleInteraction(context.Background(), client, cmdInteraction("setup",
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "welcome_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-wel"},
+	))
+
+	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Kekse") {
+		t.Fatalf("expected summary mentioning Kekse, got %+v", client.responses)
+	}
 }

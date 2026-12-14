@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/rules"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/rules"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 

@@ -35,33 +35,43 @@ type guildMessageCache struct {
 
 // MemberSnapshot captures cached member + user profile state for diffing.
 type MemberSnapshot struct {
-	UserID      string
-	GuildID     string
-	Nick        string
-	GuildAvatar string
-	UserAvatar  string
-	Username    string
-	GlobalName  string
-	Roles       []string
-	ServerTag   ServerTag
+	UserID       string
+	GuildID      string
+	Nick         string
+	GuildAvatar  string
+	UserAvatar   string
+	Username     string
+	GlobalName   string
+	Roles        []string
+	ServerTag    ServerTag
+	BoostSince   time.Time
+	TimeoutUntil time.Time
+	Pending      bool
 }
 
 // PresenceSnapshot captures cached presence status and active activities.
 type PresenceSnapshot struct {
-	Status       string
-	GameKey      string
-	GameDisplay  string
-	MusicKey     string
-	MusicDisplay string
+	Status              string
+	GameKey             string
+	GameDisplay         string
+	MusicKey            string
+	MusicDisplay        string
+	CustomStatusKey     string
+	CustomStatusDisplay string
+	ClientStatusKey     string
+	ClientStatusDisplay string
 }
 
-// VoiceSnapshot captures cached voice channel and mute/deafen state.
+// VoiceSnapshot captures cached voice channel and mute/deafen/stream/video/suppress state.
 type VoiceSnapshot struct {
-	ChannelID string
-	Mute      bool
-	SelfMute  bool
-	Deaf      bool
-	SelfDeaf  bool
+	ChannelID  string
+	Mute       bool
+	SelfMute   bool
+	Deaf       bool
+	SelfDeaf   bool
+	SelfStream bool
+	SelfVideo  bool
+	Suppress   bool
 }
 
 // GuildSnapshot captures cached guild configuration fields for server_update diffs.
@@ -89,7 +99,7 @@ type OverwriteSnapshot struct {
 	Deny  int64
 }
 
-// ChannelSnapshot captures cached channel fields for channel_update diffs.
+// ChannelSnapshot captures cached channel and thread fields for channel_update/thread_update diffs.
 type ChannelSnapshot struct {
 	ID                   string
 	GuildID              string
@@ -102,6 +112,11 @@ type ChannelSnapshot struct {
 	UserLimit            int
 	ParentID             string
 	PermissionOverwrites []OverwriteSnapshot
+	Archived             bool
+	Locked               bool
+	AutoArchiveDuration  int
+	Invitable            bool
+	AppliedTags          []string
 }
 
 // RoleSnapshot captures cached role fields for role_update diffs.
@@ -122,6 +137,55 @@ type EmojiSnapshot struct {
 	Animated bool
 }
 
+// StickerSnapshot captures cached guild sticker metadata for sticker_update diffs.
+type StickerSnapshot struct {
+	ID          string
+	Name        string
+	Description string
+	Tags        string
+	FormatType  discordgo.StickerFormat
+	Available   bool
+}
+
+// StageSnapshot captures cached stage instance metadata for stage_update/stage_delete diffs.
+type StageSnapshot struct {
+	ID                    string
+	GuildID               string
+	ChannelID             string
+	Topic                 string
+	PrivacyLevel          discordgo.StageInstancePrivacyLevel
+	DiscoverableDisabled  bool
+	GuildScheduledEventID string
+}
+
+// ScheduledEventSnapshot captures cached scheduled event metadata for diffs.
+type ScheduledEventSnapshot struct {
+	ID                 string
+	GuildID            string
+	ChannelID          string
+	Name               string
+	Description        string
+	ScheduledStartTime time.Time
+	ScheduledEndTime   time.Time
+	PrivacyLevel       discordgo.GuildScheduledEventPrivacyLevel
+	Status             discordgo.GuildScheduledEventStatus
+	EntityType         discordgo.GuildScheduledEventEntityType
+	Location           string
+}
+
+// AutoModRuleSnapshot captures cached AutoMod rule metadata for diffs.
+type AutoModRuleSnapshot struct {
+	ID             string
+	GuildID        string
+	Name           string
+	EventType      discordgo.AutoModerationRuleEventType
+	TriggerType    discordgo.AutoModerationRuleTriggerType
+	Enabled        bool
+	ExemptRoles    []string
+	ExemptChannels []string
+	ActionCount    int
+}
+
 type modActionKey struct {
 	guildID string
 	userID  string
@@ -138,28 +202,36 @@ type StateCache struct {
 	userGuilds map[string]map[string]struct{}             // userID -> set[guildID]
 	presences  map[string]map[string]PresenceSnapshot     // guildID -> userID -> snapshot
 	voice      map[string]map[string]VoiceSnapshot        // guildID -> userID -> snapshot
-	guilds     map[string]GuildSnapshot                   // guildID -> snapshot
-	channels   map[string]ChannelSnapshot                 // channelID -> snapshot
-	roles      map[string]map[string]RoleSnapshot         // guildID -> roleID -> snapshot
-	emojis     map[string]map[string]EmojiSnapshot        // guildID -> emojiID -> snapshot
-	modActions map[modActionKey]time.Time                 // (guild, user, action) -> expiresAt
-	nowFn      func() time.Time
+	guilds          map[string]GuildSnapshot                   // guildID -> snapshot
+	channels        map[string]ChannelSnapshot                 // channelID -> snapshot
+	roles           map[string]map[string]RoleSnapshot         // guildID -> roleID -> snapshot
+	emojis          map[string]map[string]EmojiSnapshot        // guildID -> emojiID -> snapshot
+	stickers        map[string]map[string]StickerSnapshot      // guildID -> stickerID -> snapshot
+	stages          map[string]StageSnapshot                   // stageID -> snapshot
+	scheduledEvents map[string]ScheduledEventSnapshot          // eventID -> snapshot
+	autoModRules    map[string]AutoModRuleSnapshot             // ruleID -> snapshot
+	modActions      map[modActionKey]time.Time                 // (guild, user, action) -> expiresAt
+	nowFn           func() time.Time
 }
 
 // NewStateCache constructs an initialized StateCache.
 func NewStateCache() *StateCache {
 	return &StateCache{
-		messages:   make(map[string]*guildMessageCache),
-		members:    make(map[string]map[string]MemberSnapshot),
-		userGuilds: make(map[string]map[string]struct{}),
-		presences:  make(map[string]map[string]PresenceSnapshot),
-		voice:      make(map[string]map[string]VoiceSnapshot),
-		guilds:     make(map[string]GuildSnapshot),
-		channels:   make(map[string]ChannelSnapshot),
-		roles:      make(map[string]map[string]RoleSnapshot),
-		emojis:     make(map[string]map[string]EmojiSnapshot),
-		modActions: make(map[modActionKey]time.Time),
-		nowFn:      time.Now,
+		messages:        make(map[string]*guildMessageCache),
+		members:         make(map[string]map[string]MemberSnapshot),
+		userGuilds:      make(map[string]map[string]struct{}),
+		presences:       make(map[string]map[string]PresenceSnapshot),
+		voice:           make(map[string]map[string]VoiceSnapshot),
+		guilds:          make(map[string]GuildSnapshot),
+		channels:        make(map[string]ChannelSnapshot),
+		roles:           make(map[string]map[string]RoleSnapshot),
+		emojis:          make(map[string]map[string]EmojiSnapshot),
+		stickers:        make(map[string]map[string]StickerSnapshot),
+		stages:          make(map[string]StageSnapshot),
+		scheduledEvents: make(map[string]ScheduledEventSnapshot),
+		autoModRules:    make(map[string]AutoModRuleSnapshot),
+		modActions:      make(map[modActionKey]time.Time),
+		nowFn:           time.Now,
 	}
 }
 
@@ -518,6 +590,11 @@ func cloneChannelSnapshot(ch ChannelSnapshot) ChannelSnapshot {
 	} else {
 		ch.PermissionOverwrites = nil
 	}
+	if len(ch.AppliedTags) > 0 {
+		ch.AppliedTags = slices.Clone(ch.AppliedTags)
+	} else {
+		ch.AppliedTags = nil
+	}
 	return ch
 }
 
@@ -650,6 +727,175 @@ func (c *StateCache) GetEmojis(guildID string) (map[string]EmojiSnapshot, bool) 
 		cp[k] = v
 	}
 	return cp, true
+}
+
+// --- Sticker snapshots ---
+
+// SetStickers replaces the cached sticker baseline map for guildID.
+func (c *StateCache) SetStickers(guildID string, stickers map[string]StickerSnapshot) {
+	if c == nil || guildID == "" {
+		return
+	}
+	cp := make(map[string]StickerSnapshot, len(stickers))
+	for k, v := range stickers {
+		cp[k] = v
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stickers[guildID] = cp
+}
+
+// GetStickers retrieves a copy of the cached sticker map for guildID, returning false
+// if no baseline has been seeded for that guild yet.
+func (c *StateCache) GetStickers(guildID string) (map[string]StickerSnapshot, bool) {
+	if c == nil || guildID == "" {
+		return nil, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	gs, ok := c.stickers[guildID]
+	if !ok {
+		return nil, false
+	}
+	cp := make(map[string]StickerSnapshot, len(gs))
+	for k, v := range gs {
+		cp[k] = v
+	}
+	return cp, true
+}
+
+// --- Stage instance snapshots ---
+
+// SetStage stores a stage instance snapshot.
+func (c *StateCache) SetStage(snap StageSnapshot) {
+	if c == nil || snap.ID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stages[snap.ID] = snap
+}
+
+// GetStage retrieves a cached stage instance snapshot.
+func (c *StateCache) GetStage(stageID string) (StageSnapshot, bool) {
+	if c == nil || stageID == "" {
+		return StageSnapshot{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	snap, ok := c.stages[stageID]
+	return snap, ok
+}
+
+// PopStage removes and returns a cached stage instance snapshot.
+func (c *StateCache) PopStage(stageID string) (StageSnapshot, bool) {
+	if c == nil || stageID == "" {
+		return StageSnapshot{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap, ok := c.stages[stageID]
+	if !ok {
+		return StageSnapshot{}, false
+	}
+	delete(c.stages, stageID)
+	return snap, true
+}
+
+// --- Scheduled event snapshots ---
+
+// SetScheduledEvent stores a scheduled event snapshot.
+func (c *StateCache) SetScheduledEvent(snap ScheduledEventSnapshot) {
+	if c == nil || snap.ID == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.scheduledEvents[snap.ID] = snap
+}
+
+// GetScheduledEvent retrieves a cached scheduled event snapshot.
+func (c *StateCache) GetScheduledEvent(eventID string) (ScheduledEventSnapshot, bool) {
+	if c == nil || eventID == "" {
+		return ScheduledEventSnapshot{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	snap, ok := c.scheduledEvents[eventID]
+	return snap, ok
+}
+
+// PopScheduledEvent removes and returns a cached scheduled event snapshot.
+func (c *StateCache) PopScheduledEvent(eventID string) (ScheduledEventSnapshot, bool) {
+	if c == nil || eventID == "" {
+		return ScheduledEventSnapshot{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap, ok := c.scheduledEvents[eventID]
+	if !ok {
+		return ScheduledEventSnapshot{}, false
+	}
+	delete(c.scheduledEvents, eventID)
+	return snap, true
+}
+
+// --- AutoMod rule snapshots ---
+
+func cloneAutoModRuleSnapshot(r AutoModRuleSnapshot) AutoModRuleSnapshot {
+	if len(r.ExemptRoles) > 0 {
+		r.ExemptRoles = slices.Clone(r.ExemptRoles)
+	} else {
+		r.ExemptRoles = nil
+	}
+	if len(r.ExemptChannels) > 0 {
+		r.ExemptChannels = slices.Clone(r.ExemptChannels)
+	} else {
+		r.ExemptChannels = nil
+	}
+	return r
+}
+
+// SetAutoModRule stores an AutoMod rule snapshot.
+func (c *StateCache) SetAutoModRule(snap AutoModRuleSnapshot) {
+	if c == nil || snap.ID == "" {
+		return
+	}
+	snap = cloneAutoModRuleSnapshot(snap)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.autoModRules[snap.ID] = snap
+}
+
+// GetAutoModRule retrieves a cached AutoMod rule snapshot.
+func (c *StateCache) GetAutoModRule(ruleID string) (AutoModRuleSnapshot, bool) {
+	if c == nil || ruleID == "" {
+		return AutoModRuleSnapshot{}, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	snap, ok := c.autoModRules[ruleID]
+	if !ok {
+		return AutoModRuleSnapshot{}, false
+	}
+	return cloneAutoModRuleSnapshot(snap), true
+}
+
+// PopAutoModRule removes and returns a cached AutoMod rule snapshot.
+func (c *StateCache) PopAutoModRule(ruleID string) (AutoModRuleSnapshot, bool) {
+	if c == nil || ruleID == "" {
+		return AutoModRuleSnapshot{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	snap, ok := c.autoModRules[ruleID]
+	if !ok {
+		return AutoModRuleSnapshot{}, false
+	}
+	delete(c.autoModRules, ruleID)
+	return cloneAutoModRuleSnapshot(snap), true
 }
 
 // --- Bot moderation action dedup (15s TTL) ---

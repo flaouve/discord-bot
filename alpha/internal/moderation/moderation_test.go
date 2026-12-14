@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/moderation"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/moderation"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -1032,4 +1032,35 @@ func TestNoMuteCommandRegistered(t *testing.T) {
 
 	depsRouter, _, _, _, _, _, _ := setupTestEnvWithDeps(t)
 	checkRouter("RegisterWithDeps", depsRouter)
+}
+
+func TestTimeoutAndUntimeoutMarkAndClearModAction(t *testing.T) {
+	_, _, _, _, audit, svc, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	if _, err := svc.Timeout(ctx, client, "guild-1", "mod-1", "target-1", "10m", 1, "cooling off"); err != nil {
+		t.Fatalf("svc.Timeout failed: %v", err)
+	}
+	if _, err := svc.Untimeout(ctx, client, "guild-1", "mod-1", "target-1", "appealed"); err != nil {
+		t.Fatalf("svc.Untimeout failed: %v", err)
+	}
+
+	if len(audit.marked) != 2 || audit.marked[0] != "guild-1:target-1:timeout" || audit.marked[1] != "guild-1:target-1:untimeout" {
+		t.Fatalf("expected audit.marked to contain timeout and untimeout, got %+v", audit.marked)
+	}
+	if len(audit.cleared) != 0 {
+		t.Fatalf("expected no cleared actions on success, got %+v", audit.cleared)
+	}
+
+	client.timeoutErr = errors.New("api error")
+	if _, err := svc.Timeout(ctx, client, "guild-1", "mod-1", "target-1", "10m", 1, "cooling off"); err == nil {
+		t.Fatal("expected svc.Timeout to fail when timeoutErr is set")
+	}
+	if _, err := svc.Untimeout(ctx, client, "guild-1", "mod-1", "target-1", "appealed"); err == nil {
+		t.Fatal("expected svc.Untimeout to fail when timeoutErr is set")
+	}
+
+	if len(audit.cleared) != 2 || audit.cleared[0] != "guild-1:target-1:timeout" || audit.cleared[1] != "guild-1:target-1:untimeout" {
+		t.Fatalf("expected audit.cleared to contain timeout and untimeout on error, got %+v", audit.cleared)
+	}
 }

@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	defaultBotName = "Alpha"
-	defaultDBPath  = "./alpha.db"
+	defaultBotName = "Kekse"
+	defaultDBPath  = "./kekse.db"
 )
 
 // Config holds runtime configuration loaded from environment variables.

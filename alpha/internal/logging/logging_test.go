@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/logging"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/logging"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -223,7 +225,7 @@ func TestDefaultEnabledModerationOnlyAndDisabledCategoriesProduceZeroCalls(t *te
 	env.svc.OnGuildCreate(env.ctx, env.client, &discordgo.GuildCreate{
 		Guild: &discordgo.Guild{
 			ID:   "g1",
-			Name: "Alpha",
+			Name: "Kekse",
 			Roles: []*discordgo.Role{
 				{ID: "r1", Name: "Member"},
 			},
@@ -283,7 +285,7 @@ func TestModerationEventsAndBanDedupWithTimedBanCleanup(t *testing.T) {
 		GuildID:         "g1",
 		ModlogChannelID: "legacy-modlog",
 		EmbedColor:      "#FF0000",
-		EmbedFooter:     "Alpha Mod",
+		EmbedFooter:     "Kekse Mod",
 		ModlogTitle:     "Audit ({action})",
 	}); err != nil {
 		t.Fatalf("guilds.Upsert failed: %v", err)
@@ -365,6 +367,9 @@ func TestModerationEventsAndBanDedupWithTimedBanCleanup(t *testing.T) {
 func TestMessageEventsGuardsAndFIFOCacheEviction(t *testing.T) {
 	env := setupEnv(t, false)
 	enableAllCategories(t, env, "g1", "msg-ch")
+	if err := env.logs.SetEventEnabled(env.ctx, "g1", store.LogEventMessageCreate, false); err != nil {
+		t.Fatalf("SetEventEnabled(message_create=false) failed: %v", err)
+	}
 
 	// 1. Uncached MessageUpdate with EditedTimestamp == nil (link-preview unfurl) must NOT log.
 	env.svc.OnMessageUpdate(env.ctx, env.client, &discordgo.MessageUpdate{
@@ -796,7 +801,7 @@ func TestServerChannelRoleInviteEmojiAndCacheMissGuards(t *testing.T) {
 
 	// Cache-miss guards on GuildUpdate, ChannelUpdate, RoleUpdate, EmojisUpdate when not seeded yet.
 	env.svc.OnGuildUpdate(env.ctx, env.client, &discordgo.GuildUpdate{
-		Guild: &discordgo.Guild{ID: "g1", Name: "Alpha"},
+		Guild: &discordgo.Guild{ID: "g1", Name: "Kekse"},
 	})
 	env.svc.OnChannelUpdate(env.ctx, env.client, &discordgo.ChannelUpdate{
 		Channel: &discordgo.Channel{ID: "ch-1", GuildID: "g1", Name: "general", Topic: "old"},
@@ -967,6 +972,9 @@ func TestStartDispatcherDrainsOnCancelAndBindSessionRawEvents(t *testing.T) {
 func TestRegressionUncachedOfflinePresenceAndPartialCachedMessageUpdate(t *testing.T) {
 	env := setupEnv(t, false)
 	enableAllCategories(t, env, "g1", "reg-ch")
+	if err := env.logs.SetEventEnabled(env.ctx, "g1", store.LogEventMessageCreate, false); err != nil {
+		t.Fatalf("SetEventEnabled(message_create=false) failed: %v", err)
+	}
 
 	// Bug 1 regression: uncached user receiving StatusOffline must NOT emit Before="offline" -> After="offline".
 	env.svc.OnPresenceUpdate(env.ctx, env.client, &discordgo.PresenceUpdate{
@@ -1023,6 +1031,1021 @@ func TestRegressionUncachedOfflinePresenceAndPartialCachedMessageUpdate(t *testi
 	cachedMsg, ok := env.svc.Cache().GetMessage("g1", "msg-pin-1")
 	if !ok || cachedMsg.Content != "important pinned message" {
 		t.Fatalf("expected cached message content to remain intact, got (%+v, ok=%v)", cachedMsg, ok)
+	}
+}
+
+func TestPerEventChannelRoutingDispatch(t *testing.T) {
+	env := setupEnv(t, false)
+	if err := env.guilds.Upsert(env.ctx, store.GuildSettings{
+		GuildID:         "g1",
+		ModlogChannelID: "legacy-mod-ch",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert failed: %v", err)
+	}
+	if err := env.logs.SetRoutingMode(env.ctx, "g1", store.RoutingModePerEvent); err != nil {
+		t.Fatalf("SetRoutingMode failed: %v", err)
+	}
+	if err := env.logs.SetCategoryChannel(env.ctx, "g1", store.LogCatVoice, "voice-cat-ch"); err != nil {
+		t.Fatalf("SetCategoryChannel failed: %v", err)
+	}
+	if err := env.logs.SetEventChannel(env.ctx, "g1", store.LogEventVoiceJoin, "voice-join-ch"); err != nil {
+		t.Fatalf("SetEventChannel failed: %v", err)
+	}
+	if err := env.logs.SetCategoryEnabled(env.ctx, "g1", store.LogCatVoice, true); err != nil {
+		t.Fatalf("SetCategoryEnabled(voice) failed: %v", err)
+	}
+	if err := env.logs.SetCategoryEnabled(env.ctx, "g1", store.LogCatReactions, true); err != nil {
+		t.Fatalf("SetCategoryEnabled(reactions) failed: %v", err)
+	}
+
+	// 1. voice_join routes to its dedicated per-event channel.
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: "g1", UserID: "u1", ChannelID: "vc-1"},
+	})
+	// 2. voice_leave falls back to voice category channel.
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: "g1", UserID: "u1", ChannelID: ""},
+	})
+	// 3. message_reaction_add has neither event nor category channel -> 0 sends.
+	env.svc.OnMessageReactionAdd(env.ctx, env.client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			MessageID: "m1",
+			UserID:    "u1",
+			Emoji:     discordgo.Emoji{Name: "👍"},
+		},
+	})
+	// 4. mod_warn falls back to legacy ModlogChannelID.
+	env.svc.LogModeration(env.ctx, env.client, bot.ModAuditEntry{
+		GuildID:     "g1",
+		EventType:   string(store.LogEventModWarn),
+		Action:      "Warn",
+		TargetID:    "u1",
+		ModeratorID: "mod1",
+		Reason:      "rule check",
+	})
+
+	embeds := env.client.snapshotEmbeds()
+	if len(embeds) != 3 {
+		t.Fatalf("expected 3 routed embeds, got %d: %+v", len(embeds), embeds)
+	}
+	if embeds[0].channelID != "voice-join-ch" || embeds[0].embed.Title != "Voice Channel Joined" {
+		t.Fatalf("unexpected voice_join routing: %+v", embeds[0])
+	}
+	if embeds[1].channelID != "voice-cat-ch" || embeds[1].embed.Title != "Voice Channel Left" {
+		t.Fatalf("unexpected voice_leave routing: %+v", embeds[1])
+	}
+	if embeds[2].channelID != "legacy-mod-ch" || embeds[2].embed.Title != "Moderation: Warn" {
+		t.Fatalf("unexpected mod_warn routing: %+v", embeds[2])
+	}
+}
+
+func TestNewMessageReactionPollPinAndInteractionEvents(t *testing.T) {
+	env := setupEnv(t, false)
+	if err := env.logs.SetSingleChannel(env.ctx, "g1", "msg-ch"); err != nil {
+		t.Fatalf("SetSingleChannel failed: %v", err)
+	}
+
+	// 1. OnMessageCreate ALWAYS caches guild messages even when message_create is disabled.
+	env.svc.OnMessageCreate(env.ctx, env.client, &discordgo.MessageCreate{
+		Message: &discordgo.Message{
+			ID:        "cached-disabled-1",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Author:    &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Content:   "cached while disabled",
+		},
+	})
+	if len(env.client.snapshotEmbeds()) != 0 {
+		t.Fatal("expected 0 message_create logs while disabled")
+	}
+	if cached, ok := env.svc.Cache().GetMessage("g1", "cached-disabled-1"); !ok || cached.Content != "cached while disabled" {
+		t.Fatalf("expected message to be cached while message_create disabled, got (%+v, ok=%v)", cached, ok)
+	}
+
+	// Enable all categories now and verify message_create logs non-bot messages and ignores bot-self.
+	enableAllCategories(t, env, "g1", "msg-ch")
+
+	env.svc.OnMessageCreate(env.ctx, env.client, &discordgo.MessageCreate{
+		Message: &discordgo.Message{
+			ID:        "bot-send-1",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Author:    &discordgo.User{ID: "bot-1", Username: "bot"},
+			Content:   "bot says hi",
+		},
+	})
+	env.svc.OnMessageCreate(env.ctx, env.client, &discordgo.MessageCreate{
+		Message: &discordgo.Message{
+			ID:        "user-send-1",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Author:    &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Content:   "user says hi",
+		},
+	})
+	if embeds := env.client.snapshotEmbeds(); len(embeds) != 1 || embeds[0].embed.Title != "Message Sent" {
+		t.Fatalf("expected 1 Message Sent embed (bot ignored), got %+v", embeds)
+	}
+	env.client.reset()
+
+	// 2. Reactions: add, remove (both ignoring bot self), remove all, remove emoji (raw JSON).
+	env.svc.OnMessageReactionAdd(env.ctx, env.client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{GuildID: "g1", ChannelID: "ch-1", MessageID: "m1", UserID: "bot-1", Emoji: discordgo.Emoji{Name: "🔥"}},
+	})
+	env.svc.OnMessageReactionAdd(env.ctx, env.client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{GuildID: "g1", ChannelID: "ch-1", MessageID: "m1", UserID: "u1", Emoji: discordgo.Emoji{ID: "99", Name: "pog"}},
+	})
+	env.svc.OnMessageReactionRemove(env.ctx, env.client, &discordgo.MessageReactionRemove{
+		MessageReaction: &discordgo.MessageReaction{GuildID: "g1", ChannelID: "ch-1", MessageID: "m1", UserID: "bot-1", Emoji: discordgo.Emoji{Name: "🔥"}},
+	})
+	env.svc.OnMessageReactionRemove(env.ctx, env.client, &discordgo.MessageReactionRemove{
+		MessageReaction: &discordgo.MessageReaction{GuildID: "g1", ChannelID: "ch-1", MessageID: "m1", UserID: "u1", Emoji: discordgo.Emoji{Name: "👍"}},
+	})
+	env.svc.OnMessageReactionRemoveAll(env.ctx, env.client, &discordgo.MessageReactionRemoveAll{
+		MessageReaction: &discordgo.MessageReaction{GuildID: "g1", ChannelID: "ch-1", MessageID: "m1"},
+	})
+	remEmojiEv, ok := logging.ExtractReactionRemoveEmoji(json.RawMessage(`{
+		"guild_id":"g1","channel_id":"ch-1","message_id":"m1",
+		"emoji":{"id":"55","name":"kek","animated":true}
+	}`))
+	if !ok || remEmojiEv.Emoji.Name != "kek" || remEmojiEv.Emoji.ID != "55" {
+		t.Fatalf("ExtractReactionRemoveEmoji failed: (%+v, ok=%v)", remEmojiEv, ok)
+	}
+	env.svc.OnMessageReactionRemoveEmoji(env.ctx, env.client, remEmojiEv)
+
+	// 3. Poll votes (ignoring bot self) + ChannelPinsUpdate.
+	env.svc.OnMessagePollVoteAdd(env.ctx, env.client, &discordgo.MessagePollVoteAdd{
+		GuildID: "g1", ChannelID: "ch-1", MessageID: "poll-1", UserID: "bot-1", AnswerID: 1,
+	})
+	env.svc.OnMessagePollVoteAdd(env.ctx, env.client, &discordgo.MessagePollVoteAdd{
+		GuildID: "g1", ChannelID: "ch-1", MessageID: "poll-1", UserID: "u1", AnswerID: 2,
+	})
+	env.svc.OnMessagePollVoteRemove(env.ctx, env.client, &discordgo.MessagePollVoteRemove{
+		GuildID: "g1", ChannelID: "ch-1", MessageID: "poll-1", UserID: "bot-1", AnswerID: 1,
+	})
+	env.svc.OnMessagePollVoteRemove(env.ctx, env.client, &discordgo.MessagePollVoteRemove{
+		GuildID: "g1", ChannelID: "ch-1", MessageID: "poll-1", UserID: "u1", AnswerID: 2,
+	})
+	env.svc.OnChannelPinsUpdate(env.ctx, env.client, &discordgo.ChannelPinsUpdate{
+		GuildID: "g1", ChannelID: "ch-1", LastPinTimestamp: "2026-12-14T16:00:00Z",
+	})
+
+	// 4. InteractionCreate: component/autocomplete/modal/DM/bot-self ignored without panic; slash command logged.
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-comp",
+			GuildID: "g1",
+			Type:    discordgo.InteractionMessageComponent,
+			Data:    discordgo.MessageComponentInteractionData{CustomID: "btn:1"},
+			Member:  &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice"}},
+		},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-modal",
+			GuildID: "g1",
+			Type:    discordgo.InteractionModalSubmit,
+			Data:    discordgo.ModalSubmitInteractionData{CustomID: "modal:1"},
+			Member:  &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice"}},
+		},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-auto",
+			GuildID: "g1",
+			Type:    discordgo.InteractionApplicationCommandAutocomplete,
+			Data:    discordgo.ApplicationCommandInteractionData{Name: "settings"},
+			Member:  &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice"}},
+		},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-dm",
+			GuildID: "",
+			Type:    discordgo.InteractionApplicationCommand,
+			Data:    discordgo.ApplicationCommandInteractionData{Name: "ping"},
+			User:    &discordgo.User{ID: "u1", Username: "alice"},
+		},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-bot",
+			GuildID: "g1",
+			Type:    discordgo.InteractionApplicationCommand,
+			Data:    discordgo.ApplicationCommandInteractionData{Name: "ping"},
+			Member:  &discordgo.Member{User: &discordgo.User{ID: "bot-1", Username: "bot"}},
+		},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:        "int-cmd",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Type:      discordgo.InteractionApplicationCommand,
+			Data:      discordgo.ApplicationCommandInteractionData{Name: "warn"},
+			Member:    &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"}},
+		},
+	})
+
+	embeds := env.client.snapshotEmbeds()
+	wantTitles := []string{
+		"Reaction Added",
+		"Reaction Removed",
+		"Reactions Cleared",
+		"Reaction Emoji Cleared",
+		"Poll Vote Added",
+		"Poll Vote Removed",
+		"Channel Pins Updated",
+		"Slash Command Used",
+	}
+	if len(embeds) != len(wantTitles) {
+		t.Fatalf("expected %d embeds, got %d: %+v", len(wantTitles), len(embeds), embeds)
+	}
+	for i, want := range wantTitles {
+		if embeds[i].embed.Title != want {
+			t.Fatalf("embed[%d] title = %q, want %q", i, embeds[i].embed.Title, want)
+		}
+	}
+}
+
+func TestNewMemberPresenceVoiceAndStageEvents(t *testing.T) {
+	env := setupEnv(t, false)
+	enableAllCategories(t, env, "g1", "mem-ch")
+
+	past := time.Now().UTC().Add(-10 * time.Minute)
+	future := time.Now().UTC().Add(30 * time.Minute)
+	boostTime := time.Now().UTC().Add(-time.Hour)
+
+	// Seed guild with member (pending=true, past expired timeout) + stage instance.
+	env.svc.OnGuildCreate(env.ctx, env.client, &discordgo.GuildCreate{
+		Guild: &discordgo.Guild{
+			ID: "g1",
+			Members: []*discordgo.Member{
+				{
+					GuildID:                    "g1",
+					User:                       &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+					Pending:                    true,
+					CommunicationDisabledUntil: &past,
+				},
+			},
+			StageInstances: []*discordgo.StageInstance{
+				{ID: "st-seed", GuildID: "g1", ChannelID: "st-ch", Topic: "Seeded Stage", PrivacyLevel: discordgo.StageInstancePrivacyLevelGuildOnly},
+			},
+		},
+	}, nil)
+
+	// 1. Expired TimeoutUntil cleared on unrelated Nick update -> member_nickname ONLY (0 member_timeout logs).
+	env.svc.OnGuildMemberUpdate(env.ctx, env.client, &discordgo.GuildMemberUpdate{
+		Member: &discordgo.Member{
+			GuildID:                    "g1",
+			User:                       &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Nick:                       "Ali",
+			Pending:                    true,
+			CommunicationDisabledUntil: nil,
+		},
+	}, nil)
+	if embeds := env.client.snapshotEmbeds(); len(embeds) != 1 || embeds[0].embed.Title != "Nickname Changed" {
+		t.Fatalf("expected ONLY Nickname Changed when expired timeout cleared, got %+v", embeds)
+	}
+	env.client.reset()
+
+	// 2. member_boost + member_pending (true -> false) + external active member_timeout.
+	env.svc.OnGuildMemberUpdate(env.ctx, env.client, &discordgo.GuildMemberUpdate{
+		Member: &discordgo.Member{
+			GuildID:                    "g1",
+			User:                       &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Nick:                       "Ali",
+			Pending:                    false,
+			PremiumSince:               &boostTime,
+			CommunicationDisabledUntil: &future,
+		},
+	}, nil)
+	embeds := env.client.snapshotEmbeds()
+	if len(embeds) != 3 {
+		t.Fatalf("expected 3 embeds (boost, timeout, pending), got %d: %+v", len(embeds), embeds)
+	}
+	env.client.reset()
+
+	// 3. Bot-initiated timeout and untimeout suppress duplicate member_timeout gateway events.
+	future2 := time.Now().UTC().Add(45 * time.Minute)
+	env.svc.MarkModAction("g1", "u1", "timeout")
+	env.svc.OnGuildMemberUpdate(env.ctx, env.client, &discordgo.GuildMemberUpdate{
+		Member: &discordgo.Member{
+			GuildID:                    "g1",
+			User:                       &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Nick:                       "Ali",
+			Pending:                    false,
+			PremiumSince:               &boostTime,
+			CommunicationDisabledUntil: &future2,
+		},
+	}, nil)
+	env.svc.MarkModAction("g1", "u1", "untimeout")
+	env.svc.OnGuildMemberUpdate(env.ctx, env.client, &discordgo.GuildMemberUpdate{
+		Member: &discordgo.Member{
+			GuildID:                    "g1",
+			User:                       &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Nick:                       "Ali",
+			Pending:                    false,
+			PremiumSince:               &boostTime,
+			CommunicationDisabledUntil: nil,
+		},
+	}, nil)
+	if embeds := env.client.snapshotEmbeds(); len(embeds) != 0 {
+		t.Fatalf("expected bot timeout/untimeout dedup to emit 0 member_timeout embeds, got %+v", embeds)
+	}
+
+	// 4. Presence: uncached StatusOffline + empty ClientStatus{} -> 0 logs.
+	env.svc.OnPresenceUpdate(env.ctx, env.client, &discordgo.PresenceUpdate{
+		GuildID: "g1",
+		Presence: discordgo.Presence{
+			User:   &discordgo.User{ID: "u-off-2", Username: "off"},
+			Status: discordgo.StatusOffline,
+		},
+	})
+	if len(env.client.snapshotEmbeds()) != 0 {
+		t.Fatal("expected 0 logs for uncached offline presence with empty ClientStatus")
+	}
+
+	// Client status + custom status change on online presence.
+	env.svc.OnPresenceUpdate(env.ctx, env.client, &discordgo.PresenceUpdate{
+		GuildID: "g1",
+		Presence: discordgo.Presence{
+			User:         &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Status:       discordgo.StatusOnline,
+			ClientStatus: discordgo.ClientStatus{Desktop: discordgo.StatusOnline},
+			Activities: []*discordgo.Activity{
+				{Type: discordgo.ActivityTypeCustom, State: "Coding Go", Emoji: discordgo.Emoji{Name: "🚀"}},
+			},
+		},
+	})
+	embeds = env.client.snapshotEmbeds()
+	// Expect status, custom_status, client_status = 3 embeds.
+	if len(embeds) != 3 {
+		t.Fatalf("expected 3 presence embeds (status, custom, client), got %d: %+v", len(embeds), embeds)
+	}
+	env.client.reset()
+
+	// Partial PresenceUpdate (Status == "" and ClientStatus == {}) must preserve ClientStatus without emitting -> offline.
+	env.svc.OnPresenceUpdate(env.ctx, env.client, &discordgo.PresenceUpdate{
+		GuildID: "g1",
+		Presence: discordgo.Presence{
+			User: &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"},
+			Activities: []*discordgo.Activity{
+				{Type: discordgo.ActivityTypeCustom, State: "Testing", Emoji: discordgo.Emoji{Name: "🚀"}},
+			},
+		},
+	})
+	embeds = env.client.snapshotEmbeds()
+	if len(embeds) != 1 || embeds[0].embed.Title != "Custom Status Updated" {
+		t.Fatalf("expected ONLY Custom Status Updated on partial presence update, got %+v", embeds)
+	}
+	env.client.reset()
+
+	// 5. Voice: stream, video, suppress.
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: "g1", UserID: "u1", ChannelID: "vc-1"},
+	})
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: "g1", UserID: "u1", ChannelID: "vc-1", SelfStream: true, SelfVideo: true, Suppress: true},
+	})
+	embeds = env.client.snapshotEmbeds()
+	// join + stream + video + suppress = 4 embeds.
+	if len(embeds) != 4 {
+		t.Fatalf("expected 4 voice embeds (join, stream, video, suppress), got %d: %+v", len(embeds), embeds)
+	}
+	env.client.reset()
+
+	// 6. Stage: OnStageInstanceUpdate cache-miss silent seed, then create/update/delete.
+	env.svc.OnStageInstanceUpdate(env.ctx, env.client, &discordgo.StageInstanceEventUpdate{
+		StageInstance: &discordgo.StageInstance{ID: "st-miss", GuildID: "g1", ChannelID: "st-ch", Topic: "Silent Seed"},
+	})
+	if len(env.client.snapshotEmbeds()) != 0 {
+		t.Fatal("expected cache-miss OnStageInstanceUpdate to seed silently")
+	}
+	env.svc.OnStageInstanceCreate(env.ctx, env.client, &discordgo.StageInstanceEventCreate{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: "g1", ChannelID: "st-ch", Topic: "Town Hall", PrivacyLevel: discordgo.StageInstancePrivacyLevelGuildOnly},
+	})
+	env.svc.OnStageInstanceUpdate(env.ctx, env.client, &discordgo.StageInstanceEventUpdate{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: "g1", ChannelID: "st-ch", Topic: "Q&A Session", PrivacyLevel: discordgo.StageInstancePrivacyLevelGuildOnly},
+	})
+	env.svc.OnStageInstanceDelete(env.ctx, env.client, &discordgo.StageInstanceEventDelete{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: "g1", ChannelID: "st-ch", Topic: "Q&A Session"},
+	})
+	// Seeded st-seed also updates without silent miss.
+	env.svc.OnStageInstanceUpdate(env.ctx, env.client, &discordgo.StageInstanceEventUpdate{
+		StageInstance: &discordgo.StageInstance{ID: "st-seed", GuildID: "g1", ChannelID: "st-ch", Topic: "Updated Seeded Stage", PrivacyLevel: discordgo.StageInstancePrivacyLevelGuildOnly},
+	})
+	embeds = env.client.snapshotEmbeds()
+	if len(embeds) != 4 {
+		t.Fatalf("expected 4 stage embeds, got %d: %+v", len(embeds), embeds)
+	}
+}
+
+func TestThreadsStickersScheduledEventsAutoModIntegrationsAndAuditLog(t *testing.T) {
+	env := setupEnv(t, false)
+	enableAllCategories(t, env, "g1", "srv-ch")
+
+	// Seed guild stickers via OnGuildCreate (0 logs) and thread via OnThreadListSync (0 logs).
+	env.svc.OnGuildCreate(env.ctx, env.client, &discordgo.GuildCreate{
+		Guild: &discordgo.Guild{
+			ID:       "g1",
+			Stickers: []*discordgo.Sticker{{ID: "stk-1", Name: "wave"}},
+		},
+	}, nil)
+	env.svc.OnThreadListSync(env.ctx, env.client, &discordgo.ThreadListSync{
+		GuildID: "g1",
+		Threads: []*discordgo.Channel{{ID: "th-sync", GuildID: "g1", Name: "synced-thread", ParentID: "ch-1", Type: discordgo.ChannelTypeGuildPublicThread}},
+	})
+	if len(env.client.snapshotEmbeds()) != 0 {
+		t.Fatal("expected guild create sticker seed and OnThreadListSync to emit 0 logs")
+	}
+
+	// Cache-miss silent seeding on update handlers.
+	env.svc.OnThreadUpdate(env.ctx, env.client, &discordgo.ThreadUpdate{
+		Channel: &discordgo.Channel{ID: "th-miss", GuildID: "g1", Name: "miss", Type: discordgo.ChannelTypeGuildPublicThread},
+	})
+	env.svc.OnGuildStickersUpdate(env.ctx, env.client, &discordgo.GuildStickersUpdate{
+		GuildID:  "g2",
+		Stickers: []*discordgo.Sticker{{ID: "stk-g2", Name: "g2-sticker"}},
+	})
+	env.svc.OnGuildScheduledEventUpdate(env.ctx, env.client, &discordgo.GuildScheduledEventUpdate{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{ID: "se-miss", GuildID: "g1", Name: "miss"},
+	})
+	env.svc.OnAutoModRuleUpdate(env.ctx, env.client, &discordgo.AutoModerationRuleUpdate{
+		AutoModerationRule: &discordgo.AutoModerationRule{ID: "am-miss", GuildID: "g1", Name: "miss"},
+	})
+	if len(env.client.snapshotEmbeds()) != 0 {
+		t.Fatal("expected cache-miss updates on thread, sticker, scheduled event, automod rule to seed silently")
+	}
+
+	// 1. Threads.
+	env.svc.OnThreadCreate(env.ctx, env.client, &discordgo.ThreadCreate{
+		Channel: &discordgo.Channel{ID: "th-1", GuildID: "g1", ParentID: "ch-1", Name: "bug-report", Type: discordgo.ChannelTypeGuildPublicThread},
+	})
+	env.svc.OnThreadUpdate(env.ctx, env.client, &discordgo.ThreadUpdate{
+		Channel: &discordgo.Channel{
+			ID: "th-1", GuildID: "g1", ParentID: "ch-1", Name: "bug-report-v2", Type: discordgo.ChannelTypeGuildPublicThread,
+			ThreadMetadata: &discordgo.ThreadMetadata{Archived: true, Locked: true},
+		},
+	})
+	env.svc.OnThreadMembersUpdate(env.ctx, env.client, &discordgo.ThreadMembersUpdate{
+		ID:             "th-1",
+		GuildID:        "g1",
+		MemberCount:    2,
+		AddedMembers:   []discordgo.AddedThreadMember{{ThreadMember: &discordgo.ThreadMember{UserID: "u1"}}},
+		RemovedMembers: []string{"u2"},
+	})
+	env.svc.OnThreadMemberUpdate(env.ctx, env.client, &discordgo.ThreadMemberUpdate{
+		GuildID:      "g1",
+		ThreadMember: &discordgo.ThreadMember{ID: "th-1", UserID: "u1", Flags: 1},
+	})
+	env.svc.OnThreadDelete(env.ctx, env.client, &discordgo.ThreadDelete{
+		Channel: &discordgo.Channel{ID: "th-1", GuildID: "g1", ParentID: "ch-1"},
+	})
+
+	// 2. Stickers (add/rename/remove against g1 seeded baseline).
+	env.svc.OnGuildStickersUpdate(env.ctx, env.client, &discordgo.GuildStickersUpdate{
+		GuildID: "g1",
+		Stickers: []*discordgo.Sticker{
+			{ID: "stk-1", Name: "wave-v2"},
+			{ID: "stk-2", Name: "hype"},
+		},
+	})
+
+	// 3. Scheduled Events.
+	start := time.Now().UTC().Add(time.Hour)
+	env.svc.OnGuildScheduledEventCreate(env.ctx, env.client, &discordgo.GuildScheduledEventCreate{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{
+			ID: "se-1", GuildID: "g1", ChannelID: "vc-1", Name: "Game Night",
+			ScheduledStartTime: start, Status: discordgo.GuildScheduledEventStatusScheduled,
+			EntityType: discordgo.GuildScheduledEventEntityTypeVoice,
+		},
+	})
+	env.svc.OnGuildScheduledEventUpdate(env.ctx, env.client, &discordgo.GuildScheduledEventUpdate{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{
+			ID: "se-1", GuildID: "g1", ChannelID: "vc-1", Name: "Game Night LIVE",
+			ScheduledStartTime: start, Status: discordgo.GuildScheduledEventStatusActive,
+			EntityType: discordgo.GuildScheduledEventEntityTypeVoice,
+		},
+	})
+	env.svc.OnGuildScheduledEventUserAdd(env.ctx, env.client, &discordgo.GuildScheduledEventUserAdd{
+		GuildID: "g1", GuildScheduledEventID: "se-1", UserID: "u1",
+	})
+	env.svc.OnGuildScheduledEventUserRemove(env.ctx, env.client, &discordgo.GuildScheduledEventUserRemove{
+		GuildID: "g1", GuildScheduledEventID: "se-1", UserID: "u1",
+	})
+	env.svc.OnGuildScheduledEventDelete(env.ctx, env.client, &discordgo.GuildScheduledEventDelete{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{ID: "se-1", GuildID: "g1", Name: "Game Night LIVE"},
+	})
+
+	// 4. AutoMod.
+	enabledTrue := true
+	enabledFalse := false
+	env.svc.OnAutoModRuleCreate(env.ctx, env.client, &discordgo.AutoModerationRuleCreate{
+		AutoModerationRule: &discordgo.AutoModerationRule{
+			ID: "am-1", GuildID: "g1", Name: "Block Bad Words", Enabled: &enabledTrue,
+			TriggerType: discordgo.AutoModerationEventTriggerKeyword,
+		},
+	})
+	env.svc.OnAutoModRuleUpdate(env.ctx, env.client, &discordgo.AutoModerationRuleUpdate{
+		AutoModerationRule: &discordgo.AutoModerationRule{
+			ID: "am-1", GuildID: "g1", Name: "Block Bad Words Strict", Enabled: &enabledFalse,
+			TriggerType: discordgo.AutoModerationEventTriggerKeyword,
+		},
+	})
+	env.svc.OnAutoModActionExecution(env.ctx, env.client, &discordgo.AutoModerationActionExecution{
+		GuildID:        "g1",
+		RuleID:         "am-1",
+		UserID:         "u1",
+		ChannelID:      "ch-1",
+		MatchedKeyword: "badword",
+		Content:        "badword message",
+		Action:         discordgo.AutoModerationAction{Type: discordgo.AutoModerationRuleActionBlockMessage},
+	})
+	env.svc.OnAutoModRuleDelete(env.ctx, env.client, &discordgo.AutoModerationRuleDelete{
+		AutoModerationRule: &discordgo.AutoModerationRule{ID: "am-1", GuildID: "g1", Name: "Block Bad Words Strict"},
+	})
+
+	// 5. Webhooks, Integrations, AuditLog, CommandPermissions.
+	env.svc.OnWebhooksUpdate(env.ctx, env.client, &discordgo.WebhooksUpdate{GuildID: "g1", ChannelID: "ch-1"})
+	env.svc.OnGuildIntegrationsUpdate(env.ctx, env.client, &discordgo.GuildIntegrationsUpdate{GuildID: "g1"})
+	env.svc.OnIntegrationCreate(env.ctx, env.client, &discordgo.IntegrationCreate{
+		GuildID:     "g1",
+		Integration: &discordgo.Integration{ID: "int-1", Name: "Twitch", Type: "twitch", Enabled: true},
+	})
+	env.svc.OnIntegrationUpdate(env.ctx, env.client, &discordgo.IntegrationUpdate{
+		GuildID:     "g1",
+		Integration: &discordgo.Integration{ID: "int-1", Name: "Twitch", Type: "twitch", Enabled: false},
+	})
+	env.svc.OnIntegrationDelete(env.ctx, env.client, &discordgo.IntegrationDelete{
+		GuildID: "g1", ID: "int-1", ApplicationID: "app-1",
+	})
+	action := discordgo.AuditLogActionMemberKick
+	env.svc.OnGuildAuditLogEntryCreate(env.ctx, env.client, &discordgo.GuildAuditLogEntryCreate{
+		GuildID: "g1",
+		AuditLogEntry: &discordgo.AuditLogEntry{
+			ID: "al-1", UserID: "mod-1", TargetID: "u2", ActionType: &action, Reason: "spam",
+		},
+	})
+	env.svc.OnApplicationCommandPermissionsUpdate(env.ctx, env.client, &discordgo.ApplicationCommandPermissionsUpdate{
+		GuildApplicationCommandPermissions: &discordgo.GuildApplicationCommandPermissions{
+			ID: "cmd-1", ApplicationID: "app-1", GuildID: "g1",
+			Permissions: []*discordgo.ApplicationCommandPermissions{{ID: "r1", Permission: true}},
+		},
+	})
+
+	embeds := env.client.snapshotEmbeds()
+	// 5 thread + 1 sticker + 5 scheduled + 4 automod + 7 integrations/audit = 22 embeds.
+	if len(embeds) != 22 {
+		t.Fatalf("expected 22 embeds, got %d: %+v", len(embeds), embeds)
+	}
+	// Verify cached name fallback on OnThreadDelete when t.Name == "".
+	if !strings.Contains(embeds[4].embed.Fields[0].Value, "bug-report-v2") {
+		t.Fatalf("expected ThreadDelete to use cached thread name 'bug-report-v2', got %+v", embeds[4].embed.Fields)
+	}
+}
+
+func dispatchSessionEvent(t *testing.T, s *discordgo.Session, eventType string, ev interface{}) {
+	t.Helper()
+	sv := reflect.ValueOf(s).Elem()
+	handlersField := sv.FieldByName("handlers")
+	handlersMap := reflect.NewAt(handlersField.Type(), unsafe.Pointer(handlersField.UnsafeAddr())).Elem()
+	list := handlersMap.MapIndex(reflect.ValueOf(eventType))
+	if !list.IsValid() || list.Len() == 0 {
+		t.Fatalf("no session handler registered for %q", eventType)
+	}
+	for i := 0; i < list.Len(); i++ {
+		ehi := list.Index(i).Elem()
+		ehField := ehi.FieldByName("eventHandler")
+		eh := reflect.NewAt(ehField.Type(), unsafe.Pointer(ehField.UnsafeAddr())).Elem().Interface().(discordgo.EventHandler)
+		eh.Handle(s, ev)
+	}
+}
+
+func TestBindSessionDispatchesRawReactionRemoveEmojiAndStageEvents(t *testing.T) {
+	env := setupEnv(t, false)
+	enableAllCategories(t, env, "g1", "bind-ch")
+
+	session := &discordgo.Session{StateEnabled: false, SyncEvents: true}
+	logging.BindSession(context.Background(), session, env.client, env.svc)
+
+	// 1. MESSAGE_REACTION_REMOVE_EMOJI via raw *discordgo.Event.
+	dispatchSessionEvent(t, session, "__EVENT__", &discordgo.Event{
+		Type: "MESSAGE_REACTION_REMOVE_EMOJI",
+		RawData: json.RawMessage(`{
+			"guild_id": "g1",
+			"channel_id": "ch-1",
+			"message_id": "m-raw-1",
+			"emoji": {"id": "77", "name": "party"}
+		}`),
+	})
+
+	// 2. STAGE_INSTANCE_CREATE with Struct == nil and RawData populated (discordgo v0.29.0 quirk).
+	dispatchSessionEvent(t, session, "__EVENT__", &discordgo.Event{
+		Type:   "STAGE_INSTANCE_CREATE",
+		Struct: nil,
+		RawData: json.RawMessage(`{
+			"id": "st-raw-1",
+			"guild_id": "g1",
+			"channel_id": "st-ch",
+			"topic": "Live Stage",
+			"privacy_level": 2
+		}`),
+	})
+
+	embeds := env.client.snapshotEmbeds()
+	if len(embeds) != 2 {
+		t.Fatalf("expected 2 embeds from raw BindSession dispatch, got %d: %+v", len(embeds), embeds)
+	}
+	if embeds[0].embed.Title != "Reaction Emoji Cleared" || embeds[0].channelID != "bind-ch" {
+		t.Fatalf("unexpected reaction remove emoji embed: %+v", embeds[0])
+	}
+	if embeds[1].embed.Title != "Stage Started" || embeds[1].channelID != "bind-ch" {
+		t.Fatalf("unexpected stage create embed: %+v", embeds[1])
+	}
+}
+
+func TestOnInteractionCreateNilDataAndNilOptionGuards(t *testing.T) {
+	env := setupEnv(t, false)
+	enableAllCategories(t, env, "g1", "int-ch")
+
+	// 1. InteractionApplicationCommand with Data == nil must not panic.
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:        "int-nil-data",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Type:      discordgo.InteractionApplicationCommand,
+			Data:      nil,
+			Member:    &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"}},
+		},
+	})
+	if embeds := env.client.snapshotEmbeds(); len(embeds) != 0 {
+		t.Fatalf("expected 0 embeds when interaction Data is nil, got %+v", embeds)
+	}
+
+	// 2. InteractionApplicationCommand with nil element in Options must not panic.
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:        "int-nil-opt",
+			GuildID:   "g1",
+			ChannelID: "ch-1",
+			Type:      discordgo.InteractionApplicationCommand,
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name:    "settings",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{nil},
+			},
+			Member: &discordgo.Member{User: &discordgo.User{ID: "u1", Username: "alice", Discriminator: "0"}},
+		},
+	})
+	embeds := env.client.snapshotEmbeds()
+	if len(embeds) != 1 || embeds[0].embed.Title != "Slash Command Used" {
+		t.Fatalf("expected 1 Slash Command Used embed when Options contains nil, got %+v", embeds)
+	}
+}
+
+func emitAll77Events(t *testing.T, env *testEnv, guildID string) {
+	t.Helper()
+
+	// Seed baselines silently via OnGuildCreate (guild, channel, role, emoji, sticker, member).
+	env.svc.OnGuildCreate(env.ctx, env.client, &discordgo.GuildCreate{
+		Guild: &discordgo.Guild{
+			ID:       guildID,
+			Name:     "Kekse",
+			Roles:    []*discordgo.Role{{ID: "r-seed", Name: "Member"}},
+			Channels: []*discordgo.Channel{{ID: "ch-seed", GuildID: guildID, Name: "general"}},
+			Emojis:   []*discordgo.Emoji{{ID: "e-seed", Name: "wave"}},
+			Stickers: []*discordgo.Sticker{{ID: "stk-seed", Name: "wave"}},
+			Members: []*discordgo.Member{
+				{GuildID: guildID, User: &discordgo.User{ID: "u-seed", Username: "alice", Avatar: "av1", Discriminator: "0"}, Pending: true},
+			},
+		},
+	}, nil)
+
+	// 1-6: Moderation (6)
+	for _, tc := range []struct {
+		ev     store.LogEventType
+		action string
+	}{
+		{store.LogEventModBan, "Ban"},
+		{store.LogEventModUnban, "Unban"},
+		{store.LogEventModKick, "Kick"},
+		{store.LogEventModTimeout, "Timeout"},
+		{store.LogEventModUntimeout, "Untimeout"},
+		{store.LogEventModWarn, "Warn"},
+	} {
+		env.svc.LogModeration(env.ctx, env.client, bot.ModAuditEntry{
+			GuildID:     guildID,
+			EventType:   string(tc.ev),
+			Action:      tc.action,
+			TargetID:    "u-seed",
+			ModeratorID: "mod-1",
+			Reason:      "test",
+		})
+	}
+
+	// 7-13: Messages (7)
+	editedAt := time.Now().UTC()
+	env.svc.OnMessageCreate(env.ctx, env.client, &discordgo.MessageCreate{
+		Message: &discordgo.Message{ID: "m-1", GuildID: guildID, ChannelID: "ch-seed", Author: &discordgo.User{ID: "u-seed", Username: "alice", Discriminator: "0"}, Content: "hi"},
+	})
+	env.svc.OnMessageUpdate(env.ctx, env.client, &discordgo.MessageUpdate{
+		Message: &discordgo.Message{ID: "m-1", GuildID: guildID, ChannelID: "ch-seed", Author: &discordgo.User{ID: "u-seed", Username: "alice", Discriminator: "0"}, Content: "hi edited", EditedTimestamp: &editedAt},
+	})
+	env.svc.OnMessageDelete(env.ctx, env.client, &discordgo.MessageDelete{
+		Message: &discordgo.Message{ID: "m-1", GuildID: guildID, ChannelID: "ch-seed"},
+	})
+	env.svc.OnMessageDeleteBulk(env.ctx, env.client, &discordgo.MessageDeleteBulk{
+		GuildID: guildID, ChannelID: "ch-seed", Messages: []string{"m-2", "m-3"},
+	})
+	env.svc.OnChannelPinsUpdate(env.ctx, env.client, &discordgo.ChannelPinsUpdate{
+		GuildID: guildID, ChannelID: "ch-seed", LastPinTimestamp: "2026-12-14T16:00:00Z",
+	})
+	env.svc.OnMessagePollVoteAdd(env.ctx, env.client, &discordgo.MessagePollVoteAdd{
+		GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-poll", UserID: "u-seed", AnswerID: 1,
+	})
+	env.svc.OnMessagePollVoteRemove(env.ctx, env.client, &discordgo.MessagePollVoteRemove{
+		GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-poll", UserID: "u-seed", AnswerID: 1,
+	})
+
+	// 14-17: Reactions (4)
+	env.svc.OnMessageReactionAdd(env.ctx, env.client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-r", UserID: "u-seed", Emoji: discordgo.Emoji{Name: "👍"}},
+	})
+	env.svc.OnMessageReactionRemove(env.ctx, env.client, &discordgo.MessageReactionRemove{
+		MessageReaction: &discordgo.MessageReaction{GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-r", UserID: "u-seed", Emoji: discordgo.Emoji{Name: "👍"}},
+	})
+	env.svc.OnMessageReactionRemoveAll(env.ctx, env.client, &discordgo.MessageReactionRemoveAll{
+		MessageReaction: &discordgo.MessageReaction{GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-r"},
+	})
+	env.svc.OnMessageReactionRemoveEmoji(env.ctx, env.client, logging.ReactionRemoveEmojiEvent{
+		GuildID: guildID, ChannelID: "ch-seed", MessageID: "m-r", Emoji: discordgo.Emoji{Name: "🔥"},
+	})
+
+	// 18-22: Threads (5)
+	env.svc.OnThreadCreate(env.ctx, env.client, &discordgo.ThreadCreate{
+		Channel: &discordgo.Channel{ID: "th-1", GuildID: guildID, ParentID: "ch-seed", Name: "thread-1", Type: discordgo.ChannelTypeGuildPublicThread},
+	})
+	env.svc.OnThreadUpdate(env.ctx, env.client, &discordgo.ThreadUpdate{
+		Channel: &discordgo.Channel{ID: "th-1", GuildID: guildID, ParentID: "ch-seed", Name: "thread-1-upd", Type: discordgo.ChannelTypeGuildPublicThread},
+	})
+	env.svc.OnThreadMembersUpdate(env.ctx, env.client, &discordgo.ThreadMembersUpdate{
+		ID: "th-1", GuildID: guildID, MemberCount: 1, AddedMembers: []discordgo.AddedThreadMember{{ThreadMember: &discordgo.ThreadMember{UserID: "u-seed"}}},
+	})
+	env.svc.OnThreadMemberUpdate(env.ctx, env.client, &discordgo.ThreadMemberUpdate{
+		GuildID: guildID, ThreadMember: &discordgo.ThreadMember{ID: "th-1", UserID: "u-seed", Flags: 1},
+	})
+	env.svc.OnThreadDelete(env.ctx, env.client, &discordgo.ThreadDelete{
+		Channel: &discordgo.Channel{ID: "th-1", GuildID: guildID, ParentID: "ch-seed"},
+	})
+
+	// 23-32: Member & Profile (10)
+	env.svc.OnGuildMemberAdd(env.ctx, env.client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{GuildID: guildID, User: &discordgo.User{ID: "u-new", Username: "bob", Discriminator: "0"}},
+	}, nil)
+	boostTime := time.Now().UTC()
+	timeoutUntil := time.Now().UTC().Add(time.Hour)
+	newTag := logging.ServerTag{IdentityGuildID: "sg1", IdentityEnabled: true, Tag: "TAG"}
+	env.svc.OnGuildMemberUpdate(env.ctx, env.client, &discordgo.GuildMemberUpdate{
+		Member: &discordgo.Member{
+			GuildID:                    guildID,
+			Nick:                       "AliceNick",
+			Avatar:                     "gav-new",
+			Roles:                      []string{"r-seed"},
+			Pending:                    false,
+			PremiumSince:               &boostTime,
+			CommunicationDisabledUntil: &timeoutUntil,
+			User:                       &discordgo.User{ID: "u-seed", Username: "alice2", GlobalName: "Alice Two", Avatar: "av1", Discriminator: "0"},
+		},
+	}, &newTag)
+	env.svc.OnGuildMemberRemove(env.ctx, env.client, &discordgo.GuildMemberRemove{
+		Member: &discordgo.Member{GuildID: guildID, User: &discordgo.User{ID: "u-new", Username: "bob", Discriminator: "0"}},
+	})
+
+	// 33-37: Presence & Activity (5)
+	env.svc.OnPresenceUpdate(env.ctx, env.client, &discordgo.PresenceUpdate{
+		GuildID: guildID,
+		Presence: discordgo.Presence{
+			User:         &discordgo.User{ID: "u-seed", Username: "alice2", Discriminator: "0"},
+			Status:       discordgo.StatusOnline,
+			ClientStatus: discordgo.ClientStatus{Desktop: discordgo.StatusOnline},
+			Activities: []*discordgo.Activity{
+				{Type: discordgo.ActivityTypeGame, Name: "Chess"},
+				{Type: discordgo.ActivityTypeListening, Name: "Spotify", Details: "Track", State: "Artist"},
+				{Type: discordgo.ActivityTypeCustom, State: "Busy", Emoji: discordgo.Emoji{Name: "💻"}},
+			},
+		},
+	})
+
+	// 38: Typing (1)
+	env.svc.OnTypingStart(env.ctx, env.client, &discordgo.TypingStart{GuildID: guildID, ChannelID: "ch-seed", UserID: "u-seed"})
+
+	// 39-49: Voice & Stage (11)
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: guildID, UserID: "u-seed", ChannelID: "vc-1"},
+	})
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: guildID, UserID: "u-seed", ChannelID: "vc-2"},
+	})
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: guildID, UserID: "u-seed", ChannelID: "vc-2", SelfMute: true, SelfDeaf: true, SelfStream: true, SelfVideo: true, Suppress: true},
+	})
+	env.svc.OnVoiceStateUpdate(env.ctx, env.client, &discordgo.VoiceStateUpdate{
+		VoiceState: &discordgo.VoiceState{GuildID: guildID, UserID: "u-seed", ChannelID: "", SelfMute: true, SelfDeaf: true, SelfStream: true, SelfVideo: true, Suppress: true},
+	})
+	env.svc.OnStageInstanceCreate(env.ctx, env.client, &discordgo.StageInstanceEventCreate{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: guildID, ChannelID: "vc-1", Topic: "Topic 1"},
+	})
+	env.svc.OnStageInstanceUpdate(env.ctx, env.client, &discordgo.StageInstanceEventUpdate{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: guildID, ChannelID: "vc-1", Topic: "Topic 2"},
+	})
+	env.svc.OnStageInstanceDelete(env.ctx, env.client, &discordgo.StageInstanceEventDelete{
+		StageInstance: &discordgo.StageInstance{ID: "st-1", GuildID: guildID, ChannelID: "vc-1", Topic: "Topic 2"},
+	})
+
+	// 50-60: Server & Expressions (11)
+	env.svc.OnGuildUpdate(env.ctx, env.client, &discordgo.GuildUpdate{
+		Guild: &discordgo.Guild{ID: guildID, Name: "Beta"},
+	})
+	env.svc.OnChannelCreate(env.ctx, env.client, &discordgo.ChannelCreate{
+		Channel: &discordgo.Channel{ID: "ch-2", GuildID: guildID, Name: "news", Type: discordgo.ChannelTypeGuildText},
+	})
+	env.svc.OnChannelUpdate(env.ctx, env.client, &discordgo.ChannelUpdate{
+		Channel: &discordgo.Channel{ID: "ch-2", GuildID: guildID, Name: "news-upd", Type: discordgo.ChannelTypeGuildText},
+	})
+	env.svc.OnChannelDelete(env.ctx, env.client, &discordgo.ChannelDelete{
+		Channel: &discordgo.Channel{ID: "ch-2", GuildID: guildID, Name: "news-upd", Type: discordgo.ChannelTypeGuildText},
+	})
+	env.svc.OnGuildRoleCreate(env.ctx, env.client, &discordgo.GuildRoleCreate{
+		GuildRole: &discordgo.GuildRole{GuildID: guildID, Role: &discordgo.Role{ID: "r-new", Name: "Mod"}},
+	})
+	env.svc.OnGuildRoleUpdate(env.ctx, env.client, &discordgo.GuildRoleUpdate{
+		GuildRole: &discordgo.GuildRole{GuildID: guildID, Role: &discordgo.Role{ID: "r-new", Name: "Moderator"}},
+	})
+	env.svc.OnGuildRoleDelete(env.ctx, env.client, &discordgo.GuildRoleDelete{GuildID: guildID, RoleID: "r-new"})
+	env.svc.OnInviteCreate(env.ctx, env.client, &discordgo.InviteCreate{
+		GuildID: guildID, ChannelID: "ch-seed", Invite: &discordgo.Invite{Code: "inv-1"},
+	})
+	env.svc.OnInviteDelete(env.ctx, env.client, &discordgo.InviteDelete{
+		GuildID: guildID, ChannelID: "ch-seed", Code: "inv-1",
+	})
+	env.svc.OnGuildEmojisUpdate(env.ctx, env.client, &discordgo.GuildEmojisUpdate{
+		GuildID: guildID, Emojis: []*discordgo.Emoji{{ID: "e-seed", Name: "wave2"}},
+	})
+	env.svc.OnGuildStickersUpdate(env.ctx, env.client, &discordgo.GuildStickersUpdate{
+		GuildID: guildID, Stickers: []*discordgo.Sticker{{ID: "stk-seed", Name: "wave2"}},
+	})
+
+	// 61-65: Scheduled Events (5)
+	env.svc.OnGuildScheduledEventCreate(env.ctx, env.client, &discordgo.GuildScheduledEventCreate{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{ID: "se-1", GuildID: guildID, Name: "Party", ScheduledStartTime: editedAt},
+	})
+	env.svc.OnGuildScheduledEventUpdate(env.ctx, env.client, &discordgo.GuildScheduledEventUpdate{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{ID: "se-1", GuildID: guildID, Name: "Party v2", ScheduledStartTime: editedAt},
+	})
+	env.svc.OnGuildScheduledEventUserAdd(env.ctx, env.client, &discordgo.GuildScheduledEventUserAdd{
+		GuildID: guildID, GuildScheduledEventID: "se-1", UserID: "u-seed",
+	})
+	env.svc.OnGuildScheduledEventUserRemove(env.ctx, env.client, &discordgo.GuildScheduledEventUserRemove{
+		GuildID: guildID, GuildScheduledEventID: "se-1", UserID: "u-seed",
+	})
+	env.svc.OnGuildScheduledEventDelete(env.ctx, env.client, &discordgo.GuildScheduledEventDelete{
+		GuildScheduledEvent: &discordgo.GuildScheduledEvent{ID: "se-1", GuildID: guildID, Name: "Party v2"},
+	})
+
+	// 66-69: AutoMod (4)
+	en := true
+	env.svc.OnAutoModRuleCreate(env.ctx, env.client, &discordgo.AutoModerationRuleCreate{
+		AutoModerationRule: &discordgo.AutoModerationRule{ID: "am-1", GuildID: guildID, Name: "Rule1", Enabled: &en},
+	})
+	env.svc.OnAutoModRuleUpdate(env.ctx, env.client, &discordgo.AutoModerationRuleUpdate{
+		AutoModerationRule: &discordgo.AutoModerationRule{ID: "am-1", GuildID: guildID, Name: "Rule2", Enabled: &en},
+	})
+	env.svc.OnAutoModActionExecution(env.ctx, env.client, &discordgo.AutoModerationActionExecution{
+		GuildID: guildID, RuleID: "am-1", UserID: "u-seed", ChannelID: "ch-seed",
+	})
+	env.svc.OnAutoModRuleDelete(env.ctx, env.client, &discordgo.AutoModerationRuleDelete{
+		AutoModerationRule: &discordgo.AutoModerationRule{ID: "am-1", GuildID: guildID, Name: "Rule2"},
+	})
+
+	// 70-77: Webhooks & Integrations (8)
+	env.svc.OnWebhooksUpdate(env.ctx, env.client, &discordgo.WebhooksUpdate{GuildID: guildID, ChannelID: "ch-seed"})
+	env.svc.OnGuildIntegrationsUpdate(env.ctx, env.client, &discordgo.GuildIntegrationsUpdate{GuildID: guildID})
+	env.svc.OnIntegrationCreate(env.ctx, env.client, &discordgo.IntegrationCreate{
+		GuildID: guildID, Integration: &discordgo.Integration{ID: "i-1", Name: "Int", Type: "twitch"},
+	})
+	env.svc.OnIntegrationUpdate(env.ctx, env.client, &discordgo.IntegrationUpdate{
+		GuildID: guildID, Integration: &discordgo.Integration{ID: "i-1", Name: "Int", Type: "twitch", Enabled: true},
+	})
+	env.svc.OnIntegrationDelete(env.ctx, env.client, &discordgo.IntegrationDelete{
+		GuildID: guildID, ID: "i-1",
+	})
+	act := discordgo.AuditLogActionMemberKick
+	env.svc.OnGuildAuditLogEntryCreate(env.ctx, env.client, &discordgo.GuildAuditLogEntryCreate{
+		GuildID: guildID, AuditLogEntry: &discordgo.AuditLogEntry{ID: "al-1", UserID: "mod-1", ActionType: &act},
+	})
+	env.svc.OnApplicationCommandPermissionsUpdate(env.ctx, env.client, &discordgo.ApplicationCommandPermissionsUpdate{
+		GuildApplicationCommandPermissions: &discordgo.GuildApplicationCommandPermissions{ID: "cmd-1", ApplicationID: "app-1", GuildID: guildID},
+	})
+	env.svc.OnInteractionCreate(env.ctx, env.client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:        "int-1",
+			GuildID:   guildID,
+			ChannelID: "ch-seed",
+			Type:      discordgo.InteractionApplicationCommand,
+			Data:      discordgo.ApplicationCommandInteractionData{Name: "ping"},
+			Member:    &discordgo.Member{User: &discordgo.User{ID: "u-seed", Username: "alice2", Discriminator: "0"}},
+		},
+	})
+}
+
+func TestAll77Events77ChannelsPerEventRoutingAndModeSwitch(t *testing.T) {
+	allEvents := store.AllEvents()
+	if len(allEvents) != 77 {
+		t.Fatalf("expected 77 canonical events, got %d", len(allEvents))
+	}
+	allCats := store.AllCategories()
+	if len(allCats) != 12 {
+		t.Fatalf("expected 12 canonical categories, got %d", len(allCats))
+	}
+
+	// 1. per_event mode: 77 distinct channels (ch-00 .. ch-76), 1 per event type.
+	env := setupEnv(t, false)
+	if err := env.logs.SetRoutingMode(env.ctx, "g1", store.RoutingModePerEvent); err != nil {
+		t.Fatalf("SetRoutingMode(per_event) failed: %v", err)
+	}
+	if err := env.logs.SetSingleChannel(env.ctx, "g1", "single-ch"); err != nil {
+		t.Fatalf("SetSingleChannel failed: %v", err)
+	}
+	for i, cat := range allCats {
+		if err := env.logs.SetCategoryEnabled(env.ctx, "g1", cat, true); err != nil {
+			t.Fatalf("SetCategoryEnabled(%s) failed: %v", cat, err)
+		}
+		if err := env.logs.SetCategoryChannel(env.ctx, "g1", cat, fmt.Sprintf("cat-%02d", i)); err != nil {
+			t.Fatalf("SetCategoryChannel(%s) failed: %v", cat, err)
+		}
+	}
+	for i, ev := range allEvents {
+		if err := env.logs.SetEventEnabled(env.ctx, "g1", ev, true); err != nil {
+			t.Fatalf("SetEventEnabled(%s) failed: %v", ev, err)
+		}
+		if err := env.logs.SetEventChannel(env.ctx, "g1", ev, fmt.Sprintf("ch-%02d", i)); err != nil {
+			t.Fatalf("SetEventChannel(%s) failed: %v", ev, err)
+		}
+	}
+
+	emitAll77Events(t, env, "g1")
+	embeds := env.client.snapshotEmbeds()
+	if len(embeds) != 77 {
+		t.Fatalf("per_event: expected 77 embeds across all 77 event types, got %d", len(embeds))
+	}
+	uniqueChannels := make(map[string]int, 77)
+	for _, e := range embeds {
+		uniqueChannels[e.channelID]++
+	}
+	if len(uniqueChannels) != 77 {
+		t.Fatalf("per_event: expected 77 unique destination channels, got %d (%v)", len(uniqueChannels), uniqueChannels)
+	}
+
+	// 2. Switch the same guild g1 to per_category mode: all 77 events route to the 12 category channels.
+	if err := env.logs.SetRoutingMode(env.ctx, "g1", store.RoutingModePerCategory); err != nil {
+		t.Fatalf("SetRoutingMode(per_category) failed: %v", err)
+	}
+	env.client.reset()
+	env.svc = logging.NewService(env.logs, env.guilds, nil)
+	emitAll77Events(t, env, "g1")
+	embeds2 := env.client.snapshotEmbeds()
+	if len(embeds2) != 77 {
+		t.Fatalf("per_category: expected 77 embeds, got %d", len(embeds2))
+	}
+	uniqueCats := make(map[string]int, 12)
+	for _, e := range embeds2 {
+		if !strings.HasPrefix(e.channelID, "cat-") {
+			t.Fatalf("per_category: expected cat-* channel, got %q", e.channelID)
+		}
+		uniqueCats[e.channelID]++
+	}
+	if len(uniqueCats) != 12 {
+		t.Fatalf("per_category: expected 12 unique category channels, got %d (%v)", len(uniqueCats), uniqueCats)
+	}
+
+	// 3. Switch the same guild g1 to single mode: all 77 events route to 1 shared channel.
+	if err := env.logs.SetRoutingMode(env.ctx, "g1", store.RoutingModeSingle); err != nil {
+		t.Fatalf("SetRoutingMode(single) failed: %v", err)
+	}
+	env.client.reset()
+	env.svc = logging.NewService(env.logs, env.guilds, nil)
+	emitAll77Events(t, env, "g1")
+	embeds3 := env.client.snapshotEmbeds()
+	if len(embeds3) != 77 {
+		t.Fatalf("single: expected 77 embeds, got %d", len(embeds3))
+	}
+	for _, e := range embeds3 {
+		if e.channelID != "single-ch" {
+			t.Fatalf("single: expected all 77 events to route to single-ch, got %q", e.channelID)
+		}
 	}
 }
 

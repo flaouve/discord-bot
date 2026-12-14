@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -161,7 +161,7 @@ func TestBuildAppConfiguresSessionIntentsAndSyncEvents(t *testing.T) {
 	client := &fakeClient{botUserID: "bot-1"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	buildApp(context.Background(), db, session, client, "Alpha", logger)
+	buildApp(context.Background(), db, session, client, "Kekse", logger)
 
 	if !session.SyncEvents {
 		t.Fatal("expected session.SyncEvents to be true")
@@ -175,12 +175,19 @@ func TestBuildAppConfiguresSessionIntentsAndSyncEvents(t *testing.T) {
 		discordgo.IntentsGuildMembers,
 		discordgo.IntentsGuildBans,
 		discordgo.IntentsGuildEmojis,
+		discordgo.IntentGuildIntegrations,
+		discordgo.IntentGuildWebhooks,
 		discordgo.IntentsGuildInvites,
 		discordgo.IntentsGuildVoiceStates,
 		discordgo.IntentsGuildPresences,
 		discordgo.IntentsGuildMessages,
+		discordgo.IntentGuildMessageReactions,
 		discordgo.IntentsGuildMessageTyping,
 		discordgo.IntentsMessageContent,
+		discordgo.IntentGuildScheduledEvents,
+		discordgo.IntentAutoModerationConfiguration,
+		discordgo.IntentAutoModerationExecution,
+		discordgo.IntentGuildMessagePolls,
 	}
 	for _, intent := range required {
 		if session.Identify.Intents&intent != intent {
@@ -198,7 +205,7 @@ func TestBuildAppRegistersExpectedCommandsAndNoMute(t *testing.T) {
 	client := &fakeClient{botUserID: "bot-1"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	app := buildApp(context.Background(), db, session, client, "Alpha", logger)
+	app := buildApp(context.Background(), db, session, client, "Kekse", logger)
 
 	cmds := make(map[string]*discordgo.ApplicationCommand)
 	for _, cmd := range app.router.Commands() {
@@ -244,7 +251,7 @@ func TestEndToEndTimedBanLoggingAndAutoExpiryWiring(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := context.Background()
 
-	app := buildApp(ctx, db, session, client, "Alpha", logger)
+	app := buildApp(ctx, db, session, client, "Kekse", logger)
 
 	if _, err := app.rules.Set(ctx, "guild-1", 1, "No spam"); err != nil {
 		t.Fatalf("rules.Set: %v", err)
@@ -355,6 +362,194 @@ func TestEndToEndTimedBanLoggingAndAutoExpiryWiring(t *testing.T) {
 	}
 }
 
+func TestEndToEndDefaultDisabledNewEventsAndPerEventRouting(t *testing.T) {
+	db := setupTestDB(t)
+	session, err := discordgo.New("Bot test-token")
+	if err != nil {
+		t.Fatalf("discordgo.New: %v", err)
+	}
+	client := &fakeClient{botUserID: "bot-1"}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := context.Background()
+
+	app := buildApp(ctx, db, session, client, "Kekse", logger)
+
+	if _, err := app.rules.Set(ctx, "guild-1", 1, "No spam"); err != nil {
+		t.Fatalf("rules.Set: %v", err)
+	}
+
+	// Configure legacy modlog channel for fallback verification.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "set",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "modlog_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "legacy-modlog"},
+			},
+		},
+	))
+
+	// Configure per-event channels for member_join and message_reaction_add.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "log_channel",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
+				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "member_join"},
+				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-joins"},
+			},
+		},
+	))
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "log_channel",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
+				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "message_reaction_add"},
+				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-reacts"},
+			},
+		},
+	))
+
+	// Without enabling member_join or message_reaction_add, both must be disabled by default.
+	app.logSvc.OnGuildMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "guild-1",
+			User:    &discordgo.User{ID: "user-1", Username: "alice"},
+		},
+	}, nil)
+	app.logSvc.OnMessageReactionAdd(ctx, client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{
+			GuildID:   "guild-1",
+			ChannelID: "general-ch",
+			MessageID: "msg-1",
+			UserID:    "user-1",
+			Emoji:     discordgo.Emoji{Name: "👍"},
+		},
+	})
+	if embeds := client.snapshotEmbeds(); len(embeds) != 0 {
+		t.Fatalf("expected 0 embeds when new events are disabled by default, got %+v", embeds)
+	}
+
+	// Enable member_join via /settings log_toggle and fire OnGuildMemberAdd -> routed to ch-joins.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "log_toggle",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "enabled", Type: discordgo.ApplicationCommandOptionBoolean, Value: true},
+				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "member_join"},
+			},
+		},
+	))
+	app.logSvc.OnGuildMemberAdd(ctx, client, &discordgo.GuildMemberAdd{
+		Member: &discordgo.Member{
+			GuildID: "guild-1",
+			User:    &discordgo.User{ID: "user-2", Username: "bob"},
+		},
+	}, nil)
+
+	embeds := client.snapshotEmbeds()
+	if len(embeds) != 1 || embeds[0].channelID != "ch-joins" {
+		t.Fatalf("expected 1 member_join embed in ch-joins, got %+v", embeds)
+	}
+
+	// Enable message_reaction_add via /settings log_toggle and fire OnMessageReactionAdd -> routed to ch-reacts.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "log_toggle",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "enabled", Type: discordgo.ApplicationCommandOptionBoolean, Value: true},
+				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "message_reaction_add"},
+			},
+		},
+	))
+	app.logSvc.OnMessageReactionAdd(ctx, client, &discordgo.MessageReactionAdd{
+		MessageReaction: &discordgo.MessageReaction{
+			GuildID:   "guild-1",
+			ChannelID: "general-ch",
+			MessageID: "msg-2",
+			UserID:    "user-2",
+			Emoji:     discordgo.Emoji{Name: "🎉"},
+		},
+	})
+
+	embeds = client.snapshotEmbeds()
+	if len(embeds) != 2 || embeds[1].channelID != "ch-reacts" {
+		t.Fatalf("expected 2nd embed (message_reaction_add) in ch-reacts, got %+v", embeds)
+	}
+
+	// /ban falls back to legacy ModlogChannelID when moderation has no per-event/per-category channel.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"mod-1",
+		"ban",
+		discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "reason", Type: discordgo.ApplicationCommandOptionString, Value: "spam"},
+	))
+
+	embeds = client.snapshotEmbeds()
+	if len(embeds) != 3 || embeds[2].channelID != "legacy-modlog" {
+		t.Fatalf("expected /ban embed fallback to legacy-modlog, got %+v", embeds)
+	}
+
+	// Configure per-event channel for mod_ban -> /ban routes to ch-bans.
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"admin-1",
+		"settings",
+		discordgo.PermissionManageGuild,
+		&discordgo.ApplicationCommandInteractionDataOption{
+			Name: "log_channel",
+			Type: discordgo.ApplicationCommandOptionSubCommand,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{
+				{Name: "mode", Type: discordgo.ApplicationCommandOptionString, Value: "per_event"},
+				{Name: "event", Type: discordgo.ApplicationCommandOptionString, Value: "mod_ban"},
+				{Name: "channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-bans"},
+			},
+		},
+	))
+	app.router.HandleInteraction(ctx, client, newSlashInteraction(
+		"guild-1",
+		"mod-1",
+		"ban",
+		discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-2"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "reason", Type: discordgo.ApplicationCommandOptionString, Value: "spam again"},
+	))
+
+	embeds = client.snapshotEmbeds()
+	if len(embeds) != 4 || embeds[3].channelID != "ch-bans" {
+		t.Fatalf("expected /ban embed routed to ch-bans, got %+v", embeds)
+	}
+}
+
 func TestWorkersDrainAndCloseOnCancel(t *testing.T) {
 	db := setupTestDB(t)
 	session, err := discordgo.New("Bot test-token")
@@ -365,7 +560,7 @@ func TestWorkersDrainAndCloseOnCancel(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	appCtx, cancel := context.WithCancel(context.Background())
-	app := buildApp(appCtx, db, session, client, "Alpha", logger)
+	app := buildApp(appCtx, db, session, client, "Kekse", logger)
 
 	logDone := app.logSvc.StartDispatcher(appCtx)
 	expiryDone := app.modSvc.StartBanExpiryWorker(appCtx, client, 10*time.Millisecond)

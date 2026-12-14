@@ -10,14 +10,14 @@ import (
 	"syscall"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/config"
-	"alpha-bot/internal/logging"
-	"alpha-bot/internal/moderation"
-	"alpha-bot/internal/onboarding"
-	"alpha-bot/internal/rules"
-	"alpha-bot/internal/setup"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/config"
+	"kekse-bot/internal/logging"
+	"kekse-bot/internal/moderation"
+	"kekse-bot/internal/onboarding"
+	"kekse-bot/internal/rules"
+	"kekse-bot/internal/setup"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -28,12 +28,19 @@ const (
 		discordgo.IntentsGuildMembers |
 		discordgo.IntentsGuildBans |
 		discordgo.IntentsGuildEmojis |
+		discordgo.IntentGuildIntegrations |
+		discordgo.IntentGuildWebhooks |
 		discordgo.IntentsGuildInvites |
 		discordgo.IntentsGuildVoiceStates |
 		discordgo.IntentsGuildPresences |
 		discordgo.IntentsGuildMessages |
+		discordgo.IntentGuildMessageReactions |
 		discordgo.IntentsGuildMessageTyping |
-		discordgo.IntentsMessageContent
+		discordgo.IntentsMessageContent |
+		discordgo.IntentGuildScheduledEvents |
+		discordgo.IntentAutoModerationConfiguration |
+		discordgo.IntentAutoModerationExecution |
+		discordgo.IntentGuildMessagePolls
 )
 
 type wiredApp struct {

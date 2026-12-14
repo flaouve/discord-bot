@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -28,7 +28,7 @@ func NewService(guilds *store.GuildRepo, botName string) *Service {
 // NewServiceWithLogs constructs a setup Service backed by GuildRepo, LogRepo, and botName.
 func NewServiceWithLogs(guilds *store.GuildRepo, logs *store.LogRepo, botName string) *Service {
 	if botName == "" {
-		botName = "Alpha"
+		botName = "Kekse"
 	}
 	return &Service{guilds: guilds, logs: logs, botName: botName}
 }
@@ -43,7 +43,11 @@ func (s *Service) Setup(ctx context.Context, client bot.DiscordClient, i *discor
 		return
 	}
 
-	opts := optionMap(i.ApplicationCommandData().Options)
+	data, ok := commandData(i)
+	if !ok {
+		return
+	}
+	opts := optionMap(data.Options)
 	s.applyUpdates(ctx, client, i, opts, "Setup complete")
 }
 
@@ -56,8 +60,12 @@ func (s *Service) HandleSettings(ctx context.Context, client bot.DiscordClient, 
 		bot.ReplyEphemeral(client, i.Interaction, "You do not have permission to manage server settings.")
 		return
 	}
-	subs := i.ApplicationCommandData().Options
-	if len(subs) == 0 {
+	data, ok := commandData(i)
+	if !ok {
+		return
+	}
+	subs := data.Options
+	if len(subs) == 0 || subs[0] == nil {
 		bot.ReplyEphemeral(client, i.Interaction, "Please choose a subcommand: `view`, `set`, `profile`, `embed`, `logs`, `log_toggle`, `log_channel`, or `log_format`.")
 		return
 	}
@@ -83,6 +91,104 @@ func (s *Service) HandleSettings(ctx context.Context, client bot.DiscordClient, 
 	default:
 		bot.ReplyEphemeral(client, i.Interaction, "Unknown settings subcommand.")
 	}
+}
+
+const maxAutocompleteChoices = 25
+
+// HandleSettingsAutocomplete responds to autocomplete requests for /settings subcommands.
+func (s *Service) HandleSettingsAutocomplete(_ context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
+	if i == nil || i.Interaction == nil || client == nil {
+		return
+	}
+
+	respondChoices := func(choices []*discordgo.ApplicationCommandOptionChoice) {
+		if choices == nil {
+			choices = []*discordgo.ApplicationCommandOptionChoice{}
+		}
+		_ = client.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionApplicationCommandAutocompleteResult,
+			Data: &discordgo.InteractionResponseData{
+				Choices: choices,
+			},
+		})
+	}
+
+	if i.GuildID == "" || !bot.HasPermission(i.Member, discordgo.PermissionManageGuild) {
+		respondChoices(nil)
+		return
+	}
+
+	data, ok := commandData(i)
+	if !ok {
+		respondChoices(nil)
+		return
+	}
+	subs := data.Options
+	if len(subs) == 0 || subs[0] == nil {
+		respondChoices(nil)
+		return
+	}
+
+	sub := subs[0]
+	switch sub.Name {
+	case "log_toggle", "log_channel", "log_format":
+	default:
+		respondChoices(nil)
+		return
+	}
+
+	var (
+		catStr       string
+		focusedName  string
+		focusedQuery string
+	)
+	for _, opt := range sub.Options {
+		if opt == nil {
+			continue
+		}
+		if opt.Name == "category" {
+			if v, ok := opt.Value.(string); ok {
+				catStr = strings.ToLower(strings.TrimSpace(v))
+			}
+		}
+		if opt.Focused {
+			focusedName = opt.Name
+			if v, ok := opt.Value.(string); ok {
+				focusedQuery = strings.ToLower(strings.TrimSpace(v))
+			}
+		}
+	}
+
+	if focusedName != "event" {
+		respondChoices(nil)
+		return
+	}
+
+	var candidates []store.LogEventType
+	if catStr != "" && store.IsValidCategory(store.LogCategory(catStr)) {
+		candidates = store.EventsForCategory(store.LogCategory(catStr))
+	} else {
+		candidates = store.AllEvents()
+	}
+
+	choices := make([]*discordgo.ApplicationCommandOptionChoice, 0, maxAutocompleteChoices)
+	for _, ev := range candidates {
+		label := store.EventLabel(ev)
+		if focusedQuery != "" &&
+			!strings.Contains(strings.ToLower(string(ev)), focusedQuery) &&
+			!strings.Contains(strings.ToLower(label), focusedQuery) {
+			continue
+		}
+		choices = append(choices, &discordgo.ApplicationCommandOptionChoice{
+			Name:  truncateSummary(fmt.Sprintf("%s (%s)", label, ev), 100),
+			Value: string(ev),
+		})
+		if len(choices) >= maxAutocompleteChoices {
+			break
+		}
+	}
+
+	respondChoices(choices)
 }
 
 func (s *Service) viewSettings(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
@@ -220,7 +326,42 @@ func formatLoggingSummary(logCfg store.LogSettings, legacyModlogID string) strin
 	var b strings.Builder
 	b.WriteString("**Logging Configuration**\n")
 
-	if logCfg.RoutingMode == store.RoutingModePerCategory {
+	switch logCfg.RoutingMode {
+	case store.RoutingModePerEvent:
+		b.WriteString("• Routing Mode: Per-Event (`per_event`)\n")
+		var evParts []string
+		for _, ev := range store.AllEvents() {
+			if e, ok := logCfg.Events[ev]; ok && e.ChannelID != "" {
+				evParts = append(evParts, fmt.Sprintf("`%s`: <#%s>", ev, e.ChannelID))
+			}
+		}
+		if len(evParts) == 0 {
+			b.WriteString("• Event Channels: None configured\n")
+		} else {
+			const maxSample = 8
+			sample := evParts
+			extra := ""
+			if len(evParts) > maxSample {
+				sample = evParts[:maxSample]
+				extra = fmt.Sprintf(" (+%d more)", len(evParts)-maxSample)
+			}
+			b.WriteString(fmt.Sprintf("• Event Channels (%d): %s%s\n", len(evParts), strings.Join(sample, ", "), extra))
+		}
+		var catParts []string
+		for _, cat := range store.AllCategories() {
+			chID := logCfg.ResolveChannel(cat, legacyModlogID)
+			if chID != "" {
+				suffix := ""
+				if c, ok := logCfg.Categories[cat]; (!ok || c.ChannelID == "") && cat == store.LogCatModeration && legacyModlogID != "" {
+					suffix = " (modlog fallback)"
+				}
+				catParts = append(catParts, fmt.Sprintf("%s: <#%s>%s", store.CategoryLabel(cat), chID, suffix))
+			}
+		}
+		if len(catParts) > 0 {
+			b.WriteString("• Category Fallbacks: " + strings.Join(catParts, ", ") + "\n")
+		}
+	case store.RoutingModePerCategory:
 		b.WriteString("• Routing Mode: Per-Category (`per_category`)\n")
 		var chParts []string
 		for _, cat := range store.AllCategories() {
@@ -238,7 +379,7 @@ func formatLoggingSummary(logCfg store.LogSettings, legacyModlogID string) strin
 		} else {
 			b.WriteString("• Category Channels: " + strings.Join(chParts, ", ") + "\n")
 		}
-	} else {
+	default:
 		b.WriteString("• Routing Mode: Single (`single`)\n")
 		chDisplay := "Not set"
 		if logCfg.SingleChannelID != "" {
@@ -411,19 +552,35 @@ func (s *Service) logChannel(ctx context.Context, client bot.DiscordClient, i *d
 
 	modeRaw, _ := stringOption(opts, "mode")
 	catRaw, _ := stringOption(opts, "category")
+	evRaw, _ := stringOption(opts, "event")
 	chRaw, _ := stringOption(opts, "channel")
 
 	modeStr := strings.ToLower(strings.TrimSpace(modeRaw))
 	catStr := strings.ToLower(strings.TrimSpace(catRaw))
+	evStr := strings.ToLower(strings.TrimSpace(evRaw))
 	chID := strings.TrimSpace(chRaw)
 
-	if modeStr != "" && modeStr != string(store.RoutingModeSingle) && modeStr != string(store.RoutingModePerCategory) {
-		bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Invalid routing mode %q. Choose `single` or `per_category`.", modeRaw))
+	if modeStr != "" && !store.IsValidRoutingMode(store.RoutingMode(modeStr)) {
+		bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Invalid routing mode %q. Choose `single`, `per_category`, or `per_event`.", modeRaw))
 		return
 	}
 	if catStr != "" && !store.IsValidCategory(store.LogCategory(catStr)) {
 		bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Unknown logging category %q.", catRaw))
 		return
+	}
+	if evStr != "" {
+		ev := store.LogEventType(evStr)
+		if !store.IsValidEventType(ev) {
+			bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Unknown logging event %q. Use `/settings logs` to browse event keys.", evRaw))
+			return
+		}
+		if catStr != "" {
+			ownerCat, _ := store.CategoryForEvent(ev)
+			if ownerCat != store.LogCategory(catStr) {
+				bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Event `%s` belongs to **%s**, not **%s**.", ev, store.CategoryLabel(ownerCat), store.CategoryLabel(store.LogCategory(catStr))))
+				return
+			}
+		}
 	}
 
 	if modeStr != "" {
@@ -433,7 +590,19 @@ func (s *Service) logChannel(ctx context.Context, client bot.DiscordClient, i *d
 		}
 	}
 
-	if catStr != "" {
+	if evStr != "" {
+		ev := store.LogEventType(evStr)
+		if err := s.logs.SetEventChannel(ctx, i.GuildID, ev, chID); err != nil {
+			bot.ReplyEphemeral(client, i.Interaction, "Failed to update event log channel.")
+			return
+		}
+		if modeStr == "" && chID != "" {
+			if err := s.logs.SetRoutingMode(ctx, i.GuildID, store.RoutingModePerEvent); err != nil {
+				bot.ReplyEphemeral(client, i.Interaction, "Failed to switch routing mode to per-event.")
+				return
+			}
+		}
+	} else if catStr != "" {
 		cat := store.LogCategory(catStr)
 		if err := s.logs.SetCategoryChannel(ctx, i.GuildID, cat, chID); err != nil {
 			bot.ReplyEphemeral(client, i.Interaction, "Failed to update category log channel.")
@@ -445,7 +614,7 @@ func (s *Service) logChannel(ctx context.Context, client bot.DiscordClient, i *d
 				return
 			}
 		}
-	} else if chID != "" || (modeStr == "" && catStr == "") {
+	} else if chID != "" || modeStr == "" {
 		if err := s.logs.SetSingleChannel(ctx, i.GuildID, chID); err != nil {
 			bot.ReplyEphemeral(client, i.Interaction, "Failed to update single log channel.")
 			return
@@ -564,7 +733,11 @@ func (s *Service) SendAnnouncementEmbed(ctx context.Context, client bot.DiscordC
 		bot.ReplyEphemeral(client, i.Interaction, "You do not have permission to send announcement embeds.")
 		return
 	}
-	opts := optionMap(i.ApplicationCommandData().Options)
+	data, ok := commandData(i)
+	if !ok {
+		return
+	}
+	opts := optionMap(data.Options)
 	title, _ := stringOption(opts, "title")
 	desc, _ := stringOption(opts, "description")
 	title = strings.TrimSpace(title)
@@ -612,6 +785,23 @@ func (s *Service) SendAnnouncementEmbed(ctx context.Context, client bot.DiscordC
 		return
 	}
 	bot.ReplyEphemeral(client, i.Interaction, fmt.Sprintf("Announcement embed sent to <#%s>.", targetCh))
+}
+
+func commandData(i *discordgo.InteractionCreate) (discordgo.ApplicationCommandInteractionData, bool) {
+	if i == nil || i.Interaction == nil || i.Data == nil {
+		return discordgo.ApplicationCommandInteractionData{}, false
+	}
+	switch d := i.Data.(type) {
+	case discordgo.ApplicationCommandInteractionData:
+		return d, true
+	case *discordgo.ApplicationCommandInteractionData:
+		if d == nil {
+			return discordgo.ApplicationCommandInteractionData{}, false
+		}
+		return *d, true
+	default:
+		return discordgo.ApplicationCommandInteractionData{}, false
+	}
 }
 
 func optionMap(opts []*discordgo.ApplicationCommandInteractionDataOption) map[string]*discordgo.ApplicationCommandInteractionDataOption {

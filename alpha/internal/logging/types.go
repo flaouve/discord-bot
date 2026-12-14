@@ -5,7 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/store"
+	"github.com/bwmarrin/discordgo"
 )
 
 // ServerTag represents a Discord user's primary guild / clan tag metadata
@@ -217,4 +218,28 @@ func extractMembersAndPresencesTags(rawData json.RawMessage) map[string]ServerTa
 		return nil
 	}
 	return tags
+}
+
+// ReactionRemoveEmojiEvent represents a raw MESSAGE_REACTION_REMOVE_EMOJI gateway payload
+// (which has no typed struct in discordgo v0.29.0).
+type ReactionRemoveEmojiEvent struct {
+	ChannelID string          `json:"channel_id"`
+	MessageID string          `json:"message_id"`
+	GuildID   string          `json:"guild_id"`
+	Emoji     discordgo.Emoji `json:"emoji"`
+}
+
+// ExtractReactionRemoveEmoji decodes a raw MESSAGE_REACTION_REMOVE_EMOJI gateway payload.
+func ExtractReactionRemoveEmoji(rawData json.RawMessage) (ReactionRemoveEmojiEvent, bool) {
+	if isJSONNullOrEmpty(rawData) {
+		return ReactionRemoveEmojiEvent{}, false
+	}
+	var ev ReactionRemoveEmojiEvent
+	if err := json.Unmarshal(rawData, &ev); err != nil {
+		return ReactionRemoveEmojiEvent{}, false
+	}
+	if ev.ChannelID == "" || ev.MessageID == "" || (ev.Emoji.ID == "" && ev.Emoji.Name == "") {
+		return ReactionRemoveEmojiEvent{}, false
+	}
+	return ev, true
 }

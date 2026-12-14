@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/onboarding"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/onboarding"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -173,7 +173,7 @@ func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *fakeClient) {
 
 	client := &fakeClient{
 		botUserID:  "bot-1",
-		guildNames: map[string]string{"guild-1": "Alpha Server"},
+		guildNames: map[string]string{"guild-1": "Kekse Server"},
 	}
 	return router, guilds, client
 }
@@ -209,8 +209,8 @@ func TestMemberAddSendsWelcomeAndAssignsAutorole(t *testing.T) {
 	if !strings.Contains(embed.embed.Description, "<@user-42>") {
 		t.Fatalf("expected embed description %q to contain <@user-42>", embed.embed.Description)
 	}
-	if !strings.Contains(embed.embed.Description, "Alpha Server") {
-		t.Fatalf("expected embed description %q to contain guild name Alpha Server", embed.embed.Description)
+	if !strings.Contains(embed.embed.Description, "Kekse Server") {
+		t.Fatalf("expected embed description %q to contain guild name Kekse Server", embed.embed.Description)
 	}
 
 	if len(client.added) != 1 {

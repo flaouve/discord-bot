@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 

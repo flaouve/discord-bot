@@ -2,17 +2,17 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -108,7 +108,7 @@ func (s *Service) StartDispatcher(ctx context.Context) <-chan struct{} {
 	return out
 }
 
-// MarkModAction marks a bot-initiated moderation action to deduplicate against gateway ban events.
+// MarkModAction marks a bot-initiated moderation action to deduplicate against gateway ban/timeout events.
 func (s *Service) MarkModAction(guildID, userID, action string) {
 	if s == nil || s.cache == nil {
 		return
@@ -214,7 +214,7 @@ func (s *Service) dispatch(ctx context.Context, client bot.DiscordClient, entry 
 		return
 	}
 
-	chID := logSettings.ResolveChannel(cat, guildSettings.ModlogChannelID)
+	chID := logSettings.ResolveChannelForEvent(entry.EventType, guildSettings.ModlogChannelID)
 	if chID == "" {
 		return
 	}
@@ -281,7 +281,8 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 		return
 	}
 
-	// Raw gateway + typed struct handler for events needing primary_guild/clan or partial user field presence.
+	// Raw gateway + typed struct handler for events needing primary_guild/clan,
+	// partial user field presence, or discordgo v0.29.0 untyped/mismatched event names.
 	session.AddHandler(func(_ *discordgo.Session, e *discordgo.Event) {
 		if e == nil {
 			return
@@ -327,12 +328,34 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 				}
 				svc.OnUserUpdate(ctx, client, uu, tagPtr)
 			}
+		case "MESSAGE_REACTION_REMOVE_EMOJI":
+			if ev, ok := ExtractReactionRemoveEmoji(e.RawData); ok {
+				svc.OnMessageReactionRemoveEmoji(ctx, client, ev)
+			}
+		case "STAGE_INSTANCE_CREATE":
+			if st := extractStageInstance(e); st != nil {
+				svc.OnStageInstanceCreate(ctx, client, &discordgo.StageInstanceEventCreate{StageInstance: st})
+			}
+		case "STAGE_INSTANCE_UPDATE":
+			if st := extractStageInstance(e); st != nil {
+				svc.OnStageInstanceUpdate(ctx, client, &discordgo.StageInstanceEventUpdate{StageInstance: st})
+			}
+		case "STAGE_INSTANCE_DELETE":
+			if st := extractStageInstance(e); st != nil {
+				svc.OnStageInstanceDelete(ctx, client, &discordgo.StageInstanceEventDelete{StageInstance: st})
+			}
 		}
 	})
 
-	session.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildUpdate) {
-		svc.OnGuildUpdate(ctx, client, g)
+	// Moderation
+	session.AddHandler(func(_ *discordgo.Session, b *discordgo.GuildBanAdd) {
+		svc.OnGuildBanAdd(ctx, client, b)
 	})
+	session.AddHandler(func(_ *discordgo.Session, b *discordgo.GuildBanRemove) {
+		svc.OnGuildBanRemove(ctx, client, b)
+	})
+
+	// Messages, Reactions, Polls, Pins & Interactions
 	session.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageCreate) {
 		svc.OnMessageCreate(ctx, client, m)
 	})
@@ -345,6 +368,29 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 	session.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageDeleteBulk) {
 		svc.OnMessageDeleteBulk(ctx, client, m)
 	})
+	session.AddHandler(func(_ *discordgo.Session, p *discordgo.ChannelPinsUpdate) {
+		svc.OnChannelPinsUpdate(ctx, client, p)
+	})
+	session.AddHandler(func(_ *discordgo.Session, v *discordgo.MessagePollVoteAdd) {
+		svc.OnMessagePollVoteAdd(ctx, client, v)
+	})
+	session.AddHandler(func(_ *discordgo.Session, v *discordgo.MessagePollVoteRemove) {
+		svc.OnMessagePollVoteRemove(ctx, client, v)
+	})
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionAdd) {
+		svc.OnMessageReactionAdd(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionRemove) {
+		svc.OnMessageReactionRemove(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionRemoveAll) {
+		svc.OnMessageReactionRemoveAll(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, i *discordgo.InteractionCreate) {
+		svc.OnInteractionCreate(ctx, client, i)
+	})
+
+	// Members, Typing, Voice & Stage
 	session.AddHandler(func(_ *discordgo.Session, m *discordgo.GuildMemberRemove) {
 		svc.OnGuildMemberRemove(ctx, client, m)
 	})
@@ -354,6 +400,20 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 	session.AddHandler(func(_ *discordgo.Session, v *discordgo.VoiceStateUpdate) {
 		svc.OnVoiceStateUpdate(ctx, client, v)
 	})
+	session.AddHandler(func(_ *discordgo.Session, st *discordgo.StageInstanceEventCreate) {
+		svc.OnStageInstanceCreate(ctx, client, st)
+	})
+	session.AddHandler(func(_ *discordgo.Session, st *discordgo.StageInstanceEventUpdate) {
+		svc.OnStageInstanceUpdate(ctx, client, st)
+	})
+	session.AddHandler(func(_ *discordgo.Session, st *discordgo.StageInstanceEventDelete) {
+		svc.OnStageInstanceDelete(ctx, client, st)
+	})
+
+	// Server, Channels, Threads, Roles, Invites & Expressions
+	session.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildUpdate) {
+		svc.OnGuildUpdate(ctx, client, g)
+	})
 	session.AddHandler(func(_ *discordgo.Session, c *discordgo.ChannelCreate) {
 		svc.OnChannelCreate(ctx, client, c)
 	})
@@ -362,6 +422,24 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 	})
 	session.AddHandler(func(_ *discordgo.Session, c *discordgo.ChannelDelete) {
 		svc.OnChannelDelete(ctx, client, c)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadCreate) {
+		svc.OnThreadCreate(ctx, client, t)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadUpdate) {
+		svc.OnThreadUpdate(ctx, client, t)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadDelete) {
+		svc.OnThreadDelete(ctx, client, t)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadListSync) {
+		svc.OnThreadListSync(ctx, client, t)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadMembersUpdate) {
+		svc.OnThreadMembersUpdate(ctx, client, t)
+	})
+	session.AddHandler(func(_ *discordgo.Session, t *discordgo.ThreadMemberUpdate) {
+		svc.OnThreadMemberUpdate(ctx, client, t)
 	})
 	session.AddHandler(func(_ *discordgo.Session, r *discordgo.GuildRoleCreate) {
 		svc.OnGuildRoleCreate(ctx, client, r)
@@ -381,17 +459,100 @@ func BindSession(ctx context.Context, session *discordgo.Session, client bot.Dis
 	session.AddHandler(func(_ *discordgo.Session, e *discordgo.GuildEmojisUpdate) {
 		svc.OnGuildEmojisUpdate(ctx, client, e)
 	})
-	session.AddHandler(func(_ *discordgo.Session, b *discordgo.GuildBanAdd) {
-		svc.OnGuildBanAdd(ctx, client, b)
+	session.AddHandler(func(_ *discordgo.Session, st *discordgo.GuildStickersUpdate) {
+		svc.OnGuildStickersUpdate(ctx, client, st)
 	})
-	session.AddHandler(func(_ *discordgo.Session, b *discordgo.GuildBanRemove) {
-		svc.OnGuildBanRemove(ctx, client, b)
+
+	// Scheduled Events
+	session.AddHandler(func(_ *discordgo.Session, ev *discordgo.GuildScheduledEventCreate) {
+		svc.OnGuildScheduledEventCreate(ctx, client, ev)
 	})
+	session.AddHandler(func(_ *discordgo.Session, ev *discordgo.GuildScheduledEventUpdate) {
+		svc.OnGuildScheduledEventUpdate(ctx, client, ev)
+	})
+	session.AddHandler(func(_ *discordgo.Session, ev *discordgo.GuildScheduledEventDelete) {
+		svc.OnGuildScheduledEventDelete(ctx, client, ev)
+	})
+	session.AddHandler(func(_ *discordgo.Session, ev *discordgo.GuildScheduledEventUserAdd) {
+		svc.OnGuildScheduledEventUserAdd(ctx, client, ev)
+	})
+	session.AddHandler(func(_ *discordgo.Session, ev *discordgo.GuildScheduledEventUserRemove) {
+		svc.OnGuildScheduledEventUserRemove(ctx, client, ev)
+	})
+
+	// AutoMod
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.AutoModerationRuleCreate) {
+		svc.OnAutoModRuleCreate(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.AutoModerationRuleUpdate) {
+		svc.OnAutoModRuleUpdate(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, r *discordgo.AutoModerationRuleDelete) {
+		svc.OnAutoModRuleDelete(ctx, client, r)
+	})
+	session.AddHandler(func(_ *discordgo.Session, e *discordgo.AutoModerationActionExecution) {
+		svc.OnAutoModActionExecution(ctx, client, e)
+	})
+
+	// Webhooks, Integrations, Audit Log & Command Permissions
+	session.AddHandler(func(_ *discordgo.Session, w *discordgo.WebhooksUpdate) {
+		svc.OnWebhooksUpdate(ctx, client, w)
+	})
+	session.AddHandler(func(_ *discordgo.Session, i *discordgo.GuildIntegrationsUpdate) {
+		svc.OnGuildIntegrationsUpdate(ctx, client, i)
+	})
+	session.AddHandler(func(_ *discordgo.Session, i *discordgo.IntegrationCreate) {
+		svc.OnIntegrationCreate(ctx, client, i)
+	})
+	session.AddHandler(func(_ *discordgo.Session, i *discordgo.IntegrationUpdate) {
+		svc.OnIntegrationUpdate(ctx, client, i)
+	})
+	session.AddHandler(func(_ *discordgo.Session, i *discordgo.IntegrationDelete) {
+		svc.OnIntegrationDelete(ctx, client, i)
+	})
+	session.AddHandler(func(_ *discordgo.Session, a *discordgo.GuildAuditLogEntryCreate) {
+		svc.OnGuildAuditLogEntryCreate(ctx, client, a)
+	})
+	session.AddHandler(func(_ *discordgo.Session, p *discordgo.ApplicationCommandPermissionsUpdate) {
+		svc.OnApplicationCommandPermissionsUpdate(ctx, client, p)
+	})
+}
+
+func extractStageInstance(e *discordgo.Event) *discordgo.StageInstance {
+	if e == nil {
+		return nil
+	}
+	switch v := e.Struct.(type) {
+	case *discordgo.StageInstanceEventCreate:
+		if v != nil && v.StageInstance != nil {
+			return v.StageInstance
+		}
+	case *discordgo.StageInstanceEventUpdate:
+		if v != nil && v.StageInstance != nil {
+			return v.StageInstance
+		}
+	case *discordgo.StageInstanceEventDelete:
+		if v != nil && v.StageInstance != nil {
+			return v.StageInstance
+		}
+	case *discordgo.StageInstance:
+		if v != nil {
+			return v
+		}
+	}
+	if isJSONNullOrEmpty(e.RawData) {
+		return nil
+	}
+	var st discordgo.StageInstance
+	if err := json.Unmarshal(e.RawData, &st); err != nil || st.ID == "" {
+		return nil
+	}
+	return &st
 }
 
 // --- Guild Seeding Handlers ---
 
-// OnGuildCreate silently seeds guild, channel, role, emoji, voice, member, and presence caches.
+// OnGuildCreate silently seeds guild, channel, thread, role, emoji, sticker, stage, voice, member, and presence caches.
 func (s *Service) OnGuildCreate(_ context.Context, _ bot.DiscordClient, g *discordgo.GuildCreate, rawTags map[string]ServerTag) {
 	if s == nil || s.cache == nil || g == nil || g.Guild == nil || g.ID == "" {
 		return
@@ -426,6 +587,17 @@ func (s *Service) OnGuildCreate(_ context.Context, _ bot.DiscordClient, g *disco
 	}
 
 	s.cache.SetEmojis(g.ID, snapshotMapFromEmojis(g.Emojis))
+	s.cache.SetStickers(g.ID, snapshotMapFromStickers(g.Stickers))
+
+	for _, st := range g.StageInstances {
+		if st == nil || st.ID == "" {
+			continue
+		}
+		if st.GuildID == "" {
+			st.GuildID = g.ID
+		}
+		s.cache.SetStage(snapshotFromStage(st))
+	}
 
 	for _, vs := range g.VoiceStates {
 		if vs == nil || vs.UserID == "" || vs.ChannelID == "" {
@@ -498,6 +670,22 @@ func (s *Service) OnGuildMembersChunk(_ context.Context, _ bot.DiscordClient, c 
 	}
 }
 
+// OnThreadListSync silently seeds synced thread snapshots without emitting logs.
+func (s *Service) OnThreadListSync(_ context.Context, _ bot.DiscordClient, t *discordgo.ThreadListSync) {
+	if s == nil || s.cache == nil || t == nil || t.GuildID == "" {
+		return
+	}
+	for _, th := range t.Threads {
+		if th == nil || th.ID == "" {
+			continue
+		}
+		if th.GuildID == "" {
+			th.GuildID = t.GuildID
+		}
+		s.cache.SetChannel(snapshotFromChannel(th))
+	}
+}
+
 // --- Moderation Gateway Handlers ---
 
 // OnGuildBanAdd logs external bans unless recently marked by a bot /ban command.
@@ -541,1052 +729,6 @@ func (s *Service) OnGuildBanRemove(ctx context.Context, client bot.DiscordClient
 	})
 }
 
-// --- Message Event Handlers ---
-
-// OnMessageCreate caches guild messages with content or attachments without emitting logs.
-func (s *Service) OnMessageCreate(_ context.Context, _ bot.DiscordClient, m *discordgo.MessageCreate) {
-	if s == nil || s.cache == nil || m == nil || m.Message == nil || m.GuildID == "" || m.ID == "" {
-		return
-	}
-	if m.Content == "" && len(m.Attachments) == 0 {
-		return
-	}
-	s.cache.SetMessage(cachedMessageFromDiscord(m.Message))
-}
-
-// OnMessageUpdate diffs edits against cached messages and guards against uncached link-preview unfurls.
-func (s *Service) OnMessageUpdate(ctx context.Context, client bot.DiscordClient, m *discordgo.MessageUpdate) {
-	if s == nil || s.cache == nil || m == nil || m.Message == nil || m.GuildID == "" || m.ID == "" {
-		return
-	}
-	botID := ""
-	if client != nil {
-		botID = client.BotUserID()
-	}
-	if botID != "" && m.Author != nil && m.Author.ID == botID {
-		return
-	}
-
-	oldMsg, cached := s.cache.GetMessage(m.GuildID, m.ID)
-	newAttachments := attachmentURLs(m.Attachments)
-
-	if !cached {
-		// Uncached message update without EditedTimestamp is a link-preview unfurl or pin update, not a user edit.
-		if m.EditedTimestamp == nil {
-			return
-		}
-		if m.Content != "" || len(newAttachments) > 0 {
-			s.cache.SetMessage(cachedMessageFromDiscord(m.Message))
-		}
-
-		authorVal := "Unknown"
-		if m.Author != nil && m.Author.ID != "" {
-			authorVal = formatUserRef(m.Author)
-		}
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMessageEdit,
-			Title:     "Message Edited",
-			Fields: []LogField{
-				{Name: "Channel", Value: formatChannelRef(client, m.ChannelID), Inline: true},
-				{Name: "Author", Value: authorVal, Inline: true},
-				{Name: "Message ID", Value: m.ID, Inline: true},
-				{Name: "Before", Value: "(not cached)", Inline: false},
-				{Name: "After", Value: formatMessageContent(m.Content, newAttachments), Inline: false},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-		return
-	}
-
-	if botID != "" && oldMsg.AuthorID == botID {
-		return
-	}
-
-	if m.EditedTimestamp == nil && m.Author == nil && m.Content == "" && len(newAttachments) == 0 {
-		return
-	}
-	if m.EditedTimestamp == nil && oldMsg.Content == m.Content && slices.Equal(oldMsg.AttachmentURLs, newAttachments) {
-		return
-	}
-
-	updated := oldMsg
-	updated.Content = m.Content
-	updated.AttachmentURLs = newAttachments
-	if m.ChannelID != "" {
-		updated.ChannelID = m.ChannelID
-	}
-	if m.Author != nil && m.Author.ID != "" {
-		updated.AuthorID = m.Author.ID
-		updated.AuthorTag = m.Author.String()
-	}
-	s.cache.SetMessage(updated)
-
-	authorVal := formatCachedAuthor(updated.AuthorID, updated.AuthorTag)
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   m.GuildID,
-		EventType: store.LogEventMessageEdit,
-		Title:     "Message Edited",
-		Fields: []LogField{
-			{Name: "Channel", Value: formatChannelRef(client, m.ChannelID), Inline: true},
-			{Name: "Author", Value: authorVal, Inline: true},
-			{Name: "Message ID", Value: m.ID, Inline: true},
-			{Name: "Before", Value: formatMessageContent(oldMsg.Content, oldMsg.AttachmentURLs), Inline: false},
-			{Name: "After", Value: formatMessageContent(m.Content, newAttachments), Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnMessageDelete logs deleted guild messages using cached content or BeforeDelete fallback.
-func (s *Service) OnMessageDelete(ctx context.Context, client bot.DiscordClient, m *discordgo.MessageDelete) {
-	if s == nil || s.cache == nil || m == nil || m.Message == nil || m.GuildID == "" || m.ID == "" {
-		return
-	}
-
-	botID := ""
-	if client != nil {
-		botID = client.BotUserID()
-	}
-
-	oldMsg, cached := s.cache.PopMessage(m.GuildID, m.ID)
-	if !cached && m.BeforeDelete != nil {
-		oldMsg = cachedMessageFromDiscord(m.BeforeDelete)
-		cached = true
-	}
-
-	if cached && botID != "" && oldMsg.AuthorID == botID {
-		return
-	}
-
-	authorVal := "(unknown)"
-	contentVal := "(not cached)"
-	if cached {
-		authorVal = formatCachedAuthor(oldMsg.AuthorID, oldMsg.AuthorTag)
-		contentVal = formatMessageContent(oldMsg.Content, oldMsg.AttachmentURLs)
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   m.GuildID,
-		EventType: store.LogEventMessageDelete,
-		Title:     "Message Deleted",
-		Fields: []LogField{
-			{Name: "Channel", Value: formatChannelRef(client, m.ChannelID), Inline: true},
-			{Name: "Author", Value: authorVal, Inline: true},
-			{Name: "Message ID", Value: m.ID, Inline: true},
-			{Name: "Content", Value: contentVal, Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnMessageDeleteBulk logs bulk message deletions with up to 10 bounded cached snippets.
-func (s *Service) OnMessageDeleteBulk(ctx context.Context, client bot.DiscordClient, m *discordgo.MessageDeleteBulk) {
-	if s == nil || s.cache == nil || m == nil || m.GuildID == "" {
-		return
-	}
-	popped := s.cache.PopMessages(m.GuildID, m.Messages)
-	total := len(m.Messages)
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   m.GuildID,
-		EventType: store.LogEventMessageBulkDelete,
-		Title:     "Bulk Message Delete",
-		Fields: []LogField{
-			{Name: "Channel", Value: formatChannelRef(client, m.ChannelID), Inline: true},
-			{Name: "Deleted Count", Value: strconv.Itoa(total), Inline: true},
-			{Name: "Preview", Value: FormatBulkDeleteSnippets(popped, total), Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// --- Member & Profile Event Handlers ---
-
-// OnGuildMemberAdd caches the new member snapshot and logs member_join.
-func (s *Service) OnGuildMemberAdd(ctx context.Context, client bot.DiscordClient, m *discordgo.GuildMemberAdd, tag *ServerTag) {
-	if s == nil || s.cache == nil || m == nil || m.Member == nil || m.GuildID == "" || m.User == nil || m.User.ID == "" {
-		return
-	}
-
-	snap := snapshotFromMember(m.GuildID, m.Member, tag)
-	s.cache.SetMember(m.GuildID, snap)
-
-	createdAt := "Unknown"
-	if ts, err := discordgo.SnowflakeTimestamp(m.User.ID); err == nil {
-		createdAt = ts.UTC().Format("2006-01-02 15:04 UTC")
-	}
-
-	fields := []LogField{
-		{Name: "Member", Value: formatUserRef(m.User), Inline: true},
-		{Name: "User ID", Value: m.User.ID, Inline: true},
-		{Name: "Account Created", Value: createdAt, Inline: true},
-	}
-	if !snap.ServerTag.IsZero() {
-		fields = append(fields, LogField{Name: "Server Tag", Value: snap.ServerTag.Display(), Inline: true})
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:      m.GuildID,
-		EventType:    store.LogEventMemberJoin,
-		Title:        "Member Joined",
-		Fields:       fields,
-		ThumbnailURL: m.Member.AvatarURL("256"),
-		Timestamp:    time.Now().UTC(),
-	})
-}
-
-// OnGuildMemberRemove pops the cached member snapshot and logs member_leave.
-func (s *Service) OnGuildMemberRemove(ctx context.Context, client bot.DiscordClient, m *discordgo.GuildMemberRemove) {
-	if s == nil || s.cache == nil || m == nil || m.Member == nil || m.GuildID == "" || m.User == nil || m.User.ID == "" {
-		return
-	}
-
-	cached, hadCached := s.cache.PopMember(m.GuildID, m.User.ID)
-
-	roles := m.Roles
-	if len(roles) == 0 && hadCached {
-		roles = cached.Roles
-	}
-
-	roleStr := "(none)"
-	if len(roles) > 0 {
-		mentions := make([]string, 0, len(roles))
-		for _, rid := range roles {
-			mentions = append(mentions, formatRoleRef(client, m.GuildID, rid))
-		}
-		roleStr = strings.Join(mentions, ", ")
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   m.GuildID,
-		EventType: store.LogEventMemberLeave,
-		Title:     "Member Left",
-		Fields: []LogField{
-			{Name: "Member", Value: formatUserRef(m.User), Inline: true},
-			{Name: "User ID", Value: m.User.ID, Inline: true},
-			{Name: "Roles", Value: roleStr, Inline: false},
-		},
-		ThumbnailURL: m.User.AvatarURL("256"),
-		Timestamp:    time.Now().UTC(),
-	})
-}
-
-// OnGuildMemberUpdate diffs nickname, avatars, username/display name, server tag, and roles.
-// When both StateCache and m.BeforeUpdate are missing, it silently seeds the baseline without logging.
-func (s *Service) OnGuildMemberUpdate(ctx context.Context, client bot.DiscordClient, m *discordgo.GuildMemberUpdate, tag *ServerTag) {
-	if s == nil || s.cache == nil || m == nil || m.Member == nil || m.GuildID == "" || m.User == nil || m.User.ID == "" {
-		return
-	}
-
-	oldSnap, ok := s.cache.GetMember(m.GuildID, m.User.ID)
-	if !ok {
-		if m.BeforeUpdate != nil && m.BeforeUpdate.User != nil {
-			oldSnap = snapshotFromMember(m.GuildID, m.BeforeUpdate, nil)
-			ok = true
-		}
-	}
-
-	if !ok {
-		s.cache.SetMember(m.GuildID, snapshotFromMember(m.GuildID, m.Member, tag))
-		return
-	}
-
-	// Preserve existing cached ServerTag when raw tag payload was not supplied.
-	effTag := oldSnap.ServerTag
-	if tag != nil {
-		effTag = *tag
-	}
-	newSnap := snapshotFromMember(m.GuildID, m.Member, &effTag)
-	s.cache.SetMember(m.GuildID, newSnap)
-
-	userRef := formatUserRef(m.User)
-
-	if oldSnap.Nick != newSnap.Nick {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMemberNickname,
-			Title:     "Nickname Changed",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: valueOrNone(oldSnap.Nick), Inline: true},
-				{Name: "After", Value: valueOrNone(newSnap.Nick), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if oldSnap.GuildAvatar != newSnap.GuildAvatar || oldSnap.UserAvatar != newSnap.UserAvatar {
-		oldURL := memberEffectiveAvatarURL(m.GuildID, m.User.ID, oldSnap.GuildAvatar, oldSnap.UserAvatar)
-		newURL := memberEffectiveAvatarURL(m.GuildID, m.User.ID, newSnap.GuildAvatar, newSnap.UserAvatar)
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMemberAvatar,
-			Title:     "Avatar Changed",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: oldURL, Inline: false},
-				{Name: "After", Value: newURL, Inline: false},
-			},
-			ThumbnailURL: newURL,
-			Timestamp:    time.Now().UTC(),
-		})
-	}
-
-	if oldSnap.Username != newSnap.Username || oldSnap.GlobalName != newSnap.GlobalName {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMemberUsername,
-			Title:     "Username / Display Name Changed",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: formatUserNames(oldSnap.Username, oldSnap.GlobalName), Inline: true},
-				{Name: "After", Value: formatUserNames(newSnap.Username, newSnap.GlobalName), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if tag != nil && oldSnap.ServerTag != newSnap.ServerTag {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMemberServerTag,
-			Title:     "Server Tag Changed",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: oldSnap.ServerTag.Display(), Inline: true},
-				{Name: "After", Value: newSnap.ServerTag.Display(), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	added, removed := diffStringSets(oldSnap.Roles, newSnap.Roles)
-	if len(added) > 0 || len(removed) > 0 {
-		fields := []LogField{
-			{Name: "Member", Value: userRef, Inline: true},
-		}
-		if len(added) > 0 {
-			fields = append(fields, LogField{Name: "Added Roles", Value: formatRoleList(client, m.GuildID, added), Inline: false})
-		}
-		if len(removed) > 0 {
-			fields = append(fields, LogField{Name: "Removed Roles", Value: formatRoleList(client, m.GuildID, removed), Inline: false})
-		}
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   m.GuildID,
-			EventType: store.LogEventMemberRoles,
-			Title:     "Member Roles Updated",
-			Fields:    fields,
-			Timestamp: time.Now().UTC(),
-		})
-	}
-}
-
-// OnUserUpdate diffs username, global name, global avatar, and server tag across all cached guilds for u.ID.
-func (s *Service) OnUserUpdate(ctx context.Context, client bot.DiscordClient, u *discordgo.UserUpdate, tag *ServerTag) {
-	if s == nil || s.cache == nil || u == nil || u.User == nil || u.ID == "" {
-		return
-	}
-
-	guildIDs := s.cache.GuildsForUser(u.ID)
-	for _, guildID := range guildIDs {
-		oldSnap, ok := s.cache.GetMember(guildID, u.ID)
-		if !ok {
-			continue
-		}
-
-		newSnap := oldSnap
-		newSnap.Username = u.Username
-		newSnap.GlobalName = u.GlobalName
-		newSnap.UserAvatar = u.Avatar
-		if tag != nil {
-			newSnap.ServerTag = *tag
-		}
-		s.cache.SetMember(guildID, newSnap)
-
-		userRef := formatUserRef(u.User)
-
-		if oldSnap.Username != newSnap.Username || oldSnap.GlobalName != newSnap.GlobalName {
-			s.dispatch(ctx, client, LogEntry{
-				GuildID:   guildID,
-				EventType: store.LogEventMemberUsername,
-				Title:     "Username / Display Name Changed",
-				Fields: []LogField{
-					{Name: "Member", Value: userRef, Inline: true},
-					{Name: "Before", Value: formatUserNames(oldSnap.Username, oldSnap.GlobalName), Inline: true},
-					{Name: "After", Value: formatUserNames(newSnap.Username, newSnap.GlobalName), Inline: true},
-				},
-				Timestamp: time.Now().UTC(),
-			})
-		}
-
-		if oldSnap.UserAvatar != newSnap.UserAvatar {
-			oldURL := userAvatarURL(u.ID, oldSnap.UserAvatar)
-			newURL := userAvatarURL(u.ID, newSnap.UserAvatar)
-			s.dispatch(ctx, client, LogEntry{
-				GuildID:   guildID,
-				EventType: store.LogEventMemberAvatar,
-				Title:     "Avatar Changed",
-				Fields: []LogField{
-					{Name: "Member", Value: userRef, Inline: true},
-					{Name: "Before", Value: oldURL, Inline: false},
-					{Name: "After", Value: newURL, Inline: false},
-				},
-				ThumbnailURL: newURL,
-				Timestamp:    time.Now().UTC(),
-			})
-		}
-
-		if tag != nil && oldSnap.ServerTag != newSnap.ServerTag {
-			s.dispatch(ctx, client, LogEntry{
-				GuildID:   guildID,
-				EventType: store.LogEventMemberServerTag,
-				Title:     "Server Tag Changed",
-				Fields: []LogField{
-					{Name: "Member", Value: userRef, Inline: true},
-					{Name: "Before", Value: oldSnap.ServerTag.Display(), Inline: true},
-					{Name: "After", Value: newSnap.ServerTag.Display(), Inline: true},
-				},
-				Timestamp: time.Now().UTC(),
-			})
-		}
-	}
-}
-
-// --- Presence & Activity Event Handlers ---
-
-// OnPresenceUpdate handles presence updates without extra partial-user JSON metadata.
-func (s *Service) OnPresenceUpdate(ctx context.Context, client bot.DiscordClient, p *discordgo.PresenceUpdate) {
-	s.OnPresenceUpdateWithProfile(ctx, client, p, nil)
-}
-
-// OnPresenceUpdateWithProfile handles status, game, music, and optional partial user profile changes.
-func (s *Service) OnPresenceUpdateWithProfile(ctx context.Context, client bot.DiscordClient, p *discordgo.PresenceUpdate, patch *PresenceProfilePatch) {
-	if s == nil || s.cache == nil || p == nil || p.GuildID == "" || p.User == nil || p.User.ID == "" {
-		return
-	}
-
-	userRef := formatUserRef(p.User)
-
-	// 1. Optional partial profile diff against cached member snapshot.
-	if patch != nil && (patch.HasUsername || patch.HasGlobalName || patch.HasAvatar || patch.HasServerTag) {
-		if oldMember, ok := s.cache.GetMember(p.GuildID, p.User.ID); ok {
-			newMember := oldMember
-			if patch.HasUsername {
-				newMember.Username = p.User.Username
-			}
-			if patch.HasGlobalName {
-				newMember.GlobalName = p.User.GlobalName
-			}
-			if patch.HasAvatar {
-				newMember.UserAvatar = p.User.Avatar
-			}
-			if patch.HasServerTag {
-				newMember.ServerTag = patch.ServerTag
-			}
-			s.cache.SetMember(p.GuildID, newMember)
-
-			if oldMember.Username != newMember.Username || oldMember.GlobalName != newMember.GlobalName {
-				s.dispatch(ctx, client, LogEntry{
-					GuildID:   p.GuildID,
-					EventType: store.LogEventMemberUsername,
-					Title:     "Username / Display Name Changed",
-					Fields: []LogField{
-						{Name: "Member", Value: userRef, Inline: true},
-						{Name: "Before", Value: formatUserNames(oldMember.Username, oldMember.GlobalName), Inline: true},
-						{Name: "After", Value: formatUserNames(newMember.Username, newMember.GlobalName), Inline: true},
-					},
-					Timestamp: time.Now().UTC(),
-				})
-			}
-
-			if patch.HasAvatar && oldMember.UserAvatar != newMember.UserAvatar {
-				oldURL := userAvatarURL(p.User.ID, oldMember.UserAvatar)
-				newURL := userAvatarURL(p.User.ID, newMember.UserAvatar)
-				s.dispatch(ctx, client, LogEntry{
-					GuildID:   p.GuildID,
-					EventType: store.LogEventMemberAvatar,
-					Title:     "Avatar Changed",
-					Fields: []LogField{
-						{Name: "Member", Value: userRef, Inline: true},
-						{Name: "Before", Value: oldURL, Inline: false},
-						{Name: "After", Value: newURL, Inline: false},
-					},
-					ThumbnailURL: newURL,
-					Timestamp:    time.Now().UTC(),
-				})
-			}
-
-			if patch.HasServerTag && oldMember.ServerTag != newMember.ServerTag {
-				s.dispatch(ctx, client, LogEntry{
-					GuildID:   p.GuildID,
-					EventType: store.LogEventMemberServerTag,
-					Title:     "Server Tag Changed",
-					Fields: []LogField{
-						{Name: "Member", Value: userRef, Inline: true},
-						{Name: "Before", Value: oldMember.ServerTag.Display(), Inline: true},
-						{Name: "After", Value: newMember.ServerTag.Display(), Inline: true},
-					},
-					Timestamp: time.Now().UTC(),
-				})
-			}
-		}
-	}
-
-	// 2. Presence status, game activity, and music listening diffs.
-	oldSnap, _ := s.cache.GetPresence(p.GuildID, p.User.ID)
-	newSnap := snapshotFromPresence(&p.Presence, oldSnap)
-	s.cache.SetPresence(p.GuildID, p.User.ID, newSnap)
-
-	oldStatus := oldSnap.Status
-	if oldStatus == "" {
-		oldStatus = string(discordgo.StatusOffline)
-	}
-	if p.Status != "" && oldStatus != string(p.Status) {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   p.GuildID,
-			EventType: store.LogEventPresenceStatus,
-			Title:     "Status Updated",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: oldStatus, Inline: true},
-				{Name: "After", Value: string(p.Status), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if oldSnap.GameKey != newSnap.GameKey {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   p.GuildID,
-			EventType: store.LogEventPresenceGame,
-			Title:     "Activity Updated",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: valueOrNone(oldSnap.GameDisplay), Inline: true},
-				{Name: "After", Value: valueOrNone(newSnap.GameDisplay), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if oldSnap.MusicKey != newSnap.MusicKey {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   p.GuildID,
-			EventType: store.LogEventPresenceMusic,
-			Title:     "Music Listening Updated",
-			Fields: []LogField{
-				{Name: "Member", Value: userRef, Inline: true},
-				{Name: "Before", Value: valueOrNone(oldSnap.MusicDisplay), Inline: true},
-				{Name: "After", Value: valueOrNone(newSnap.MusicDisplay), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-}
-
-// --- Typing Event Handler ---
-
-// OnTypingStart logs typing_start events in guilds, ignoring DMs and the bot itself.
-func (s *Service) OnTypingStart(ctx context.Context, client bot.DiscordClient, t *discordgo.TypingStart) {
-	if s == nil || t == nil || t.GuildID == "" || t.UserID == "" {
-		return
-	}
-	if client != nil && client.BotUserID() != "" && t.UserID == client.BotUserID() {
-		return
-	}
-
-	ts := time.Now().UTC()
-	if t.Timestamp > 0 {
-		ts = time.Unix(int64(t.Timestamp), 0).UTC()
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   t.GuildID,
-		EventType: store.LogEventTypingStart,
-		Title:     "Typing Started",
-		Fields: []LogField{
-			{Name: "Member", Value: "<@" + t.UserID + ">", Inline: true},
-			{Name: "Channel", Value: formatChannelRef(client, t.ChannelID), Inline: true},
-			{Name: "At", Value: ts.Format(time.RFC3339), Inline: true},
-		},
-		Timestamp: ts,
-	})
-}
-
-// --- Voice Event Handler ---
-
-// OnVoiceStateUpdate logs voice_join, voice_leave, voice_move, voice_mute, and voice_deafen.
-func (s *Service) OnVoiceStateUpdate(ctx context.Context, client bot.DiscordClient, v *discordgo.VoiceStateUpdate) {
-	if s == nil || s.cache == nil || v == nil || v.VoiceState == nil || v.GuildID == "" || v.UserID == "" {
-		return
-	}
-
-	oldSnap, hasOld := s.cache.GetVoiceState(v.GuildID, v.UserID)
-	if !hasOld && v.BeforeUpdate != nil {
-		oldSnap = snapshotFromVoiceState(v.BeforeUpdate)
-		hasOld = true
-	}
-
-	if v.ChannelID == "" {
-		s.cache.DeleteVoiceState(v.GuildID, v.UserID)
-	} else {
-		s.cache.SetVoiceState(v.GuildID, v.UserID, snapshotFromVoiceState(v.VoiceState))
-	}
-
-	memberRef := "<@" + v.UserID + ">"
-
-	if (!hasOld || oldSnap.ChannelID == "") && v.ChannelID != "" {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   v.GuildID,
-			EventType: store.LogEventVoiceJoin,
-			Title:     "Voice Channel Joined",
-			Fields: []LogField{
-				{Name: "Member", Value: memberRef, Inline: true},
-				{Name: "Channel", Value: formatChannelRef(client, v.ChannelID), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	} else if hasOld && oldSnap.ChannelID != "" && v.ChannelID == "" {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   v.GuildID,
-			EventType: store.LogEventVoiceLeave,
-			Title:     "Voice Channel Left",
-			Fields: []LogField{
-				{Name: "Member", Value: memberRef, Inline: true},
-				{Name: "Channel", Value: formatChannelRef(client, oldSnap.ChannelID), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	} else if hasOld && oldSnap.ChannelID != "" && v.ChannelID != "" && oldSnap.ChannelID != v.ChannelID {
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   v.GuildID,
-			EventType: store.LogEventVoiceMove,
-			Title:     "Voice Channel Moved",
-			Fields: []LogField{
-				{Name: "Member", Value: memberRef, Inline: true},
-				{Name: "From", Value: formatChannelRef(client, oldSnap.ChannelID), Inline: true},
-				{Name: "To", Value: formatChannelRef(client, v.ChannelID), Inline: true},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if hasOld && (oldSnap.SelfMute != v.SelfMute || oldSnap.Mute != v.Mute) {
-		var details []string
-		if oldSnap.SelfMute != v.SelfMute {
-			details = append(details, fmt.Sprintf("Self Mute: %t -> %t", oldSnap.SelfMute, v.SelfMute))
-		}
-		if oldSnap.Mute != v.Mute {
-			details = append(details, fmt.Sprintf("Server Mute: %t -> %t", oldSnap.Mute, v.Mute))
-		}
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   v.GuildID,
-			EventType: store.LogEventVoiceMute,
-			Title:     "Voice Mute Updated",
-			Fields: []LogField{
-				{Name: "Member", Value: memberRef, Inline: true},
-				{Name: "Channel", Value: formatChannelRef(client, firstNonEmpty(v.ChannelID, oldSnap.ChannelID)), Inline: true},
-				{Name: "State", Value: strings.Join(details, "\n"), Inline: false},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-
-	if hasOld && (oldSnap.SelfDeaf != v.SelfDeaf || oldSnap.Deaf != v.Deaf) {
-		var details []string
-		if oldSnap.SelfDeaf != v.SelfDeaf {
-			details = append(details, fmt.Sprintf("Self Deafen: %t -> %t", oldSnap.SelfDeaf, v.SelfDeaf))
-		}
-		if oldSnap.Deaf != v.Deaf {
-			details = append(details, fmt.Sprintf("Server Deafen: %t -> %t", oldSnap.Deaf, v.Deaf))
-		}
-		s.dispatch(ctx, client, LogEntry{
-			GuildID:   v.GuildID,
-			EventType: store.LogEventVoiceDeafen,
-			Title:     "Voice Deafen Updated",
-			Fields: []LogField{
-				{Name: "Member", Value: memberRef, Inline: true},
-				{Name: "Channel", Value: formatChannelRef(client, firstNonEmpty(v.ChannelID, oldSnap.ChannelID)), Inline: true},
-				{Name: "State", Value: strings.Join(details, "\n"), Inline: false},
-			},
-			Timestamp: time.Now().UTC(),
-		})
-	}
-}
-
-// --- Server, Channel, Role, Invite & Emoji Event Handlers ---
-
-// OnGuildUpdate diffs server settings against StateCache (silently seeding on cache miss).
-func (s *Service) OnGuildUpdate(ctx context.Context, client bot.DiscordClient, g *discordgo.GuildUpdate) {
-	if s == nil || s.cache == nil || g == nil || g.Guild == nil || g.ID == "" {
-		return
-	}
-
-	newSnap := snapshotFromGuild(g.Guild)
-	oldSnap, ok := s.cache.GetGuild(g.ID)
-	s.cache.SetGuild(g.ID, newSnap)
-	if !ok {
-		return
-	}
-
-	var changes []string
-	if oldSnap.Name != newSnap.Name {
-		changes = append(changes, fmt.Sprintf("Name: %q -> %q", oldSnap.Name, newSnap.Name))
-	}
-	if oldSnap.Icon != newSnap.Icon {
-		changes = append(changes, fmt.Sprintf("Icon: %s -> %s", valueOrNone(oldSnap.Icon), valueOrNone(newSnap.Icon)))
-	}
-	if oldSnap.Banner != newSnap.Banner {
-		changes = append(changes, fmt.Sprintf("Banner: %s -> %s", valueOrNone(oldSnap.Banner), valueOrNone(newSnap.Banner)))
-	}
-	if oldSnap.OwnerID != newSnap.OwnerID {
-		changes = append(changes, fmt.Sprintf("Owner: <@%s> -> <@%s>", oldSnap.OwnerID, newSnap.OwnerID))
-	}
-	if oldSnap.AfkChannelID != newSnap.AfkChannelID {
-		changes = append(changes, fmt.Sprintf("AFK Channel: %s -> %s", formatOptionalChannel(oldSnap.AfkChannelID), formatOptionalChannel(newSnap.AfkChannelID)))
-	}
-	if oldSnap.AfkTimeout != newSnap.AfkTimeout {
-		changes = append(changes, fmt.Sprintf("AFK Timeout: %ds -> %ds", oldSnap.AfkTimeout, newSnap.AfkTimeout))
-	}
-	if oldSnap.SystemChannelID != newSnap.SystemChannelID {
-		changes = append(changes, fmt.Sprintf("System Channel: %s -> %s", formatOptionalChannel(oldSnap.SystemChannelID), formatOptionalChannel(newSnap.SystemChannelID)))
-	}
-	if oldSnap.RulesChannelID != newSnap.RulesChannelID {
-		changes = append(changes, fmt.Sprintf("Rules Channel: %s -> %s", formatOptionalChannel(oldSnap.RulesChannelID), formatOptionalChannel(newSnap.RulesChannelID)))
-	}
-	if oldSnap.VerificationLevel != newSnap.VerificationLevel {
-		changes = append(changes, fmt.Sprintf("Verification Level: %d -> %d", oldSnap.VerificationLevel, newSnap.VerificationLevel))
-	}
-	if oldSnap.ExplicitContentFilter != newSnap.ExplicitContentFilter {
-		changes = append(changes, fmt.Sprintf("Explicit Content Filter: %d -> %d", oldSnap.ExplicitContentFilter, newSnap.ExplicitContentFilter))
-	}
-	if oldSnap.VanityURLCode != newSnap.VanityURLCode {
-		changes = append(changes, fmt.Sprintf("Vanity URL: %s -> %s", valueOrNone(oldSnap.VanityURLCode), valueOrNone(newSnap.VanityURLCode)))
-	}
-	if oldSnap.Description != newSnap.Description {
-		changes = append(changes, fmt.Sprintf("Description: %s -> %s", valueOrNone(oldSnap.Description), valueOrNone(newSnap.Description)))
-	}
-	if oldSnap.NSFWLevel != newSnap.NSFWLevel {
-		changes = append(changes, fmt.Sprintf("NSFW Level: %d -> %d", oldSnap.NSFWLevel, newSnap.NSFWLevel))
-	}
-
-	if len(changes) == 0 {
-		return
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   g.ID,
-		EventType: store.LogEventServerUpdate,
-		Title:     "Server Updated",
-		Fields: []LogField{
-			{Name: "Server", Value: newSnap.Name, Inline: true},
-			{Name: "Changes", Value: strings.Join(changes, "\n"), Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnChannelCreate caches the created channel and logs channel_create (ignoring DMs).
-func (s *Service) OnChannelCreate(ctx context.Context, client bot.DiscordClient, c *discordgo.ChannelCreate) {
-	if s == nil || s.cache == nil || c == nil || c.Channel == nil || c.GuildID == "" || c.ID == "" {
-		return
-	}
-	s.cache.SetChannel(snapshotFromChannel(c.Channel))
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   c.GuildID,
-		EventType: store.LogEventChannelCreate,
-		Title:     "Channel Created",
-		Fields: []LogField{
-			{Name: "Channel", Value: fmt.Sprintf("<#%s> (#%s)", c.ID, c.Name), Inline: true},
-			{Name: "Type", Value: channelTypeLabel(c.Type), Inline: true},
-			{Name: "Channel ID", Value: c.ID, Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnChannelUpdate diffs channel changes against StateCache / BeforeUpdate (seeding on miss).
-func (s *Service) OnChannelUpdate(ctx context.Context, client bot.DiscordClient, c *discordgo.ChannelUpdate) {
-	if s == nil || s.cache == nil || c == nil || c.Channel == nil || c.GuildID == "" || c.ID == "" {
-		return
-	}
-
-	newSnap := snapshotFromChannel(c.Channel)
-	oldSnap, ok := s.cache.GetChannel(c.ID)
-	if !ok && c.BeforeUpdate != nil {
-		oldSnap = snapshotFromChannel(c.BeforeUpdate)
-		ok = true
-	}
-	s.cache.SetChannel(newSnap)
-	if !ok {
-		return
-	}
-
-	var changes []string
-	if oldSnap.Name != newSnap.Name {
-		changes = append(changes, fmt.Sprintf("Name: #%s -> #%s", oldSnap.Name, newSnap.Name))
-	}
-	if oldSnap.Topic != newSnap.Topic {
-		changes = append(changes, fmt.Sprintf("Topic: %s -> %s", valueOrNone(oldSnap.Topic), valueOrNone(newSnap.Topic)))
-	}
-	if oldSnap.NSFW != newSnap.NSFW {
-		changes = append(changes, fmt.Sprintf("NSFW: %t -> %t", oldSnap.NSFW, newSnap.NSFW))
-	}
-	if oldSnap.RateLimitPerUser != newSnap.RateLimitPerUser {
-		changes = append(changes, fmt.Sprintf("Slowmode: %ds -> %ds", oldSnap.RateLimitPerUser, newSnap.RateLimitPerUser))
-	}
-	if oldSnap.Bitrate != newSnap.Bitrate {
-		changes = append(changes, fmt.Sprintf("Bitrate: %d -> %d", oldSnap.Bitrate, newSnap.Bitrate))
-	}
-	if oldSnap.UserLimit != newSnap.UserLimit {
-		changes = append(changes, fmt.Sprintf("User Limit: %d -> %d", oldSnap.UserLimit, newSnap.UserLimit))
-	}
-	if oldSnap.ParentID != newSnap.ParentID {
-		changes = append(changes, fmt.Sprintf("Category: %s -> %s", formatOptionalChannel(oldSnap.ParentID), formatOptionalChannel(newSnap.ParentID)))
-	}
-	if !slices.Equal(oldSnap.PermissionOverwrites, newSnap.PermissionOverwrites) {
-		changes = append(changes, fmt.Sprintf("Permission Overwrites: %d -> %d", len(oldSnap.PermissionOverwrites), len(newSnap.PermissionOverwrites)))
-	}
-
-	if len(changes) == 0 {
-		return
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   c.GuildID,
-		EventType: store.LogEventChannelUpdate,
-		Title:     "Channel Updated",
-		Fields: []LogField{
-			{Name: "Channel", Value: fmt.Sprintf("<#%s> (#%s)", c.ID, c.Name), Inline: true},
-			{Name: "Changes", Value: strings.Join(changes, "\n"), Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnChannelDelete removes the channel from cache and logs channel_delete (ignoring DMs).
-func (s *Service) OnChannelDelete(ctx context.Context, client bot.DiscordClient, c *discordgo.ChannelDelete) {
-	if s == nil || s.cache == nil || c == nil || c.Channel == nil || c.GuildID == "" || c.ID == "" {
-		return
-	}
-	s.cache.PopChannel(c.ID)
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   c.GuildID,
-		EventType: store.LogEventChannelDelete,
-		Title:     "Channel Deleted",
-		Fields: []LogField{
-			{Name: "Channel", Value: "#" + c.Name, Inline: true},
-			{Name: "Type", Value: channelTypeLabel(c.Type), Inline: true},
-			{Name: "Channel ID", Value: c.ID, Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnGuildRoleCreate caches the created role and logs role_create.
-func (s *Service) OnGuildRoleCreate(ctx context.Context, client bot.DiscordClient, r *discordgo.GuildRoleCreate) {
-	if s == nil || s.cache == nil || r == nil || r.GuildRole == nil || r.GuildID == "" || r.Role == nil || r.Role.ID == "" {
-		return
-	}
-	s.cache.SetRole(r.GuildID, snapshotFromRole(r.Role))
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   r.GuildID,
-		EventType: store.LogEventRoleCreate,
-		Title:     "Role Created",
-		Fields: []LogField{
-			{Name: "Role", Value: fmt.Sprintf("<@&%s> (%s)", r.Role.ID, r.Role.Name), Inline: true},
-			{Name: "Role ID", Value: r.Role.ID, Inline: true},
-			{Name: "Color", Value: fmt.Sprintf("#%06X", r.Role.Color), Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnGuildRoleUpdate diffs role changes against StateCache (seeding silently on miss).
-func (s *Service) OnGuildRoleUpdate(ctx context.Context, client bot.DiscordClient, r *discordgo.GuildRoleUpdate) {
-	if s == nil || s.cache == nil || r == nil || r.GuildRole == nil || r.GuildID == "" || r.Role == nil || r.Role.ID == "" {
-		return
-	}
-
-	newSnap := snapshotFromRole(r.Role)
-	oldSnap, ok := s.cache.GetRole(r.GuildID, r.Role.ID)
-	s.cache.SetRole(r.GuildID, newSnap)
-	if !ok {
-		return
-	}
-
-	var changes []string
-	if oldSnap.Name != newSnap.Name {
-		changes = append(changes, fmt.Sprintf("Name: %q -> %q", oldSnap.Name, newSnap.Name))
-	}
-	if oldSnap.Color != newSnap.Color {
-		changes = append(changes, fmt.Sprintf("Color: #%06X -> #%06X", oldSnap.Color, newSnap.Color))
-	}
-	if oldSnap.Hoist != newSnap.Hoist {
-		changes = append(changes, fmt.Sprintf("Hoist: %t -> %t", oldSnap.Hoist, newSnap.Hoist))
-	}
-	if oldSnap.Mentionable != newSnap.Mentionable {
-		changes = append(changes, fmt.Sprintf("Mentionable: %t -> %t", oldSnap.Mentionable, newSnap.Mentionable))
-	}
-	if oldSnap.Permissions != newSnap.Permissions {
-		changes = append(changes, fmt.Sprintf("Permissions: %d -> %d", oldSnap.Permissions, newSnap.Permissions))
-	}
-	if oldSnap.Position != newSnap.Position {
-		changes = append(changes, fmt.Sprintf("Position: %d -> %d", oldSnap.Position, newSnap.Position))
-	}
-
-	if len(changes) == 0 {
-		return
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   r.GuildID,
-		EventType: store.LogEventRoleUpdate,
-		Title:     "Role Updated",
-		Fields: []LogField{
-			{Name: "Role", Value: fmt.Sprintf("<@&%s> (%s)", r.Role.ID, r.Role.Name), Inline: true},
-			{Name: "Changes", Value: strings.Join(changes, "\n"), Inline: false},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnGuildRoleDelete pops the cached role name and logs role_delete.
-func (s *Service) OnGuildRoleDelete(ctx context.Context, client bot.DiscordClient, r *discordgo.GuildRoleDelete) {
-	if s == nil || s.cache == nil || r == nil || r.GuildID == "" || r.RoleID == "" {
-		return
-	}
-
-	roleName := "(unknown)"
-	if old, ok := s.cache.PopRole(r.GuildID, r.RoleID); ok && old.Name != "" {
-		roleName = old.Name
-	} else if client != nil {
-		if n := client.RoleName(r.GuildID, r.RoleID); n != "" {
-			roleName = n
-		}
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   r.GuildID,
-		EventType: store.LogEventRoleDelete,
-		Title:     "Role Deleted",
-		Fields: []LogField{
-			{Name: "Role", Value: roleName, Inline: true},
-			{Name: "Role ID", Value: r.RoleID, Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnInviteCreate logs invite_create events.
-func (s *Service) OnInviteCreate(ctx context.Context, client bot.DiscordClient, inv *discordgo.InviteCreate) {
-	if s == nil || inv == nil || inv.GuildID == "" || inv.Invite == nil {
-		return
-	}
-
-	inviterVal := "Unknown"
-	if inv.Inviter != nil && inv.Inviter.ID != "" {
-		inviterVal = formatUserRef(inv.Inviter)
-	}
-
-	maxUses := "Unlimited"
-	if inv.MaxUses > 0 {
-		maxUses = strconv.Itoa(inv.MaxUses)
-	}
-	maxAge := "Never"
-	if inv.MaxAge > 0 {
-		maxAge = fmt.Sprintf("%ds", inv.MaxAge)
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   inv.GuildID,
-		EventType: store.LogEventInviteCreate,
-		Title:     "Invite Created",
-		Fields: []LogField{
-			{Name: "Code", Value: inv.Code, Inline: true},
-			{Name: "Channel", Value: formatChannelRef(client, inv.ChannelID), Inline: true},
-			{Name: "Inviter", Value: inviterVal, Inline: true},
-			{Name: "Max Uses", Value: maxUses, Inline: true},
-			{Name: "Max Age", Value: maxAge, Inline: true},
-			{Name: "Temporary", Value: strconv.FormatBool(inv.Temporary), Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnInviteDelete logs invite_delete events.
-func (s *Service) OnInviteDelete(ctx context.Context, client bot.DiscordClient, inv *discordgo.InviteDelete) {
-	if s == nil || inv == nil || inv.GuildID == "" {
-		return
-	}
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   inv.GuildID,
-		EventType: store.LogEventInviteDelete,
-		Title:     "Invite Deleted",
-		Fields: []LogField{
-			{Name: "Code", Value: inv.Code, Inline: true},
-			{Name: "Channel", Value: formatChannelRef(client, inv.ChannelID), Inline: true},
-		},
-		Timestamp: time.Now().UTC(),
-	})
-}
-
-// OnGuildEmojisUpdate diffs emojis by ID against StateCache (seeding silently on miss).
-func (s *Service) OnGuildEmojisUpdate(ctx context.Context, client bot.DiscordClient, e *discordgo.GuildEmojisUpdate) {
-	if s == nil || s.cache == nil || e == nil || e.GuildID == "" {
-		return
-	}
-
-	newMap := snapshotMapFromEmojis(e.Emojis)
-	oldMap, ok := s.cache.GetEmojis(e.GuildID)
-	s.cache.SetEmojis(e.GuildID, newMap)
-	if !ok {
-		return
-	}
-
-	var added, removed, renamed []string
-	for id, ne := range newMap {
-		oe, exists := oldMap[id]
-		if !exists {
-			added = append(added, fmt.Sprintf(":%s: (`%s`)", ne.Name, id))
-		} else if oe.Name != ne.Name {
-			renamed = append(renamed, fmt.Sprintf(":%s: -> :%s: (`%s`)", oe.Name, ne.Name, id))
-		}
-	}
-	for id, oe := range oldMap {
-		if _, exists := newMap[id]; !exists {
-			removed = append(removed, fmt.Sprintf(":%s: (`%s`)", oe.Name, id))
-		}
-	}
-
-	if len(added) == 0 && len(removed) == 0 && len(renamed) == 0 {
-		return
-	}
-
-	sort.Strings(added)
-	sort.Strings(removed)
-	sort.Strings(renamed)
-
-	var fields []LogField
-	if len(added) > 0 {
-		fields = append(fields, LogField{Name: "Added", Value: strings.Join(added, ", "), Inline: false})
-	}
-	if len(removed) > 0 {
-		fields = append(fields, LogField{Name: "Removed", Value: strings.Join(removed, ", "), Inline: false})
-	}
-	if len(renamed) > 0 {
-		fields = append(fields, LogField{Name: "Renamed", Value: strings.Join(renamed, ", "), Inline: false})
-	}
-
-	s.dispatch(ctx, client, LogEntry{
-		GuildID:   e.GuildID,
-		EventType: store.LogEventEmojiUpdate,
-		Title:     "Server Emojis Updated",
-		Fields:    fields,
-		Timestamp: time.Now().UTC(),
-	})
-}
-
 // --- Snapshot & Formatting Helpers ---
 
 func snapshotFromMember(guildID string, m *discordgo.Member, tag *ServerTag) MemberSnapshot {
@@ -1599,6 +741,13 @@ func snapshotFromMember(guildID string, m *discordgo.Member, tag *ServerTag) Mem
 		Username:    m.User.Username,
 		GlobalName:  m.User.GlobalName,
 		Roles:       slices.Clone(m.Roles),
+		Pending:     m.Pending,
+	}
+	if m.PremiumSince != nil {
+		snap.BoostSince = m.PremiumSince.UTC()
+	}
+	if m.CommunicationDisabledUntil != nil {
+		snap.TimeoutUntil = m.CommunicationDisabledUntil.UTC()
 	}
 	if tag != nil {
 		snap.ServerTag = *tag
@@ -1614,6 +763,17 @@ func snapshotFromPresence(p *discordgo.Presence, prev PresenceSnapshot) Presence
 		snap.Status = prev.Status
 	}
 
+	if p.Status == "" && p.ClientStatus == (discordgo.ClientStatus{}) {
+		if prev.ClientStatusKey != "" {
+			snap.ClientStatusKey = prev.ClientStatusKey
+			snap.ClientStatusDisplay = prev.ClientStatusDisplay
+		} else {
+			snap.ClientStatusKey, snap.ClientStatusDisplay = formatClientStatus(discordgo.ClientStatus{})
+		}
+	} else {
+		snap.ClientStatusKey, snap.ClientStatusDisplay = formatClientStatus(p.ClientStatus)
+	}
+
 	for _, act := range p.Activities {
 		if act == nil {
 			continue
@@ -1624,6 +784,14 @@ func snapshotFromPresence(p *discordgo.Presence, prev PresenceSnapshot) Presence
 				snap.MusicKey = fmt.Sprintf("%s|%s|%s|%s", act.Name, act.Details, act.State, act.Assets.LargeText)
 				snap.MusicDisplay = formatMusicActivity(act)
 			}
+		case discordgo.ActivityTypeCustom:
+			if snap.CustomStatusKey == "" {
+				display := formatCustomStatus(act)
+				if display != "" {
+					snap.CustomStatusKey = fmt.Sprintf("%s|%s|%s", act.Emoji.ID, act.Emoji.Name, act.State)
+					snap.CustomStatusDisplay = display
+				}
+			}
 		case discordgo.ActivityTypeGame, discordgo.ActivityTypeStreaming, discordgo.ActivityTypeWatching, discordgo.ActivityTypeCompeting:
 			if snap.GameKey == "" {
 				snap.GameKey = fmt.Sprintf("%d|%s|%s|%s", act.Type, act.Name, act.Details, act.State)
@@ -1632,6 +800,32 @@ func snapshotFromPresence(p *discordgo.Presence, prev PresenceSnapshot) Presence
 		}
 	}
 	return snap
+}
+
+func formatClientStatus(cs discordgo.ClientStatus) (key, display string) {
+	d := firstNonEmpty(string(cs.Desktop), string(discordgo.StatusOffline))
+	m := firstNonEmpty(string(cs.Mobile), string(discordgo.StatusOffline))
+	w := firstNonEmpty(string(cs.Web), string(discordgo.StatusOffline))
+	key = fmt.Sprintf("desktop:%s|mobile:%s|web:%s", d, m, w)
+	display = fmt.Sprintf("Desktop: %s, Mobile: %s, Web: %s", d, m, w)
+	return key, display
+}
+
+func formatCustomStatus(act *discordgo.Activity) string {
+	var parts []string
+	if act.Emoji.ID != "" && act.Emoji.Name != "" {
+		if act.Emoji.Animated {
+			parts = append(parts, fmt.Sprintf("<a:%s:%s>", act.Emoji.Name, act.Emoji.ID))
+		} else {
+			parts = append(parts, fmt.Sprintf("<:%s:%s>", act.Emoji.Name, act.Emoji.ID))
+		}
+	} else if strings.TrimSpace(act.Emoji.Name) != "" {
+		parts = append(parts, strings.TrimSpace(act.Emoji.Name))
+	}
+	if strings.TrimSpace(act.State) != "" {
+		parts = append(parts, strings.TrimSpace(act.State))
+	}
+	return strings.Join(parts, " ")
 }
 
 func formatGameActivity(act *discordgo.Activity) string {
@@ -1687,11 +881,14 @@ func formatMusicActivity(act *discordgo.Activity) string {
 
 func snapshotFromVoiceState(vs *discordgo.VoiceState) VoiceSnapshot {
 	return VoiceSnapshot{
-		ChannelID: vs.ChannelID,
-		Mute:      vs.Mute,
-		SelfMute:  vs.SelfMute,
-		Deaf:      vs.Deaf,
-		SelfDeaf:  vs.SelfDeaf,
+		ChannelID:  vs.ChannelID,
+		Mute:       vs.Mute,
+		SelfMute:   vs.SelfMute,
+		Deaf:       vs.Deaf,
+		SelfDeaf:   vs.SelfDeaf,
+		SelfStream: vs.SelfStream,
+		SelfVideo:  vs.SelfVideo,
+		Suppress:   vs.Suppress,
 	}
 }
 
@@ -1732,7 +929,7 @@ func snapshotFromChannel(c *discordgo.Channel) ChannelSnapshot {
 		}
 		return overwrites[i].ID < overwrites[j].ID
 	})
-	return ChannelSnapshot{
+	snap := ChannelSnapshot{
 		ID:                   c.ID,
 		GuildID:              c.GuildID,
 		Name:                 c.Name,
@@ -1744,7 +941,15 @@ func snapshotFromChannel(c *discordgo.Channel) ChannelSnapshot {
 		UserLimit:            c.UserLimit,
 		ParentID:             c.ParentID,
 		PermissionOverwrites: overwrites,
+		AppliedTags:          slices.Clone(c.AppliedTags),
 	}
+	if c.ThreadMetadata != nil {
+		snap.Archived = c.ThreadMetadata.Archived
+		snap.Locked = c.ThreadMetadata.Locked
+		snap.AutoArchiveDuration = c.ThreadMetadata.AutoArchiveDuration
+		snap.Invitable = c.ThreadMetadata.Invitable
+	}
+	return snap
 }
 
 func snapshotFromRole(r *discordgo.Role) RoleSnapshot {
@@ -1772,6 +977,78 @@ func snapshotMapFromEmojis(emojis []*discordgo.Emoji) map[string]EmojiSnapshot {
 		}
 	}
 	return out
+}
+
+func snapshotMapFromStickers(stickers []*discordgo.Sticker) map[string]StickerSnapshot {
+	out := make(map[string]StickerSnapshot, len(stickers))
+	for _, st := range stickers {
+		if st == nil || st.ID == "" {
+			continue
+		}
+		out[st.ID] = StickerSnapshot{
+			ID:          st.ID,
+			Name:        st.Name,
+			Description: st.Description,
+			Tags:        st.Tags,
+			FormatType:  st.FormatType,
+			Available:   st.Available,
+		}
+	}
+	return out
+}
+
+func snapshotFromStage(st *discordgo.StageInstance) StageSnapshot {
+	return StageSnapshot{
+		ID:                    st.ID,
+		GuildID:               st.GuildID,
+		ChannelID:             st.ChannelID,
+		Topic:                 st.Topic,
+		PrivacyLevel:          st.PrivacyLevel,
+		DiscoverableDisabled:  st.DiscoverableDisabled,
+		GuildScheduledEventID: st.GuildScheduledEventID,
+	}
+}
+
+func snapshotFromScheduledEvent(ev *discordgo.GuildScheduledEvent) ScheduledEventSnapshot {
+	snap := ScheduledEventSnapshot{
+		ID:                 ev.ID,
+		GuildID:            ev.GuildID,
+		ChannelID:          ev.ChannelID,
+		Name:               ev.Name,
+		Description:        ev.Description,
+		ScheduledStartTime: ev.ScheduledStartTime.UTC(),
+		PrivacyLevel:       ev.PrivacyLevel,
+		Status:             ev.Status,
+		EntityType:         ev.EntityType,
+		Location:           ev.EntityMetadata.Location,
+	}
+	if ev.ScheduledEndTime != nil {
+		snap.ScheduledEndTime = ev.ScheduledEndTime.UTC()
+	}
+	return snap
+}
+
+func snapshotFromAutoModRule(r *discordgo.AutoModerationRule) AutoModRuleSnapshot {
+	snap := AutoModRuleSnapshot{
+		ID:          r.ID,
+		GuildID:     r.GuildID,
+		Name:        r.Name,
+		EventType:   r.EventType,
+		TriggerType: r.TriggerType,
+		ActionCount: len(r.Actions),
+	}
+	if r.Enabled != nil {
+		snap.Enabled = *r.Enabled
+	}
+	if r.ExemptRoles != nil {
+		snap.ExemptRoles = slices.Clone(*r.ExemptRoles)
+		sort.Strings(snap.ExemptRoles)
+	}
+	if r.ExemptChannels != nil {
+		snap.ExemptChannels = slices.Clone(*r.ExemptChannels)
+		sort.Strings(snap.ExemptChannels)
+	}
+	return snap
 }
 
 func cachedMessageFromDiscord(m *discordgo.Message) CachedMessage {
@@ -1835,6 +1112,13 @@ func formatUserRef(u *discordgo.User) string {
 		return fmt.Sprintf("<@%s> (%s)", u.ID, tag)
 	}
 	return "<@" + u.ID + ">"
+}
+
+func formatOptionalUser(userID string) string {
+	if userID == "" {
+		return "(unknown)"
+	}
+	return "<@" + userID + ">"
 }
 
 func formatCachedAuthor(authorID, authorTag string) string {

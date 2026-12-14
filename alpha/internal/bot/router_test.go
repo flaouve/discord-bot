@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"alpha-bot/internal/bot"
+	"kekse-bot/internal/bot"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -310,7 +310,7 @@ func TestSessionAdapterStateAndNilGuards(t *testing.T) {
 	state.User = &discordgo.User{ID: "bot-99"}
 	if err := state.GuildAdd(&discordgo.Guild{
 		ID:   "guild-42",
-		Name: "Alpha Server",
+		Name: "Kekse Server",
 		Channels: []*discordgo.Channel{
 			{ID: "ch-42", GuildID: "guild-42", Name: "mod-log"},
 		},
@@ -325,8 +325,8 @@ func TestSessionAdapterStateAndNilGuards(t *testing.T) {
 	if got := adapter.BotUserID(); got != "bot-99" {
 		t.Fatalf("expected BotUserID %q, got %q", "bot-99", got)
 	}
-	if got := adapter.GuildName("guild-42"); got != "Alpha Server" {
-		t.Fatalf("expected GuildName %q, got %q", "Alpha Server", got)
+	if got := adapter.GuildName("guild-42"); got != "Kekse Server" {
+		t.Fatalf("expected GuildName %q, got %q", "Kekse Server", got)
 	}
 	if got := adapter.GuildName("missing"); got != "" {
 		t.Fatalf("expected empty GuildName for missing guild, got %q", got)
@@ -348,5 +348,79 @@ func TestSessionAdapterStateAndNilGuards(t *testing.T) {
 	}
 	if got := adapter.RoleName("", "role-42"); got != "" {
 		t.Fatalf("expected empty RoleName for empty guild id, got %q", got)
+	}
+}
+
+func TestRouterDispatchesAutocomplete(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	var gotName string
+	calls := 0
+	router.RegisterAutocomplete("settings", func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+		calls++
+		gotName = i.ApplicationCommandData().Name
+	})
+
+	// Nil/empty registrations should be safe no-ops.
+	var nilRouter *bot.Router
+	nilRouter.RegisterAutocomplete("settings", func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+	router.RegisterAutocomplete("", func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+	router.RegisterAutocomplete("settings-nil", nil)
+
+	newAutocompleteInteraction := func(name string) *discordgo.InteractionCreate {
+		return &discordgo.InteractionCreate{
+			Interaction: &discordgo.Interaction{
+				ID:      "int-ac-1",
+				Type:    discordgo.InteractionApplicationCommandAutocomplete,
+				GuildID: "guild-1",
+				Member: &discordgo.Member{
+					User: &discordgo.User{ID: "user-1"},
+				},
+				Data: discordgo.ApplicationCommandInteractionData{
+					ID:   "cmd-ac-1",
+					Name: name,
+				},
+			},
+		}
+	}
+
+	// Registered command invokes handler.
+	router.HandleInteraction(context.Background(), client, newAutocompleteInteraction("settings"))
+	if calls != 1 || gotName != "settings" {
+		t.Fatalf("expected autocomplete handler called once for settings, got calls=%d name=%q", calls, gotName)
+	}
+
+	// Unregistered command is a safe no-op (no panic, no response).
+	router.HandleInteraction(context.Background(), client, newAutocompleteInteraction("unknown"))
+	if calls != 1 {
+		t.Fatalf("expected unknown autocomplete not to invoke settings handler, got calls=%d", calls)
+	}
+	if len(client.responses) != 0 {
+		t.Fatalf("expected no interaction responses for unknown autocomplete, got %d", len(client.responses))
+	}
+
+	// Zero-value Router with nil map should not panic on autocomplete dispatch.
+	(&bot.Router{}).HandleInteraction(context.Background(), client, newAutocompleteInteraction("settings"))
+}
+
+func TestRouterNilInteractionDataGuards(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	types := []discordgo.InteractionType{
+		discordgo.InteractionApplicationCommand,
+		discordgo.InteractionMessageComponent,
+		discordgo.InteractionApplicationCommandAutocomplete,
+	}
+
+	for _, typ := range types {
+		router.HandleInteraction(context.Background(), client, &discordgo.InteractionCreate{
+			Interaction: &discordgo.Interaction{
+				ID:   "int-nil-data",
+				Type: typ,
+				Data: nil,
+			},
+		})
 	}
 }

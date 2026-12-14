@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -251,7 +251,13 @@ func (s *Service) Timeout(ctx context.Context, client bot.DiscordClient, guildID
 		return "", errors.New("discord client is not configured")
 	}
 	until := time.Now().Add(d)
+	if s.audit != nil {
+		s.audit.MarkModAction(guildID, targetID, "timeout")
+	}
 	if err := client.GuildMemberTimeout(guildID, targetID, &until); err != nil {
+		if s.audit != nil {
+			s.audit.ClearModAction(guildID, targetID, "timeout")
+		}
 		return "", fmt.Errorf("failed to timeout user: %w", err)
 	}
 
@@ -278,7 +284,13 @@ func (s *Service) Untimeout(ctx context.Context, client bot.DiscordClient, guild
 		return "", errors.New("discord client is not configured")
 	}
 
+	if s.audit != nil {
+		s.audit.MarkModAction(guildID, targetID, "untimeout")
+	}
 	if err := client.GuildMemberTimeout(guildID, targetID, nil); err != nil {
+		if s.audit != nil {
+			s.audit.ClearModAction(guildID, targetID, "untimeout")
+		}
 		return "", fmt.Errorf("failed to remove timeout: %w", err)
 	}
 

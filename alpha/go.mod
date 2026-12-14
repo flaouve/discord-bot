@@ -1,4 +1,4 @@
-module alpha-bot
+module kekse-bot
 
 go 1.26.11
 

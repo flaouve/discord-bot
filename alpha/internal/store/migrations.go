@@ -54,6 +54,7 @@ var schemaStatements = []string{
 		guild_id TEXT NOT NULL,
 		event_type TEXT NOT NULL,
 		enabled INTEGER,
+		channel_id TEXT NOT NULL DEFAULT '',
 		embed_override INTEGER,
 		PRIMARY KEY (guild_id, event_type)
 	);`,
@@ -93,6 +94,10 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		if err := ensureColumn(ctx, db, "guild_settings", col, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
+	}
+
+	if err := ensureColumn(ctx, db, "guild_log_events", "channel_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return fmt.Errorf("migrate: %w", err)
 	}
 
 	return nil

@@ -3,8 +3,8 @@ package rules
 import (
 	"github.com/bwmarrin/discordgo"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 )
 
 // Register registers the /rules slash command on the router.

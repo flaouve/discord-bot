@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"strings"
 
-	"alpha-bot/internal/bot"
-	"alpha-bot/internal/store"
+	"kekse-bot/internal/bot"
+	"kekse-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -65,7 +65,10 @@ func (s *Service) HandleLogComponent(ctx context.Context, client bot.DiscordClie
 		return
 	}
 
-	data := i.MessageComponentData()
+	data, ok := componentData(i)
+	if !ok {
+		return
+	}
 	trimmed := strings.TrimPrefix(data.CustomID, settingsLogPrefix)
 	parts := strings.Split(trimmed, ":")
 	action := partAt(parts, 0)
@@ -100,12 +103,18 @@ func (s *Service) HandleLogComponent(ctx context.Context, client bot.DiscordClie
 					bot.ReplyEphemeral(client, i.Interaction, "Failed to load logging settings.")
 					return
 				}
-				if settings.RoutingMode == store.RoutingModePerCategory {
+				switch settings.RoutingMode {
+				case store.RoutingModePerEvent:
+					if err := s.logs.SetEventChannel(ctx, i.GuildID, ev, chID); err != nil {
+						bot.ReplyEphemeral(client, i.Interaction, "Failed to update event log channel.")
+						return
+					}
+				case store.RoutingModePerCategory:
 					if err := s.logs.SetCategoryChannel(ctx, i.GuildID, cat, chID); err != nil {
 						bot.ReplyEphemeral(client, i.Interaction, "Failed to update category log channel.")
 						return
 					}
-				} else {
+				default:
 					if err := s.logs.SetSingleChannel(ctx, i.GuildID, chID); err != nil {
 						bot.ReplyEphemeral(client, i.Interaction, "Failed to update single log channel.")
 						return
@@ -144,8 +153,13 @@ func (s *Service) HandleLogComponent(ctx context.Context, client bot.DiscordClie
 			bot.ReplyEphemeral(client, i.Interaction, "Failed to load logging settings.")
 			return
 		}
-		nextMode := store.RoutingModePerCategory
-		if settings.RoutingMode == store.RoutingModePerCategory {
+		var nextMode store.RoutingMode
+		switch settings.RoutingMode {
+		case store.RoutingModeSingle:
+			nextMode = store.RoutingModePerCategory
+		case store.RoutingModePerCategory:
+			nextMode = store.RoutingModePerEvent
+		default:
 			nextMode = store.RoutingModeSingle
 		}
 		if err := s.logs.SetRoutingMode(ctx, i.GuildID, nextMode); err != nil {
@@ -199,12 +213,18 @@ func (s *Service) HandleLogComponent(ctx context.Context, client bot.DiscordClie
 			bot.ReplyEphemeral(client, i.Interaction, "Failed to load logging settings.")
 			return
 		}
-		if settings.RoutingMode == store.RoutingModePerCategory {
+		switch settings.RoutingMode {
+		case store.RoutingModePerEvent:
+			if err := s.logs.SetEventChannel(ctx, i.GuildID, ev, ""); err != nil {
+				bot.ReplyEphemeral(client, i.Interaction, "Failed to clear event log channel.")
+				return
+			}
+		case store.RoutingModePerCategory:
 			if err := s.logs.SetCategoryChannel(ctx, i.GuildID, cat, ""); err != nil {
 				bot.ReplyEphemeral(client, i.Interaction, "Failed to clear category log channel.")
 				return
 			}
-		} else {
+		default:
 			if err := s.logs.SetSingleChannel(ctx, i.GuildID, ""); err != nil {
 				bot.ReplyEphemeral(client, i.Interaction, "Failed to clear single log channel.")
 				return
@@ -272,20 +292,34 @@ func buildLogPanel(
 	}
 
 	routingLabel := "Single"
-	if settings.RoutingMode == store.RoutingModePerCategory {
+	switch settings.RoutingMode {
+	case store.RoutingModePerCategory:
 		routingLabel = "Per-Cat"
+	case store.RoutingModePerEvent:
+		routingLabel = "Per-Event"
 	}
 
-	resolvedCh := settings.ResolveChannel(cat, guildCfg.ModlogChannelID)
+	resolvedCh := settings.ResolveChannelForEvent(ev, guildCfg.ModlogChannelID)
 	chValue := "Not set"
 	if resolvedCh != "" {
 		chValue = "<#" + resolvedCh + ">"
-		if settings.RoutingMode == store.RoutingModePerCategory {
+		switch settings.RoutingMode {
+		case store.RoutingModePerEvent:
+			if e, ok := settings.Events[ev]; !ok || e.ChannelID == "" {
+				if c, ok := settings.Categories[cat]; ok && c.ChannelID != "" {
+					chValue += " (category fallback)"
+				} else if cat == store.LogCatModeration && guildCfg.ModlogChannelID != "" {
+					chValue += " (modlog fallback)"
+				}
+			}
+		case store.RoutingModePerCategory:
 			if c, ok := settings.Categories[cat]; (!ok || c.ChannelID == "") && cat == store.LogCatModeration && guildCfg.ModlogChannelID != "" {
 				chValue += " (modlog fallback)"
 			}
-		} else if settings.SingleChannelID == "" && cat == store.LogCatModeration && guildCfg.ModlogChannelID != "" {
-			chValue += " (modlog fallback)"
+		default:
+			if settings.SingleChannelID == "" && cat == store.LogCatModeration && guildCfg.ModlogChannelID != "" {
+				chValue += " (modlog fallback)"
+			}
 		}
 	}
 
@@ -296,9 +330,20 @@ func buildLogPanel(
 			state = "ON"
 		}
 		line := fmt.Sprintf("• **%s**: %s", store.CategoryLabel(c), state)
-		if settings.RoutingMode == store.RoutingModePerCategory {
+		if settings.RoutingMode == store.RoutingModePerCategory || settings.RoutingMode == store.RoutingModePerEvent {
 			if ch := settings.ResolveChannel(c, guildCfg.ModlogChannelID); ch != "" {
 				line += fmt.Sprintf(" → <#%s>", ch)
+			}
+			if settings.RoutingMode == store.RoutingModePerEvent {
+				evChCount := 0
+				for _, catEv := range store.EventsForCategory(c) {
+					if e, ok := settings.Events[catEv]; ok && e.ChannelID != "" {
+						evChCount++
+					}
+				}
+				if evChCount > 0 {
+					line += fmt.Sprintf(" (+%d ev)", evChCount)
+				}
 			}
 		}
 		statusLines = append(statusLines, line)
@@ -361,9 +406,9 @@ func buildLogPanel(
 			state = "ON"
 		}
 		catOptions = append(catOptions, discordgo.SelectMenuOption{
-			Label:       store.CategoryLabel(c),
-			Value:       string(c),
-			Description: fmt.Sprintf("Status: %s | Format: %s", state, formatModeLabel(categoryEffectiveEmbed(settings, c))),
+			Label:       truncateSummary(store.CategoryLabel(c), 100),
+			Value:       truncateSummary(string(c), 100),
+			Description: truncateSummary(fmt.Sprintf("Status: %s | Format: %s", state, formatModeLabel(categoryEffectiveEmbed(settings, c))), 100),
 			Default:     c == cat,
 		})
 	}
@@ -377,19 +422,20 @@ func buildLogPanel(
 			evState = "ON"
 		}
 		evOptions = append(evOptions, discordgo.SelectMenuOption{
-			Label:       store.EventLabel(e),
-			Value:       string(e),
-			Description: fmt.Sprintf("%s — %s (%s)", e, evState, formatModeLabel(settings.UseEmbed(e))),
+			Label:       truncateSummary(store.EventLabel(e), 100),
+			Value:       truncateSummary(string(e), 100),
+			Description: truncateSummary(fmt.Sprintf("%s — %s (%s)", e, evState, formatModeLabel(settings.UseEmbed(e))), 100),
 			Default:     e == ev,
 		})
 	}
 
 	// Row 3: ChannelSelectMenu placeholder
-	chPlaceholder := "Select destination text channel"
-	if settings.RoutingMode == store.RoutingModePerCategory {
-		chPlaceholder = fmt.Sprintf("Set channel for %s", store.CategoryLabel(cat))
-	} else {
-		chPlaceholder = "Set single destination channel for all logs"
+	chPlaceholder := "Set single destination channel for all logs"
+	switch settings.RoutingMode {
+	case store.RoutingModePerEvent:
+		chPlaceholder = truncateSummary(fmt.Sprintf("Set channel for %s", store.EventLabel(ev)), 100)
+	case store.RoutingModePerCategory:
+		chPlaceholder = truncateSummary(fmt.Sprintf("Set channel for %s", store.CategoryLabel(cat)), 100)
 	}
 
 	catBtnStyle := discordgo.SecondaryButton
@@ -523,6 +569,23 @@ func parseEventForCategory(cat store.LogCategory, raw string) store.LogEventType
 		return cand
 	}
 	return firstEventForCategory(cat)
+}
+
+func componentData(i *discordgo.InteractionCreate) (discordgo.MessageComponentInteractionData, bool) {
+	if i == nil || i.Interaction == nil || i.Data == nil {
+		return discordgo.MessageComponentInteractionData{}, false
+	}
+	switch d := i.Data.(type) {
+	case discordgo.MessageComponentInteractionData:
+		return d, true
+	case *discordgo.MessageComponentInteractionData:
+		if d == nil {
+			return discordgo.MessageComponentInteractionData{}, false
+		}
+		return *d, true
+	default:
+		return discordgo.MessageComponentInteractionData{}, false
+	}
 }
 
 func partAt(parts []string, idx int) string {

@@ -324,17 +324,22 @@ func TestRuleRepoLifecycleAndGaps(t *testing.T) {
 
 func TestLogTypesRegistryAndDefaults(t *testing.T) {
 	cats := AllCategories()
-	if len(cats) != 7 {
-		t.Fatalf("expected 7 categories, got %d", len(cats))
+	if len(cats) != 12 {
+		t.Fatalf("expected 12 categories, got %d", len(cats))
+	}
+	if len(cats) > 25 {
+		t.Fatalf("expected <= 25 categories for Discord UI limits, got %d", len(cats))
 	}
 
+	var expectedOrder []LogEventType
 	totalEvents := 0
 	for _, cat := range cats {
 		if !IsValidCategory(cat) {
 			t.Fatalf("expected %q to be valid category", cat)
 		}
-		if CategoryLabel(cat) == "" {
-			t.Fatalf("expected non-empty label for %q", cat)
+		catLabel := CategoryLabel(cat)
+		if catLabel == "" || len(catLabel) > 100 {
+			t.Fatalf("expected non-empty label <= 100 chars for %q, got %q", cat, catLabel)
 		}
 		wantDefault := cat == LogCatModeration
 		if got := DefaultCategoryEnabled(cat); got != wantDefault {
@@ -345,8 +350,12 @@ func TestLogTypesRegistryAndDefaults(t *testing.T) {
 		if len(evs) == 0 {
 			t.Fatalf("expected events for category %q", cat)
 		}
+		if len(evs) > 25 {
+			t.Fatalf("expected <= 25 events in category %q, got %d", cat, len(evs))
+		}
 		for _, ev := range evs {
 			totalEvents++
+			expectedOrder = append(expectedOrder, ev)
 			if !IsValidEventType(ev) {
 				t.Fatalf("expected %q to be valid event type", ev)
 			}
@@ -354,15 +363,36 @@ func TestLogTypesRegistryAndDefaults(t *testing.T) {
 			if !ok || gotCat != cat {
 				t.Fatalf("CategoryForEvent(%q) = (%q, %v), want (%q, true)", ev, gotCat, ok, cat)
 			}
-			if EventLabel(ev) == "" {
-				t.Fatalf("expected non-empty EventLabel for %q", ev)
+			evLabel := EventLabel(ev)
+			if evLabel == "" || len(evLabel) > 100 {
+				t.Fatalf("expected non-empty EventLabel <= 100 chars for %q, got %q", ev, evLabel)
 			}
 		}
 	}
 
-	if totalEvents != 35 || totalEvents != len(eventRegistry) {
-		t.Fatalf("expected 35 canonical event types matching registry, got total=%d registry=%d", totalEvents, len(eventRegistry))
+	if totalEvents != 77 || totalEvents != len(eventRegistry) {
+		t.Fatalf("expected 77 canonical event types matching registry, got total=%d registry=%d", totalEvents, len(eventRegistry))
 	}
+
+	all := AllEvents()
+	if len(all) != 77 {
+		t.Fatalf("expected AllEvents() len 77, got %d", len(all))
+	}
+	for i, ev := range all {
+		if ev != expectedOrder[i] {
+			t.Fatalf("AllEvents()[%d] = %q, want %q", i, ev, expectedOrder[i])
+		}
+	}
+
+	for _, mode := range []RoutingMode{RoutingModeSingle, RoutingModePerCategory, RoutingModePerEvent} {
+		if !IsValidRoutingMode(mode) {
+			t.Fatalf("expected IsValidRoutingMode(%q) to be true", mode)
+		}
+	}
+	if IsValidRoutingMode("invalid") {
+		t.Fatal("expected IsValidRoutingMode(\"invalid\") to be false")
+	}
+
 	if IsValidCategory("nonexistent") {
 		t.Fatal("expected nonexistent category to be invalid")
 	}
@@ -603,6 +633,189 @@ func TestLogRepoChannelRoutingResolution(t *testing.T) {
 	}
 	if err := repo.SetRoutingMode(ctx, "guild-1", "invalid"); err == nil {
 		t.Fatal("expected error for invalid routing mode")
+	}
+}
+
+func TestLogRepoPerEventRoutingAndPrecedence(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewLogRepo(db)
+	ctx := context.Background()
+
+	if err := repo.SetRoutingMode(ctx, "g1", RoutingModePerEvent); err != nil {
+		t.Fatalf("SetRoutingMode(per_event) failed: %v", err)
+	}
+	if err := repo.SetSingleChannel(ctx, "g1", "single-ch"); err != nil {
+		t.Fatalf("SetSingleChannel failed: %v", err)
+	}
+	if err := repo.SetCategoryChannel(ctx, "g1", LogCatVoice, "vc-cat-ch"); err != nil {
+		t.Fatalf("SetCategoryChannel failed: %v", err)
+	}
+	boolFalse := false
+	if err := repo.SetEventEmbed(ctx, "g1", LogEventVoiceJoin, &boolFalse); err != nil {
+		t.Fatalf("SetEventEmbed failed: %v", err)
+	}
+	if err := repo.SetEventEnabled(ctx, "g1", LogEventVoiceJoin, true); err != nil {
+		t.Fatalf("SetEventEnabled failed: %v", err)
+	}
+	if err := repo.SetEventChannel(ctx, "g1", LogEventVoiceJoin, "vj-ev-ch"); err != nil {
+		t.Fatalf("SetEventChannel failed: %v", err)
+	}
+
+	s, err := repo.Get(ctx, "g1")
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if s.RoutingMode != RoutingModePerEvent {
+		t.Fatalf("RoutingMode = %q, want %q", s.RoutingMode, RoutingModePerEvent)
+	}
+	if got := s.ResolveChannelForEvent(LogEventVoiceJoin, "legacy"); got != "vj-ev-ch" {
+		t.Fatalf("ResolveChannelForEvent(voice_join) = %q, want vj-ev-ch", got)
+	}
+	if got := s.ResolveChannelForEvent(LogEventVoiceLeave, "legacy"); got != "vc-cat-ch" {
+		t.Fatalf("ResolveChannelForEvent(voice_leave) = %q, want vc-cat-ch", got)
+	}
+	if got := s.ResolveChannelForEvent(LogEventModBan, "legacy"); got != "legacy" {
+		t.Fatalf("ResolveChannelForEvent(mod_ban) = %q, want legacy", got)
+	}
+	if got := s.ResolveChannelForEvent(LogEventMessageReactionAdd, "legacy"); got != "" {
+		t.Fatalf("ResolveChannelForEvent(message_reaction_add) = %q, want empty", got)
+	}
+	if got := s.ResolveChannelForEvent("unknown_event", "legacy"); got != "" {
+		t.Fatalf("ResolveChannelForEvent(unknown_event) = %q, want empty", got)
+	}
+	if got := s.ResolveChannel(LogCatVoice, "legacy"); got != "vc-cat-ch" {
+		t.Fatalf("ResolveChannel(voice) in per_event mode = %q, want vc-cat-ch", got)
+	}
+	if got := s.ResolveChannel(LogCatModeration, "legacy"); got != "legacy" {
+		t.Fatalf("ResolveChannel(moderation) in per_event mode = %q, want legacy", got)
+	}
+	if !s.IsEventEnabled(LogEventVoiceJoin) {
+		t.Fatal("expected SetEventChannel not to clear Enabled")
+	}
+	if s.UseEmbed(LogEventVoiceJoin) {
+		t.Fatal("expected SetEventChannel not to clear EmbedOverride=false")
+	}
+
+	// Clearing event channel preserves Enabled and EmbedOverride and falls back to category channel.
+	if err := repo.SetEventChannel(ctx, "g1", LogEventVoiceJoin, ""); err != nil {
+		t.Fatalf("SetEventChannel clear failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "g1")
+	if err != nil {
+		t.Fatalf("Get after clear failed: %v", err)
+	}
+	if got := s.ResolveChannelForEvent(LogEventVoiceJoin, "legacy"); got != "vc-cat-ch" {
+		t.Fatalf("after clear, ResolveChannelForEvent(voice_join) = %q, want vc-cat-ch", got)
+	}
+	if !s.IsEventEnabled(LogEventVoiceJoin) || s.UseEmbed(LogEventVoiceJoin) {
+		t.Fatal("expected clearing event channel to preserve Enabled and EmbedOverride")
+	}
+
+	// Non-per_event routing modes ignore per-event channels.
+	if err := repo.SetEventChannel(ctx, "g1", LogEventVoiceJoin, "vj-ev-ch"); err != nil {
+		t.Fatalf("SetEventChannel re-set failed: %v", err)
+	}
+	if err := repo.SetRoutingMode(ctx, "g1", RoutingModePerCategory); err != nil {
+		t.Fatalf("SetRoutingMode(per_category) failed: %v", err)
+	}
+	s, _ = repo.Get(ctx, "g1")
+	if got := s.ResolveChannelForEvent(LogEventVoiceJoin, "legacy"); got != "vc-cat-ch" {
+		t.Fatalf("per_category mode ResolveChannelForEvent(voice_join) = %q, want vc-cat-ch", got)
+	}
+	if err := repo.SetRoutingMode(ctx, "g1", RoutingModeSingle); err != nil {
+		t.Fatalf("SetRoutingMode(single) failed: %v", err)
+	}
+	s, _ = repo.Get(ctx, "g1")
+	if got := s.ResolveChannelForEvent(LogEventVoiceJoin, "legacy"); got != "single-ch" {
+		t.Fatalf("single mode ResolveChannelForEvent(voice_join) = %q, want single-ch", got)
+	}
+
+	// Validation guards.
+	if err := repo.SetEventChannel(ctx, "", LogEventVoiceJoin, "ch"); err == nil {
+		t.Fatal("expected error for empty guildID")
+	}
+	if err := repo.SetEventChannel(ctx, "g1", "bad_event", "ch"); err == nil {
+		t.Fatal("expected error for invalid event type")
+	}
+}
+
+func TestMigrateLegacyGuildLogEventsAddsChannelIDColumn(t *testing.T) {
+	db, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	_, err = db.ExecContext(ctx, `
+		CREATE TABLE guild_log_events (
+			guild_id TEXT NOT NULL,
+			event_type TEXT NOT NULL,
+			enabled INTEGER,
+			embed_override INTEGER,
+			PRIMARY KEY (guild_id, event_type)
+		);
+		INSERT INTO guild_log_events (guild_id, event_type, enabled, embed_override)
+		VALUES ('g1', 'message_edit', 1, 0);
+	`)
+	if err != nil {
+		t.Fatalf("seed legacy schema failed: %v", err)
+	}
+
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("first Migrate failed: %v", err)
+	}
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("second Migrate failed: %v", err)
+	}
+
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(guild_log_events);`)
+	if err != nil {
+		t.Fatalf("PRAGMA table_info failed: %v", err)
+	}
+	defer rows.Close()
+
+	var foundChannelID bool
+	for rows.Next() {
+		var (
+			cid       int
+			name      string
+			colType   string
+			notNull   int
+			dfltValue sql.NullString
+			pk        int
+		)
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			t.Fatalf("scan table_info failed: %v", err)
+		}
+		if name == "channel_id" {
+			foundChannelID = true
+			if notNull != 1 || !dfltValue.Valid || dfltValue.String != "''" {
+				t.Fatalf("unexpected channel_id column spec: notNull=%d dflt=%+v", notNull, dfltValue)
+			}
+		}
+	}
+	if !foundChannelID {
+		t.Fatal("expected channel_id column on guild_log_events after Migrate")
+	}
+
+	repo := NewLogRepo(db)
+	s, err := repo.Get(ctx, "g1")
+	if err != nil {
+		t.Fatalf("Get after migration failed: %v", err)
+	}
+	ev, ok := s.Events[LogEventMessageEdit]
+	if !ok {
+		t.Fatal("expected preserved message_edit row")
+	}
+	if ev.Enabled == nil || !*ev.Enabled {
+		t.Fatalf("expected Enabled=true preserved, got %v", ev.Enabled)
+	}
+	if ev.EmbedOverride == nil || *ev.EmbedOverride {
+		t.Fatalf("expected EmbedOverride=false preserved, got %v", ev.EmbedOverride)
+	}
+	if ev.ChannelID != "" {
+		t.Fatalf("expected ChannelID=\"\", got %q", ev.ChannelID)
 	}
 }
 
