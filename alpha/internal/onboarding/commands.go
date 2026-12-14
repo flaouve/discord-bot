@@ -42,7 +42,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo) {
 		discordgo.PermissionManageRoles,
 		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
 			opts := optionMap(i.ApplicationCommandData().Options)
-			msg, err := svc.CreateRoleMenu(ctx, client, i.ChannelID, stringOption(opts, "title"), stringOption(opts, "roles"))
+			msg, err := svc.CreateRoleMenuForGuild(ctx, client, i.GuildID, i.ChannelID, stringOption(opts, "title"), stringOption(opts, "roles"))
 			replyResult(client, i.Interaction, msg, err)
 		},
 	)

@@ -1233,3 +1233,81 @@ func TestSetupWizardPermissions(t *testing.T) {
 		t.Fatalf("expected permission error for setup_wiz_modal, got %+v", client.responses)
 	}
 }
+
+func TestHelpCommandAccessibleToAllMembersAndThemed(t *testing.T) {
+	router, guilds, _, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	var helpCmd *discordgo.ApplicationCommand
+	for _, cmd := range router.Commands() {
+		if cmd.Name == "help" {
+			helpCmd = cmd
+			break
+		}
+	}
+	if helpCmd == nil {
+		t.Fatal("expected /help command to be registered")
+	}
+	if helpCmd.DefaultMemberPermissions != nil {
+		t.Fatalf("expected /help DefaultMemberPermissions to be nil (available to all), got %v", *helpCmd.DefaultMemberPermissions)
+	}
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:     "guild-1",
+		EmbedColor:  "#336699",
+		EmbedFooter: "Kekse Footer",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	// Regular member with zero permissions should be able to run /help.
+	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "member-1"},
+				Permissions: 0,
+			},
+			Data: discordgo.ApplicationCommandInteractionData{Name: "help"},
+		},
+	})
+
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 embed response from /help, got %+v", client.responses)
+	}
+	resp := client.responses[0].Data
+	if resp.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral /help response, got flags=%d", resp.Flags)
+	}
+	emb := resp.Embeds[0]
+	if emb.Color != 0x336699 || emb.Footer == nil || emb.Footer.Text != "Kekse Footer" {
+		t.Fatalf("expected guild theme applied to /help, got color=%x footer=%+v", emb.Color, emb.Footer)
+	}
+	if !strings.Contains(emb.Title, "Kekse") {
+		t.Fatalf("expected /help title to mention Kekse, got %q", emb.Title)
+	}
+
+	joined := make(map[string]string, len(emb.Fields))
+	for _, f := range emb.Fields {
+		joined[f.Name] = f.Value
+	}
+	for _, want := range []struct {
+		cat string
+		cmd string
+	}{
+		{"Moderation", "/ban"},
+		{"Rules", "/rules view"},
+		{"Onboarding & Roles", "/rolemenu"},
+		{"Settings & Setup", "/settings"},
+		{"Utility", "/help"},
+	} {
+		val, ok := joined[want.cat]
+		if !ok {
+			t.Fatalf("expected /help field %q, got fields=%+v", want.cat, emb.Fields)
+		}
+		if !strings.Contains(val, want.cmd) {
+			t.Fatalf("expected /help field %q to contain %q, got %q", want.cat, want.cmd, val)
+		}
+	}
+}

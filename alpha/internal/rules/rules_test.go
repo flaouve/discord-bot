@@ -183,3 +183,87 @@ func TestRulesAddAutoGapAndExplicitOverwrite(t *testing.T) {
 		t.Fatalf("unexpected rules: %+v", list)
 	}
 }
+
+func setupTestEnvWithGuilds(t *testing.T) (*bot.Router, *store.RuleRepo, *store.GuildRepo, *fakeClient) {
+	t.Helper()
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := store.Migrate(context.Background(), db); err != nil {
+		t.Fatalf("store.Migrate: %v", err)
+	}
+
+	repo := store.NewRuleRepo(db)
+	guilds := store.NewGuildRepo(db)
+	router := bot.NewRouter(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rules.Register(router, repo, guilds)
+	return router, repo, guilds, &fakeClient{}
+}
+
+func TestRulesViewEmptyReturnsThemedEmbed(t *testing.T) {
+	router, _, guilds, client := setupTestEnvWithGuilds(t)
+	ctx := context.Background()
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:     "guild-1",
+		EmbedColor:  "#123456",
+		EmbedFooter: "Rules Footer",
+		RulesTitle:  "House Rules",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
+
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 themed embed response when empty, got %+v", client.responses)
+	}
+	resp := client.responses[0].Data
+	if resp.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral flag, got %d", resp.Flags)
+	}
+	emb := resp.Embeds[0]
+	if emb.Title != "House Rules" {
+		t.Fatalf("expected custom rules title 'House Rules', got %q", emb.Title)
+	}
+	if emb.Color != 0x123456 || emb.Footer == nil || emb.Footer.Text != "Rules Footer" {
+		t.Fatalf("expected guild theme applied, got color=%x footer=%+v", emb.Color, emb.Footer)
+	}
+	if !strings.Contains(emb.Description, "/rules add") {
+		t.Fatalf("expected /rules add hint in description, got %q", emb.Description)
+	}
+}
+
+func TestRulesViewIncludesRuleCountAndPreservesCustomFooter(t *testing.T) {
+	router, repo, guilds, client := setupTestEnvWithGuilds(t)
+	ctx := context.Background()
+
+	_, _ = repo.Set(ctx, "guild-1", 1, "Be kind")
+	_, _ = repo.Set(ctx, "guild-1", 2, "No spam")
+
+	// Without custom footer: footer shows rule count.
+	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 embed response, got %+v", client.responses)
+	}
+	emb1 := client.responses[0].Data.Embeds[0]
+	if emb1.Footer == nil || !strings.Contains(emb1.Footer.Text, "2 rules") {
+		t.Fatalf("expected footer with '2 rules', got %+v", emb1.Footer)
+	}
+
+	// With custom footer: both rule count and custom footer are preserved.
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:     "guild-1",
+		EmbedColor:  "#112233",
+		EmbedFooter: "Custom Footer",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
+	emb2 := client.responses[1].Data.Embeds[0]
+	if emb2.Footer == nil || !strings.Contains(emb2.Footer.Text, "2 rules") || !strings.Contains(emb2.Footer.Text, "Custom Footer") {
+		t.Fatalf("expected footer preserving both '2 rules' and 'Custom Footer', got %+v", emb2.Footer)
+	}
+}

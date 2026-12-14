@@ -96,8 +96,19 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 		bot.ReplyEphemeral(client, i.Interaction, "Failed to load server rules.")
 		return
 	}
+
+	title := strings.TrimSpace(theme.RulesTitle)
+	if title == "" {
+		title = "Server Rules"
+	}
+
 	if len(list) == 0 {
-		bot.ReplyEphemeral(client, i.Interaction, "No server rules have been configured yet.")
+		embed := &discordgo.MessageEmbed{
+			Title:       title,
+			Description: "No server rules have been configured yet.\nUse `/rules add` to create your first server rule.",
+		}
+		bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
+		replyEmbed(client, i.Interaction, embed, discordgo.MessageFlagsEphemeral)
 		return
 	}
 
@@ -105,16 +116,25 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 	for _, r := range list {
 		fmt.Fprintf(&b, "**%d.** %s\n", r.Number, r.Text)
 	}
-	title := strings.TrimSpace(theme.RulesTitle)
-	if title == "" {
-		title = "Server Rules"
-	}
 	embed := &discordgo.MessageEmbed{
 		Title:       title,
 		Description: strings.TrimSpace(b.String()),
 	}
 	bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
+	countLabel := ruleCountLabel(len(list))
+	if embed.Footer != nil && strings.TrimSpace(embed.Footer.Text) != "" {
+		embed.Footer.Text = fmt.Sprintf("%s • %s", countLabel, embed.Footer.Text)
+	} else {
+		embed.Footer = &discordgo.MessageEmbedFooter{Text: countLabel}
+	}
 	replyEmbed(client, i.Interaction, embed, flags)
+}
+
+func ruleCountLabel(n int) string {
+	if n == 1 {
+		return "1 rule"
+	}
+	return fmt.Sprintf("%d rules", n)
 }
 
 func (s *Service) addRule(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {

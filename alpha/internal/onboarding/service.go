@@ -94,10 +94,21 @@ func (s *Service) SetAutorole(ctx context.Context, guildID, roleID string) (stri
 
 // CreateRoleMenu parses comma-separated role IDs/mentions and posts a button role menu to channelID.
 func (s *Service) CreateRoleMenu(ctx context.Context, client bot.DiscordClient, channelID, title, rawRoles string) (string, error) {
-	_ = ctx
+	return s.CreateRoleMenuForGuild(ctx, client, "", channelID, title, rawRoles)
+}
+
+// CreateRoleMenuForGuild parses comma-separated role IDs/mentions and posts a themed button role menu to channelID.
+func (s *Service) CreateRoleMenuForGuild(ctx context.Context, client bot.DiscordClient, guildID, channelID, title, rawRoles string) (string, error) {
 	roleIDs, err := parseRoleList(rawRoles)
 	if err != nil {
 		return "", err
+	}
+
+	var theme store.GuildSettings
+	if s.guilds != nil && guildID != "" {
+		if loaded, err := s.guilds.Get(ctx, guildID); err == nil {
+			theme = loaded
+		}
 	}
 
 	menuTitle := strings.TrimSpace(title)
@@ -105,11 +116,15 @@ func (s *Service) CreateRoleMenu(ctx context.Context, client bot.DiscordClient, 
 		menuTitle = defaultRoleMenuTitle
 	}
 
+	var desc strings.Builder
+	desc.WriteString("Click a button below to add or remove a role.\n")
+
 	var rows []discordgo.MessageComponent
 	for start := 0; start < len(roleIDs); start += maxButtonsPerRow {
 		end := min(start+maxButtonsPerRow, len(roleIDs))
 		buttons := make([]discordgo.MessageComponent, 0, end-start)
 		for _, roleID := range roleIDs[start:end] {
+			fmt.Fprintf(&desc, "\n• <@&%s>", roleID)
 			buttons = append(buttons, discordgo.Button{
 				Label:    fmt.Sprintf("Role %s", roleID),
 				Style:    discordgo.PrimaryButton,
@@ -119,13 +134,14 @@ func (s *Service) CreateRoleMenu(ctx context.Context, client bot.DiscordClient, 
 		rows = append(rows, discordgo.ActionsRow{Components: buttons})
 	}
 
+	embed := &discordgo.MessageEmbed{
+		Title:       menuTitle,
+		Description: desc.String(),
+	}
+	bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
+
 	msg := &discordgo.MessageSend{
-		Embeds: []*discordgo.MessageEmbed{
-			{
-				Title:       menuTitle,
-				Description: "Click a button below to add or remove a role.",
-			},
-		},
+		Embeds:     []*discordgo.MessageEmbed{embed},
 		Components: rows,
 	}
 

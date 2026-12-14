@@ -93,5 +93,10 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 		},
 	}, manageGuildPerm, svc.SendAnnouncementEmbed)
 
+	r.RegisterCommand(&discordgo.ApplicationCommand{
+		Name:        "help",
+		Description: "Show available Kekse commands and how to use them",
+	}, 0, svc.Help)
+
 	return svc
 }

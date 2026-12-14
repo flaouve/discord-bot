@@ -419,3 +419,49 @@ func TestRoleMenuCommandSplitsRowsAndParsesMentions(t *testing.T) {
 		t.Fatalf("expected custom_id role_toggle:r6, got %q", btn6.CustomID)
 	}
 }
+
+func TestRoleMenuAppliesGuildThemeAndListsRoleMentions(t *testing.T) {
+	router, guilds, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:     "guild-1",
+		EmbedColor:  "#ABCDEF",
+		EmbedFooter: "Role Footer",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	router.HandleInteraction(ctx, client, &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:      discordgo.InteractionApplicationCommand,
+			GuildID:   "guild-1",
+			ChannelID: "roles-ch",
+			Member: &discordgo.Member{
+				Permissions: discordgo.PermissionManageRoles,
+				User:        &discordgo.User{ID: "admin-1"},
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: "rolemenu",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{
+					{Name: "title", Type: discordgo.ApplicationCommandOptionString, Value: "Pick Your Roles"},
+					{Name: "roles", Type: discordgo.ApplicationCommandOptionString, Value: "<@&r1>, r2"},
+				},
+			},
+		},
+	})
+
+	if len(client.complexes) != 1 || len(client.complexes[0].data.Embeds) != 1 {
+		t.Fatalf("expected 1 role menu embed, got %+v", client.complexes)
+	}
+	emb := client.complexes[0].data.Embeds[0]
+	if emb.Color != 0xABCDEF {
+		t.Fatalf("expected guild theme color 0xABCDEF, got 0x%X", emb.Color)
+	}
+	if emb.Footer == nil || emb.Footer.Text != "Role Footer" {
+		t.Fatalf("expected guild theme footer 'Role Footer', got %+v", emb.Footer)
+	}
+	if !strings.Contains(emb.Description, "<@&r1>") || !strings.Contains(emb.Description, "<@&r2>") {
+		t.Fatalf("expected role mentions <@&r1> and <@&r2> in description, got %q", emb.Description)
+	}
+}
