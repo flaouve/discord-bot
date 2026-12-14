@@ -7,8 +7,9 @@ import (
 	"kekse-bot/internal/store"
 )
 
-// Register registers the /rules slash command on the router.
-// View is open to everyone; add/remove enforce Manage Server / Administrator inside the handler.
+// Register registers the /rules slash command, rules_ui: component handler,
+// and rules_modal: modal handler on the router.
+// View is open to everyone; manage enforces Manage Server / Administrator inside the handler.
 func Register(r *bot.Router, rules *store.RuleRepo, guilds *store.GuildRepo) {
 	svc := NewService(rules, guilds)
 	minRule := 1.0
@@ -37,37 +38,12 @@ func Register(r *bot.Router, rules *store.RuleRepo, guilds *store.GuildRepo) {
 			},
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
-				Name:        "add",
-				Description: "Add or replace a server rule (Manage Server / Admin only)",
-				Options: []*discordgo.ApplicationCommandOption{
-					{
-						Type:        discordgo.ApplicationCommandOptionString,
-						Name:        "text",
-						Description: "Rule text",
-						Required:    true,
-					},
-					{
-						Type:        discordgo.ApplicationCommandOptionInteger,
-						Name:        "number",
-						Description: "Optional rule number (replaces existing rule at that number)",
-						MinValue:    &minRule,
-					},
-				},
-			},
-			{
-				Type:        discordgo.ApplicationCommandOptionSubCommand,
-				Name:        "remove",
-				Description: "Remove a server rule by number (Manage Server / Admin only)",
-				Options: []*discordgo.ApplicationCommandOption{
-					{
-						Type:        discordgo.ApplicationCommandOptionInteger,
-						Name:        "number",
-						Description: "Rule number to remove",
-						Required:    true,
-						MinValue:    &minRule,
-					},
-				},
+				Name:        "manage",
+				Description: "Open the interactive server rules manager (Manage Server / Admin only)",
 			},
 		},
 	}, 0, svc.HandleRules)
+
+	r.RegisterComponent(rulesUIPrefix, svc.HandleRulesComponent)
+	r.RegisterModal(rulesModalPrefix, svc.HandleRulesModal)
 }

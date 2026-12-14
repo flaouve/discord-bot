@@ -130,57 +130,148 @@ func TestRulesViewSpecificNumberPublicAndMissing(t *testing.T) {
 	}
 }
 
-func TestRulesAddAndRemoveRequireManageGuildOrAdmin(t *testing.T) {
-	router, repo, client := setupTestEnv(t)
-
-	// Regular user rejected on add and remove
-	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "add",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "text", Type: discordgo.ApplicationCommandOptionString, Value: "No spam"},
-	))
-	router.HandleInteraction(context.Background(), client, rulesInteraction(0, "remove",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
-	))
-
-	list, _ := repo.List(context.Background(), "guild-1")
-	if len(list) != 0 {
-		t.Fatalf("expected no rules added by regular user, got %+v", list)
-	}
-	if len(client.responses) != 2 || !strings.Contains(client.responses[0].Data.Content, "permission") {
-		t.Fatalf("expected permission denial, got %+v", client.responses)
+func rulesComponentInteraction(perms int64, customID string, values ...string) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionMessageComponent,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "user-1"},
+				Permissions: perms,
+			},
+			Data: discordgo.MessageComponentInteractionData{
+				CustomID: customID,
+				Values:   values,
+			},
+		},
 	}
 }
 
-func TestRulesAddAutoGapAndExplicitOverwrite(t *testing.T) {
+func rulesModalInteraction(perms int64, customID string, fields map[string]string) *discordgo.InteractionCreate {
+	rows := make([]discordgo.MessageComponent, 0, len(fields))
+	for k, v := range fields {
+		rows = append(rows, discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID: k,
+					Value:    v,
+				},
+			},
+		})
+	}
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionModalSubmit,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "user-1"},
+				Permissions: perms,
+			},
+			Data: discordgo.ModalSubmitInteractionData{
+				CustomID:   customID,
+				Components: rows,
+			},
+		},
+	}
+}
+
+func TestRulesCommandExposesOnlyViewAndManage(t *testing.T) {
+	router, _, _ := setupTestEnv(t)
+	var rulesCmd *discordgo.ApplicationCommand
+	for _, cmd := range router.Commands() {
+		if cmd.Name == "rules" {
+			rulesCmd = cmd
+			break
+		}
+	}
+	if rulesCmd == nil {
+		t.Fatal("expected /rules command to be registered")
+	}
+	if len(rulesCmd.Options) != 2 || rulesCmd.Options[0].Name != "view" || rulesCmd.Options[1].Name != "manage" {
+		t.Fatalf("expected /rules subcommands [view, manage], got %+v", rulesCmd.Options)
+	}
+}
+
+func TestRulesManageRequiresManageGuildOrAdmin(t *testing.T) {
 	router, repo, client := setupTestEnv(t)
 	ctx := context.Background()
 
-	// Add rule 1 and rule 2 automatically
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "add",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "text", Type: discordgo.ApplicationCommandOptionString, Value: "No spam"},
-	))
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionAdministrator, "add",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "text", Type: discordgo.ApplicationCommandOptionString, Value: "Be respectful"},
-	))
-	// Remove rule 1 -> gap #1 stays empty
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "remove",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
-	))
-	// Next auto add becomes #3
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "add",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "text", Type: discordgo.ApplicationCommandOptionString, Value: "No NSFW"},
-	))
-	// Explicit number=2 overwrites #2
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "add",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "text", Type: discordgo.ApplicationCommandOptionString, Value: "Be kind"},
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(2)},
-	))
+	// Regular user rejected on manage, component, and modal
+	router.HandleInteraction(ctx, client, rulesInteraction(0, "manage"))
+	router.HandleInteraction(ctx, client, rulesComponentInteraction(0, "rules_ui:add_modal"))
+	router.HandleInteraction(ctx, client, rulesModalInteraction(0, "rules_modal:add", map[string]string{"text": "No spam"}))
+
+	list, _ := repo.List(ctx, "guild-1")
+	if len(list) != 0 {
+		t.Fatalf("expected no rules added by regular user, got %+v", list)
+	}
+	if len(client.responses) != 3 {
+		t.Fatalf("expected 3 responses, got %d", len(client.responses))
+	}
+	for idx, r := range client.responses {
+		if !strings.Contains(strings.ToLower(r.Data.Content), "permission") {
+			t.Fatalf("response %d expected permission denial, got %+v", idx, r.Data)
+		}
+	}
+}
+
+func TestRulesManageInteractiveAddEditAndRemove(t *testing.T) {
+	router, repo, guilds, client := setupTestEnvWithGuilds(t)
+	ctx := context.Background()
+
+	if err := guilds.Upsert(ctx, store.GuildSettings{
+		GuildID:     "guild-1",
+		EmbedColor:  "#224466",
+		EmbedFooter: "Manage Footer",
+		RulesTitle:  "Server Guidelines",
+	}); err != nil {
+		t.Fatalf("guilds.Upsert: %v", err)
+	}
+
+	// 1. Open /rules manage
+	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "manage"))
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+		t.Fatalf("expected 1 embed response from /rules manage, got %+v", client.responses)
+	}
+	resp0 := client.responses[0].Data
+	if resp0.Flags != discordgo.MessageFlagsEphemeral || resp0.Embeds[0].Color != 0x224466 {
+		t.Fatalf("expected ephemeral themed manage embed, got %+v", resp0)
+	}
+	if len(resp0.Components) == 0 {
+		t.Fatalf("expected action components in /rules manage")
+	}
+
+	// 2. Click Add / Edit Rule -> opens modal
+	router.HandleInteraction(ctx, client, rulesComponentInteraction(discordgo.PermissionManageGuild, "rules_ui:add_modal"))
+	if len(client.responses) != 2 || client.responses[1].Type != discordgo.InteractionResponseModal {
+		t.Fatalf("expected modal response for rules_ui:add_modal, got %+v", client.responses[1])
+	}
+	if client.responses[1].Data.CustomID != "rules_modal:add" {
+		t.Fatalf("expected modal CustomID 'rules_modal:add', got %q", client.responses[1].Data.CustomID)
+	}
+
+	// 3. Submit modal: auto-add #1 and #2, then remove #1 via select, then auto-add #3, then overwrite #2
+	router.HandleInteraction(ctx, client, rulesModalInteraction(discordgo.PermissionManageGuild, "rules_modal:add", map[string]string{
+		"text": "No spam",
+	}))
+	router.HandleInteraction(ctx, client, rulesModalInteraction(discordgo.PermissionAdministrator, "rules_modal:add", map[string]string{
+		"text": "Be respectful",
+	}))
+	router.HandleInteraction(ctx, client, rulesComponentInteraction(discordgo.PermissionManageGuild, "rules_ui:remove_select", "1"))
+	router.HandleInteraction(ctx, client, rulesModalInteraction(discordgo.PermissionManageGuild, "rules_modal:add", map[string]string{
+		"text": "No NSFW",
+	}))
+	router.HandleInteraction(ctx, client, rulesModalInteraction(discordgo.PermissionManageGuild, "rules_modal:add", map[string]string{
+		"number": "2",
+		"text":   "Be kind",
+	}))
 
 	list, err := repo.List(ctx, "guild-1")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
 	if len(list) != 2 || list[0].Number != 2 || list[0].Text != "Be kind" || list[1].Number != 3 || list[1].Text != "No NSFW" {
-		t.Fatalf("unexpected rules: %+v", list)
+		t.Fatalf("unexpected rules after interactive flow: %+v", list)
 	}
 }
 
@@ -231,8 +322,8 @@ func TestRulesViewEmptyReturnsThemedEmbed(t *testing.T) {
 	if emb.Color != 0x123456 || emb.Footer == nil || emb.Footer.Text != "Rules Footer" {
 		t.Fatalf("expected guild theme applied, got color=%x footer=%+v", emb.Color, emb.Footer)
 	}
-	if !strings.Contains(emb.Description, "/rules add") {
-		t.Fatalf("expected /rules add hint in description, got %q", emb.Description)
+	if !strings.Contains(emb.Description, "/rules manage") {
+		t.Fatalf("expected /rules manage hint in description, got %q", emb.Description)
 	}
 }
 
@@ -240,15 +331,25 @@ func TestRulesViewIncludesRuleCountAndPreservesCustomFooter(t *testing.T) {
 	router, repo, guilds, client := setupTestEnvWithGuilds(t)
 	ctx := context.Background()
 
-	_, _ = repo.Set(ctx, "guild-1", 1, "Be kind")
-	_, _ = repo.Set(ctx, "guild-1", 2, "No spam")
+	if _, err := repo.Set(ctx, "guild-1", 1, "Be kind"); err != nil {
+		t.Fatalf("repo.Set 1: %v", err)
+	}
+	// Singular rule count ("1 rule")
+	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
+	if len(client.responses) != 1 || client.responses[0].Data.Embeds[0].Footer == nil || client.responses[0].Data.Embeds[0].Footer.Text != "1 rule" {
+		t.Fatalf("expected singular '1 rule' footer, got %+v", client.responses)
+	}
+
+	if _, err := repo.Set(ctx, "guild-1", 2, "No spam"); err != nil {
+		t.Fatalf("repo.Set 2: %v", err)
+	}
 
 	// Without custom footer: footer shows rule count.
 	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
-	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
+	if len(client.responses) != 2 || len(client.responses[1].Data.Embeds) != 1 {
 		t.Fatalf("expected 1 embed response, got %+v", client.responses)
 	}
-	emb1 := client.responses[0].Data.Embeds[0]
+	emb1 := client.responses[1].Data.Embeds[0]
 	if emb1.Footer == nil || !strings.Contains(emb1.Footer.Text, "2 rules") {
 		t.Fatalf("expected footer with '2 rules', got %+v", emb1.Footer)
 	}
@@ -262,7 +363,7 @@ func TestRulesViewIncludesRuleCountAndPreservesCustomFooter(t *testing.T) {
 		t.Fatalf("guilds.Upsert: %v", err)
 	}
 	router.HandleInteraction(ctx, client, rulesInteraction(0, "view"))
-	emb2 := client.responses[1].Data.Embeds[0]
+	emb2 := client.responses[2].Data.Embeds[0]
 	if emb2.Footer == nil || !strings.Contains(emb2.Footer.Text, "2 rules") || !strings.Contains(emb2.Footer.Text, "Custom Footer") {
 		t.Fatalf("expected footer preserving both '2 rules' and 'Custom Footer', got %+v", emb2.Footer)
 	}

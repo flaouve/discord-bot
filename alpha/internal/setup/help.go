@@ -33,7 +33,7 @@ func (s *Service) Help(ctx context.Context, client bot.DiscordClient, i *discord
 			},
 			{
 				Name:  "Rules",
-				Value: "`/rules view` `/rules add` `/rules remove`",
+				Value: "`/rules view` `/rules manage`",
 			},
 			{
 				Name:  "Onboarding & Roles",

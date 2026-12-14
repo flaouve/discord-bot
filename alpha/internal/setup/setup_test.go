@@ -1297,7 +1297,7 @@ func TestHelpCommandAccessibleToAllMembersAndThemed(t *testing.T) {
 		cmd string
 	}{
 		{"Moderation", "/ban"},
-		{"Rules", "/rules view"},
+		{"Rules", "/rules manage"},
 		{"Onboarding & Roles", "/rolemenu"},
 		{"Settings & Setup", "/settings"},
 		{"Utility", "/help"},
