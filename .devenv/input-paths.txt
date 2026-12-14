@@ -1,0 +1,11 @@
+/home/deniz/.config/nixpkgs/overlays
+/home/deniz/.config/nixpkgs/overlays.nix
+/home/deniz/Projects/discord-bot/alpha/.devenv/bootstrap/bootstrapLib.nix
+/home/deniz/Projects/discord-bot/alpha/.devenv/bootstrap/default.nix
+/home/deniz/Projects/discord-bot/alpha/.devenv/bootstrap/resolve-lock.nix
+/home/deniz/Projects/discord-bot/alpha/.env
+/home/deniz/Projects/discord-bot/alpha/devenv.local.nix
+/home/deniz/Projects/discord-bot/alpha/devenv.lock
+/home/deniz/Projects/discord-bot/alpha/devenv.nix
+/home/deniz/Projects/discord-bot/alpha/devenv.yaml
+/run/user/1000/devenv-58e44c4/processes/native-manager.pid

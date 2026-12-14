@@ -9,13 +9,27 @@ import (
 	"github.com/bwmarrin/discordgo"
 )
 
-// Register registers all moderation slash commands (/ban, /kick, /timeout, /warn, /warnings, /modlog) on r.
+// Register registers all moderation slash commands (/ban, /unban, /kick, /timeout, /untimeout, /warn, /warnings, /modlog) on r.
 func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRepo, rules *store.RuleRepo) {
+	RegisterWithDeps(r, guilds, warnings, rules, nil, nil, slog.Default())
+}
+
+// RegisterWithDeps registers all moderation slash commands with timed-ban persistence and audit logging,
+// and returns the constructed Service.
+func RegisterWithDeps(
+	r *bot.Router,
+	guilds *store.GuildRepo,
+	warnings *store.WarningRepo,
+	rules *store.RuleRepo,
+	timedBans *store.TimedBanRepo,
+	audit bot.ModAuditLogger,
+	logger *slog.Logger,
+) *Service {
 	if r == nil {
-		return
+		return nil
 	}
 
-	svc := NewService(guilds, warnings, rules, slog.Default())
+	svc := NewServiceWithDeps(guilds, warnings, rules, timedBans, audit, logger)
 	banPerms := int64(discordgo.PermissionBanMembers)
 	kickPerms := int64(discordgo.PermissionKickMembers)
 	modPerms := int64(discordgo.PermissionModerateMembers)
@@ -56,6 +70,12 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 					MinValue:    &minDeleteDays,
 					MaxValue:    7,
 				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "duration",
+					Description: "Ban duration (e.g. 4d, 5h, 30m; omit for permanent)",
+					Required:    false,
+				},
 			},
 		},
 		discordgo.PermissionBanMembers,
@@ -70,6 +90,42 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				intOption(opts, "rule_number"),
 				stringOption(opts, "reason"),
 				intOption(opts, "delete_days"),
+				stringOption(opts, "duration"),
+			)
+			replyResult(client, i.Interaction, msg, err)
+		},
+	)
+
+	r.RegisterCommand(
+		&discordgo.ApplicationCommand{
+			Name:                     "unban",
+			Description:              "Unban a user from the server",
+			DefaultMemberPermissions: &banPerms,
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "User to unban",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "reason",
+					Description: "Reason for unbanning the user",
+					Required:    false,
+				},
+			},
+		},
+		discordgo.PermissionBanMembers,
+		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
+			opts := optionMap(i.ApplicationCommandData().Options)
+			msg, err := svc.Unban(
+				ctx,
+				client,
+				i.GuildID,
+				invokerID(i),
+				stringOption(opts, "user"),
+				stringOption(opts, "reason"),
 			)
 			replyResult(client, i.Interaction, msg, err)
 		},
@@ -133,7 +189,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				{
 					Type:        discordgo.ApplicationCommandOptionString,
 					Name:        "duration",
-					Description: "Timeout duration (e.g. 10m, 2h, 24h; max 28d)",
+					Description: "Timeout duration (e.g. 10m, 2h, 4d; max 28d)",
 					Required:    true,
 				},
 				{
@@ -162,6 +218,41 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 				stringOption(opts, "user"),
 				stringOption(opts, "duration"),
 				intOption(opts, "rule_number"),
+				stringOption(opts, "reason"),
+			)
+			replyResult(client, i.Interaction, msg, err)
+		},
+	)
+
+	r.RegisterCommand(
+		&discordgo.ApplicationCommand{
+			Name:                     "untimeout",
+			Description:              "Remove an active timeout from a member",
+			DefaultMemberPermissions: &modPerms,
+			Options: []*discordgo.ApplicationCommandOption{
+				{
+					Type:        discordgo.ApplicationCommandOptionUser,
+					Name:        "user",
+					Description: "Member whose timeout to remove",
+					Required:    true,
+				},
+				{
+					Type:        discordgo.ApplicationCommandOptionString,
+					Name:        "reason",
+					Description: "Reason for removing the timeout",
+					Required:    false,
+				},
+			},
+		},
+		discordgo.PermissionModerateMembers,
+		func(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
+			opts := optionMap(i.ApplicationCommandData().Options)
+			msg, err := svc.Untimeout(
+				ctx,
+				client,
+				i.GuildID,
+				invokerID(i),
+				stringOption(opts, "user"),
 				stringOption(opts, "reason"),
 			)
 			replyResult(client, i.Interaction, msg, err)
@@ -255,6 +346,8 @@ func Register(r *bot.Router, guilds *store.GuildRepo, warnings *store.WarningRep
 			replyResult(client, i.Interaction, msg, err)
 		},
 	)
+
+	return svc
 }
 
 func replyResult(client bot.DiscordClient, i *discordgo.Interaction, msg string, err error) {

@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"alpha-bot/internal/bot"
 	"alpha-bot/internal/config"
+	"alpha-bot/internal/logging"
 	"alpha-bot/internal/moderation"
 	"alpha-bot/internal/onboarding"
 	"alpha-bot/internal/rules"
@@ -17,6 +20,88 @@ import (
 	"alpha-bot/internal/store"
 	"github.com/bwmarrin/discordgo"
 )
+
+const (
+	banExpiryInterval  = 15 * time.Second
+	sessionMaxMessages = 100
+	requiredGatewayIntents = discordgo.IntentsGuilds |
+		discordgo.IntentsGuildMembers |
+		discordgo.IntentsGuildBans |
+		discordgo.IntentsGuildEmojis |
+		discordgo.IntentsGuildInvites |
+		discordgo.IntentsGuildVoiceStates |
+		discordgo.IntentsGuildPresences |
+		discordgo.IntentsGuildMessages |
+		discordgo.IntentsGuildMessageTyping |
+		discordgo.IntentsMessageContent
+)
+
+type wiredApp struct {
+	router    *bot.Router
+	guilds    *store.GuildRepo
+	warnings  *store.WarningRepo
+	rules     *store.RuleRepo
+	logs      *store.LogRepo
+	timedBans *store.TimedBanRepo
+	logSvc    *logging.Service
+	modSvc    *moderation.Service
+}
+
+func configureSession(session *discordgo.Session) {
+	if session == nil {
+		return
+	}
+	session.SyncEvents = true
+	if session.State != nil {
+		session.State.MaxMessageCount = sessionMaxMessages
+	}
+	session.Identify.Intents = requiredGatewayIntents
+}
+
+func buildApp(
+	ctx context.Context,
+	db *sql.DB,
+	session *discordgo.Session,
+	client bot.DiscordClient,
+	botName string,
+	logger *slog.Logger,
+) *wiredApp {
+	guilds := store.NewGuildRepo(db)
+	warnings := store.NewWarningRepo(db)
+	ruleRepo := store.NewRuleRepo(db)
+	logRepo := store.NewLogRepo(db)
+	timedBanRepo := store.NewTimedBanRepo(db)
+
+	logSvc := logging.NewService(logRepo, guilds, timedBanRepo)
+
+	router := bot.NewRouter(logger)
+	modSvc := moderation.RegisterWithDeps(router, guilds, warnings, ruleRepo, timedBanRepo, logSvc, logger)
+	onboarding.Register(router, guilds)
+	setup.RegisterWithLogs(router, guilds, logRepo, botName)
+	rules.Register(router, ruleRepo, guilds)
+
+	if session != nil {
+		configureSession(session)
+		session.AddHandler(func(_ *discordgo.Session, i *discordgo.InteractionCreate) {
+			router.HandleInteraction(ctx, client, i)
+		})
+		session.AddHandler(func(_ *discordgo.Session, m *discordgo.GuildMemberAdd) {
+			router.HandleMemberAdd(ctx, client, m)
+		})
+		logging.BindSession(ctx, session, client, logSvc)
+	}
+
+	return &wiredApp{
+		router:    router,
+		guilds:    guilds,
+		warnings:  warnings,
+		rules:     ruleRepo,
+		logs:      logRepo,
+		timedBans: timedBanRepo,
+		logSvc:    logSvc,
+		modSvc:    modSvc,
+	}
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -29,7 +114,7 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	cfg, err := config.Load()
@@ -47,19 +132,9 @@ func run(logger *slog.Logger) error {
 		}
 	}()
 
-	if err := store.Migrate(ctx, db); err != nil {
+	if err := store.Migrate(sigCtx, db); err != nil {
 		return err
 	}
-
-	guilds := store.NewGuildRepo(db)
-	warnings := store.NewWarningRepo(db)
-	ruleRepo := store.NewRuleRepo(db)
-
-	router := bot.NewRouter(logger)
-	moderation.Register(router, guilds, warnings, ruleRepo)
-	onboarding.Register(router, guilds)
-	setup.Register(router, guilds, cfg.BotName)
-	rules.Register(router, ruleRepo, guilds)
 
 	token := cfg.Token
 	if !strings.HasPrefix(token, "Bot ") {
@@ -70,27 +145,36 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	session.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMembers | discordgo.IntentsGuildMessages
-
 	client := bot.NewSessionAdapter(session)
 
-	session.AddHandler(func(_ *discordgo.Session, i *discordgo.InteractionCreate) {
-		router.HandleInteraction(ctx, client, i)
-	})
-	session.AddHandler(func(_ *discordgo.Session, m *discordgo.GuildMemberAdd) {
-		router.HandleMemberAdd(ctx, client, m)
-	})
+	appCtx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
+
+	app := buildApp(appCtx, db, session, client, cfg.BotName, logger)
+
+	logDone := app.logSvc.StartDispatcher(appCtx)
 
 	if err := session.Open(); err != nil {
+		cancel()
+		<-logDone
 		return err
 	}
+
+	var expiryDone <-chan struct{}
 	defer func() {
+		cancel()
+		if expiryDone != nil {
+			<-expiryDone
+		}
+		<-logDone
 		if closeErr := session.Close(); closeErr != nil {
 			logger.Error("failed to close discord session", "error", closeErr)
 		}
 	}()
 
-	if _, err := session.ApplicationCommandBulkOverwrite(session.State.User.ID, "", router.Commands()); err != nil {
+	expiryDone = app.modSvc.StartBanExpiryWorker(appCtx, client, banExpiryInterval)
+
+	if _, err := session.ApplicationCommandBulkOverwrite(session.State.User.ID, "", app.router.Commands()); err != nil {
 		return err
 	}
 
@@ -100,7 +184,10 @@ func run(logger *slog.Logger) error {
 
 	logger.Info("bot is running", "bot_name", cfg.BotName, "bot_user_id", session.State.User.ID)
 
-	<-ctx.Done()
+	<-sigCtx.Done()
 	logger.Info("shutdown signal received")
+	cancel()
+	<-expiryDone
+	<-logDone
 	return nil
 }

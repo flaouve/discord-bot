@@ -12,10 +12,14 @@ import (
 type DiscordClient interface {
 	BotUserID() string
 	GuildName(guildID string) string
+	ChannelName(channelID string) string
+	RoleName(guildID, roleID string) string
 	InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error
+	ChannelMessageSend(channelID, content string) (*discordgo.Message, error)
 	ChannelMessageSendEmbed(channelID string, embed *discordgo.MessageEmbed) (*discordgo.Message, error)
 	ChannelMessageSendComplex(channelID string, data *discordgo.MessageSend) (*discordgo.Message, error)
 	GuildBanCreateWithReason(guildID, userID, reason string, deleteMessageDays int) error
+	GuildBanDelete(guildID, userID string) error
 	GuildMemberDeleteWithReason(guildID, userID, reason string) error
 	GuildMemberTimeout(guildID, userID string, until *time.Time) error
 	GuildMemberRoleAdd(guildID, userID, roleID string) error
@@ -58,12 +62,44 @@ func (a *SessionAdapter) GuildName(guildID string) string {
 	return g.Name
 }
 
+// ChannelName returns the cached channel name for channelID, or empty string if unavailable.
+func (a *SessionAdapter) ChannelName(channelID string) string {
+	if a == nil || a.Session == nil || a.Session.State == nil || channelID == "" {
+		return ""
+	}
+	ch, err := a.Session.State.Channel(channelID)
+	if err != nil || ch == nil {
+		return ""
+	}
+	return ch.Name
+}
+
+// RoleName returns the cached role name for roleID in guildID, or empty string if unavailable.
+func (a *SessionAdapter) RoleName(guildID, roleID string) string {
+	if a == nil || a.Session == nil || a.Session.State == nil || guildID == "" || roleID == "" {
+		return ""
+	}
+	role, err := a.Session.State.Role(guildID, roleID)
+	if err != nil || role == nil {
+		return ""
+	}
+	return role.Name
+}
+
 // InteractionRespond sends a response to a Discord interaction.
 func (a *SessionAdapter) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
 	if a == nil || a.Session == nil {
 		return errNilSession
 	}
 	return a.Session.InteractionRespond(i, resp)
+}
+
+// ChannelMessageSend sends a plain-text message to channelID.
+func (a *SessionAdapter) ChannelMessageSend(channelID, content string) (*discordgo.Message, error) {
+	if a == nil || a.Session == nil {
+		return nil, errNilSession
+	}
+	return a.Session.ChannelMessageSend(channelID, content)
 }
 
 // ChannelMessageSendEmbed sends an embed message to channelID.
@@ -88,6 +124,14 @@ func (a *SessionAdapter) GuildBanCreateWithReason(guildID, userID, reason string
 		return errNilSession
 	}
 	return a.Session.GuildBanCreateWithReason(guildID, userID, reason, deleteMessageDays)
+}
+
+// GuildBanDelete removes userID's ban from guildID.
+func (a *SessionAdapter) GuildBanDelete(guildID, userID string) error {
+	if a == nil || a.Session == nil {
+		return errNilSession
+	}
+	return a.Session.GuildBanDelete(guildID, userID)
 }
 
 // GuildMemberDeleteWithReason kicks userID from guildID with the given reason.

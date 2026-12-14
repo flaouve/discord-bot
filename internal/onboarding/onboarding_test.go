@@ -25,6 +25,11 @@ type recordedEmbed struct {
 	embed     *discordgo.MessageEmbed
 }
 
+type recordedMessage struct {
+	channelID string
+	content   string
+}
+
 type recordedComplex struct {
 	channelID string
 	data      *discordgo.MessageSend
@@ -47,6 +52,7 @@ type fakeClient struct {
 	sendComplexErr error
 
 	responses []recordedResponse
+	messages  []recordedMessage
 	embeds    []recordedEmbed
 	complexes []recordedComplex
 	added     []recordedRoleOp
@@ -64,9 +70,22 @@ func (f *fakeClient) GuildName(guildID string) string {
 	return f.guildNames[guildID]
 }
 
+func (f *fakeClient) ChannelName(string) string {
+	return ""
+}
+
+func (f *fakeClient) RoleName(string, string) string {
+	return ""
+}
+
 func (f *fakeClient) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
 	f.responses = append(f.responses, recordedResponse{interaction: i, resp: resp})
 	return nil
+}
+
+func (f *fakeClient) ChannelMessageSend(channelID, content string) (*discordgo.Message, error) {
+	f.messages = append(f.messages, recordedMessage{channelID: channelID, content: content})
+	return &discordgo.Message{}, nil
 }
 
 func (f *fakeClient) ChannelMessageSendEmbed(channelID string, embed *discordgo.MessageEmbed) (*discordgo.Message, error) {
@@ -83,6 +102,10 @@ func (f *fakeClient) ChannelMessageSendComplex(channelID string, data *discordgo
 }
 
 func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error {
+	return nil
+}
+
+func (f *fakeClient) GuildBanDelete(string, string) error {
 	return nil
 }
 

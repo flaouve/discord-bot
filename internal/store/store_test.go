@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func setupTestDB(t *testing.T) *sql.DB {
@@ -36,13 +37,26 @@ func TestOpenAndMigrateCreatesTables(t *testing.T) {
 		t.Fatalf("second Migrate failed: %v", err)
 	}
 
-	tables := []string{"guild_settings", "warnings"}
+	tables := []string{
+		"guild_settings",
+		"warnings",
+		"rules",
+		"guild_log_config",
+		"guild_log_categories",
+		"guild_log_events",
+		"timed_bans",
+	}
 	for _, tbl := range tables {
 		var name string
 		err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name)
 		if err != nil || name != tbl {
 			t.Fatalf("expected table %q to exist, err=%v", tbl, err)
 		}
+	}
+
+	var idxName string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name='idx_timed_bans_expires_at'`).Scan(&idxName); err != nil || idxName != "idx_timed_bans_expires_at" {
+		t.Fatalf("expected index idx_timed_bans_expires_at to exist, err=%v", err)
 	}
 }
 
@@ -305,5 +319,375 @@ func TestRuleRepoLifecycleAndGaps(t *testing.T) {
 	}
 	if len(all) != 3 || all[0].Number != 1 || all[0].Text != "No advertising" || all[1].Text != "Be kind" || all[2].Number != 3 {
 		t.Fatalf("unexpected rules list: %+v", all)
+	}
+}
+
+func TestLogTypesRegistryAndDefaults(t *testing.T) {
+	cats := AllCategories()
+	if len(cats) != 7 {
+		t.Fatalf("expected 7 categories, got %d", len(cats))
+	}
+
+	totalEvents := 0
+	for _, cat := range cats {
+		if !IsValidCategory(cat) {
+			t.Fatalf("expected %q to be valid category", cat)
+		}
+		if CategoryLabel(cat) == "" {
+			t.Fatalf("expected non-empty label for %q", cat)
+		}
+		wantDefault := cat == LogCatModeration
+		if got := DefaultCategoryEnabled(cat); got != wantDefault {
+			t.Fatalf("DefaultCategoryEnabled(%q) = %v, want %v", cat, got, wantDefault)
+		}
+
+		evs := EventsForCategory(cat)
+		if len(evs) == 0 {
+			t.Fatalf("expected events for category %q", cat)
+		}
+		for _, ev := range evs {
+			totalEvents++
+			if !IsValidEventType(ev) {
+				t.Fatalf("expected %q to be valid event type", ev)
+			}
+			gotCat, ok := CategoryForEvent(ev)
+			if !ok || gotCat != cat {
+				t.Fatalf("CategoryForEvent(%q) = (%q, %v), want (%q, true)", ev, gotCat, ok, cat)
+			}
+			if EventLabel(ev) == "" {
+				t.Fatalf("expected non-empty EventLabel for %q", ev)
+			}
+		}
+	}
+
+	if totalEvents != 35 || totalEvents != len(eventRegistry) {
+		t.Fatalf("expected 35 canonical event types matching registry, got total=%d registry=%d", totalEvents, len(eventRegistry))
+	}
+	if IsValidCategory("nonexistent") {
+		t.Fatal("expected nonexistent category to be invalid")
+	}
+	if IsValidEventType("nonexistent") {
+		t.Fatal("expected nonexistent event to be invalid")
+	}
+	if DefaultCategoryEnabled("nonexistent") {
+		t.Fatal("expected nonexistent category default to be false")
+	}
+}
+
+func TestLogRepoDefaultsAndEnablePrecedence(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewLogRepo(db)
+	ctx := context.Background()
+
+	// Default settings for unknown guild:
+	// - RoutingModeSingle
+	// - GlobalEmbed = true
+	// - Moderation events enabled; all other 6 categories disabled
+	def, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get default failed: %v", err)
+	}
+	if def.GuildID != "guild-1" || def.RoutingMode != RoutingModeSingle || !def.GlobalEmbed || def.SingleChannelID != "" {
+		t.Fatalf("unexpected default settings: %+v", def)
+	}
+	for _, cat := range AllCategories() {
+		want := cat == LogCatModeration
+		for _, ev := range EventsForCategory(cat) {
+			if got := def.IsEventEnabled(ev); got != want {
+				t.Fatalf("default IsEventEnabled(%q) = %v, want %v", ev, got, want)
+			}
+			if !def.UseEmbed(ev) {
+				t.Fatalf("default UseEmbed(%q) = false, want true", ev)
+			}
+		}
+	}
+	if def.IsEventEnabled("unknown_event") {
+		t.Fatal("expected unknown event to be disabled")
+	}
+
+	// Enable Messages category -> all message events become enabled.
+	if err := repo.SetCategoryEnabled(ctx, "guild-1", LogCatMessages, true); err != nil {
+		t.Fatalf("SetCategoryEnabled messages failed: %v", err)
+	}
+	// Disable only message_edit -> overrides category.
+	if err := repo.SetEventEnabled(ctx, "guild-1", LogEventMessageEdit, false); err != nil {
+		t.Fatalf("SetEventEnabled message_edit failed: %v", err)
+	}
+	// Also set an embed override on message_edit to verify SetCategoryEnabled does NOT wipe embed_override.
+	boolFalse := false
+	if err := repo.SetEventEmbed(ctx, "guild-1", LogEventMessageEdit, &boolFalse); err != nil {
+		t.Fatalf("SetEventEmbed message_edit failed: %v", err)
+	}
+	// Enable single event member_join while member category remains disabled.
+	if err := repo.SetEventEnabled(ctx, "guild-1", LogEventMemberJoin, true); err != nil {
+		t.Fatalf("SetEventEnabled member_join failed: %v", err)
+	}
+
+	s, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if s.IsEventEnabled(LogEventMessageEdit) {
+		t.Fatal("expected message_edit to be disabled by event override")
+	}
+	if !s.IsEventEnabled(LogEventMessageDelete) || !s.IsEventEnabled(LogEventMessageBulkDelete) {
+		t.Fatal("expected message_delete and message_bulk_delete to be enabled")
+	}
+	if !s.IsEventEnabled(LogEventMemberJoin) || s.IsEventEnabled(LogEventMemberLeave) {
+		t.Fatal("expected only member_join to be enabled in disabled member category")
+	}
+
+	// Toggling Messages category ON again must clear per-event enabled overrides in Messages
+	// while keeping member_join's override and message_edit's embed_override intact.
+	if err := repo.SetCategoryEnabled(ctx, "guild-1", LogCatMessages, true); err != nil {
+		t.Fatalf("SetCategoryEnabled messages re-enable failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after SetCategoryEnabled failed: %v", err)
+	}
+	if !s.IsEventEnabled(LogEventMessageEdit) {
+		t.Fatal("expected message_edit to be enabled after category toggle cleared event enabled override")
+	}
+	if s.Events[LogEventMessageEdit].Enabled != nil {
+		t.Fatalf("expected message_edit Enabled to be nil, got %v", *s.Events[LogEventMessageEdit].Enabled)
+	}
+	if s.UseEmbed(LogEventMessageEdit) {
+		t.Fatal("expected message_edit EmbedOverride=false to be preserved when category enabled toggled")
+	}
+	if !s.IsEventEnabled(LogEventMemberJoin) {
+		t.Fatal("expected member_join override in other category to remain intact")
+	}
+
+	// Disabling moderation category turns off moderation events.
+	if err := repo.SetCategoryEnabled(ctx, "guild-1", LogCatModeration, false); err != nil {
+		t.Fatalf("SetCategoryEnabled moderation false failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after moderation disable failed: %v", err)
+	}
+	if s.IsEventEnabled(LogEventModBan) {
+		t.Fatal("expected mod_ban to be disabled after disabling moderation category")
+	}
+}
+
+func TestLogRepoEmbedOverridePrecedence(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewLogRepo(db)
+	ctx := context.Background()
+
+	boolTrue := true
+	boolFalse := false
+
+	// Global=false -> Category=true -> Event=false.
+	if err := repo.SetGlobalEmbed(ctx, "guild-1", false); err != nil {
+		t.Fatalf("SetGlobalEmbed false failed: %v", err)
+	}
+	if err := repo.SetCategoryEmbed(ctx, "guild-1", LogCatVoice, &boolTrue); err != nil {
+		t.Fatalf("SetCategoryEmbed voice true failed: %v", err)
+	}
+	if err := repo.SetEventEmbed(ctx, "guild-1", LogEventVoiceJoin, &boolFalse); err != nil {
+		t.Fatalf("SetEventEmbed voice_join false failed: %v", err)
+	}
+
+	s, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if s.UseEmbed(LogEventVoiceJoin) {
+		t.Fatal("expected voice_join to use plain text (event override false)")
+	}
+	if !s.UseEmbed(LogEventVoiceLeave) {
+		t.Fatal("expected voice_leave to use embed (category override true)")
+	}
+	if s.UseEmbed(LogEventModBan) {
+		t.Fatal("expected mod_ban to use plain text (global false)")
+	}
+
+	// Clear event override -> falls back to category override (true).
+	if err := repo.SetEventEmbed(ctx, "guild-1", LogEventVoiceJoin, nil); err != nil {
+		t.Fatalf("SetEventEmbed nil failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after clear event embed failed: %v", err)
+	}
+	if !s.UseEmbed(LogEventVoiceJoin) {
+		t.Fatal("expected voice_join to fall back to category override true")
+	}
+
+	// Clear category override -> falls back to global (false).
+	if err := repo.SetCategoryEmbed(ctx, "guild-1", LogCatVoice, nil); err != nil {
+		t.Fatalf("SetCategoryEmbed nil failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after clear category embed failed: %v", err)
+	}
+	if s.UseEmbed(LogEventVoiceJoin) {
+		t.Fatal("expected voice_join to fall back to global false")
+	}
+}
+
+func TestLogRepoChannelRoutingResolution(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewLogRepo(db)
+	ctx := context.Background()
+
+	// Default single mode with empty SingleChannelID falls back to legacy modlog channel ONLY for moderation.
+	s, err := repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get failed: %v", err)
+	}
+	if got := s.ResolveChannel(LogCatModeration, "legacy-modlog"); got != "legacy-modlog" {
+		t.Fatalf("ResolveChannel(moderation) = %q, want legacy-modlog", got)
+	}
+	if got := s.ResolveChannel(LogCatMessages, "legacy-modlog"); got != "" {
+		t.Fatalf("ResolveChannel(messages) = %q, want empty", got)
+	}
+
+	// Setting SingleChannelID routes all categories to SingleChannelID (overriding legacy fallback).
+	if err := repo.SetSingleChannel(ctx, "guild-1", "single-ch"); err != nil {
+		t.Fatalf("SetSingleChannel failed: %v", err)
+	}
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get after SetSingleChannel failed: %v", err)
+	}
+	for _, cat := range AllCategories() {
+		if got := s.ResolveChannel(cat, "legacy-modlog"); got != "single-ch" {
+			t.Fatalf("single mode ResolveChannel(%q) = %q, want single-ch", cat, got)
+		}
+	}
+
+	// Switch to per_category mode and configure specific category channels.
+	if err := repo.SetRoutingMode(ctx, "guild-1", RoutingModePerCategory); err != nil {
+		t.Fatalf("SetRoutingMode failed: %v", err)
+	}
+	if err := repo.SetCategoryChannel(ctx, "guild-1", LogCatMessages, "msg-ch"); err != nil {
+		t.Fatalf("SetCategoryChannel messages failed: %v", err)
+	}
+	if err := repo.SetCategoryChannel(ctx, "guild-1", LogCatVoice, "voice-ch"); err != nil {
+		t.Fatalf("SetCategoryChannel voice failed: %v", err)
+	}
+
+	s, err = repo.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("Get per_category failed: %v", err)
+	}
+	if got := s.ResolveChannel(LogCatMessages, "legacy-modlog"); got != "msg-ch" {
+		t.Fatalf("per_category messages = %q, want msg-ch", got)
+	}
+	if got := s.ResolveChannel(LogCatVoice, "legacy-modlog"); got != "voice-ch" {
+		t.Fatalf("per_category voice = %q, want voice-ch", got)
+	}
+	// Moderation without category channel falls back to legacy modlog.
+	if got := s.ResolveChannel(LogCatModeration, "legacy-modlog"); got != "legacy-modlog" {
+		t.Fatalf("per_category moderation fallback = %q, want legacy-modlog", got)
+	}
+	// Unconfigured non-moderation category returns "".
+	if got := s.ResolveChannel(LogCatTyping, "legacy-modlog"); got != "" {
+		t.Fatalf("per_category typing = %q, want empty", got)
+	}
+
+	// Clear single channel and verify invalid input guards.
+	if err := repo.SetSingleChannel(ctx, "guild-1", ""); err != nil {
+		t.Fatalf("SetSingleChannel clear failed: %v", err)
+	}
+	if err := repo.SetCategoryEnabled(ctx, "guild-1", "bad", true); err == nil {
+		t.Fatal("expected error for invalid category")
+	}
+	if err := repo.SetEventEnabled(ctx, "guild-1", "bad", true); err == nil {
+		t.Fatal("expected error for invalid event")
+	}
+	if err := repo.SetRoutingMode(ctx, "guild-1", "invalid"); err == nil {
+		t.Fatal("expected error for invalid routing mode")
+	}
+}
+
+func TestTimedBanRepoCRUDAndListExpired(t *testing.T) {
+	db := setupTestDB(t)
+	repo := NewTimedBanRepo(db)
+	ctx := context.Background()
+
+	// Missing record.
+	if _, found, err := repo.Get(ctx, "g1", "u1"); err != nil || found {
+		t.Fatalf("expected missing timed ban, got found=%v err=%v", found, err)
+	}
+
+	now := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
+
+	ban1 := TimedBan{
+		GuildID:     "g1",
+		UserID:      "u1",
+		ModeratorID: "mod1",
+		Reason:      "first reason",
+		ExpiresAt:   now.Add(-5 * time.Minute),
+		CreatedAt:   now.Add(-24 * time.Hour),
+	}
+	ban2 := TimedBan{
+		GuildID:     "g2",
+		UserID:      "u2",
+		ModeratorID: "mod2",
+		Reason:      "boundary expiry",
+		ExpiresAt:   now,
+		CreatedAt:   now.Add(-1 * time.Hour),
+	}
+	banFuture := TimedBan{
+		GuildID:     "g1",
+		UserID:      "u3",
+		ModeratorID: "mod1",
+		Reason:      "still active",
+		ExpiresAt:   now.Add(10 * time.Minute),
+		CreatedAt:   now,
+	}
+
+	for _, b := range []TimedBan{ban2, banFuture, ban1} {
+		if err := repo.Upsert(ctx, b); err != nil {
+			t.Fatalf("Upsert %+v failed: %v", b, err)
+		}
+	}
+
+	// Upsert overwrite for (g1, u1).
+	ban1Updated := ban1
+	ban1Updated.Reason = "updated reason"
+	ban1Updated.ModeratorID = "mod9"
+	if err := repo.Upsert(ctx, ban1Updated); err != nil {
+		t.Fatalf("Upsert overwrite failed: %v", err)
+	}
+
+	got, found, err := repo.Get(ctx, "g1", "u1")
+	if err != nil || !found {
+		t.Fatalf("Get (g1, u1) failed: found=%v err=%v", found, err)
+	}
+	if got.Reason != "updated reason" || got.ModeratorID != "mod9" || !got.ExpiresAt.Equal(ban1.ExpiresAt) || !got.CreatedAt.Equal(ban1.CreatedAt) {
+		t.Fatalf("unexpected Get result: %+v", got)
+	}
+
+	// ListExpired at now returns ban1Updated then ban2, excluding banFuture.
+	expired, err := repo.ListExpired(ctx, now)
+	if err != nil {
+		t.Fatalf("ListExpired failed: %v", err)
+	}
+	if len(expired) != 2 {
+		t.Fatalf("expected 2 expired bans, got %d: %+v", len(expired), expired)
+	}
+	if expired[0].GuildID != "g1" || expired[0].UserID != "u1" || expired[0].Reason != "updated reason" {
+		t.Fatalf("unexpected expired[0]: %+v", expired[0])
+	}
+	if expired[1].GuildID != "g2" || expired[1].UserID != "u2" {
+		t.Fatalf("unexpected expired[1]: %+v", expired[1])
+	}
+
+	// Delete ban1 and verify idempotent second delete.
+	if err := repo.Delete(ctx, "g1", "u1"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if err := repo.Delete(ctx, "g1", "u1"); err != nil {
+		t.Fatalf("second Delete failed: %v", err)
+	}
+	if _, found, err := repo.Get(ctx, "g1", "u1"); err != nil || found {
+		t.Fatalf("expected deleted ban to be absent, found=%v err=%v", found, err)
 	}
 }

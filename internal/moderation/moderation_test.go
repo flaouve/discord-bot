@@ -2,9 +2,12 @@ package moderation_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +34,11 @@ type recordedBan struct {
 	deleteMessageDays int
 }
 
+type recordedUnban struct {
+	guildID string
+	userID  string
+}
+
 type recordedKick struct {
 	guildID string
 	userID  string
@@ -44,12 +52,18 @@ type recordedTimeout struct {
 }
 
 type fakeClient struct {
-	botUserID string
-	responses []recordedResponse
-	embeds    []recordedEmbed
-	bans      []recordedBan
-	kicks     []recordedKick
-	timeouts  []recordedTimeout
+	mu             sync.Mutex
+	botUserID      string
+	responses      []recordedResponse
+	embeds         []recordedEmbed
+	bans           []recordedBan
+	unbans         []recordedUnban
+	kicks          []recordedKick
+	timeouts       []recordedTimeout
+	banErr         error
+	unbanErr       error
+	unbanErrByUser map[string]error
+	timeoutErr     error
 }
 
 func (f *fakeClient) BotUserID() string {
@@ -60,12 +74,28 @@ func (f *fakeClient) GuildName(string) string {
 	return "Test Guild"
 }
 
+func (f *fakeClient) ChannelName(string) string {
+	return ""
+}
+
+func (f *fakeClient) RoleName(string, string) string {
+	return ""
+}
+
 func (f *fakeClient) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.responses = append(f.responses, recordedResponse{interaction: i, resp: resp})
 	return nil
 }
 
+func (f *fakeClient) ChannelMessageSend(string, string) (*discordgo.Message, error) {
+	return &discordgo.Message{}, nil
+}
+
 func (f *fakeClient) ChannelMessageSendEmbed(channelID string, embed *discordgo.MessageEmbed) (*discordgo.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.embeds = append(f.embeds, recordedEmbed{channelID: channelID, embed: embed})
 	return &discordgo.Message{}, nil
 }
@@ -75,6 +105,11 @@ func (f *fakeClient) ChannelMessageSendComplex(string, *discordgo.MessageSend) (
 }
 
 func (f *fakeClient) GuildBanCreateWithReason(guildID, userID, reason string, deleteMessageDays int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.banErr != nil {
+		return f.banErr
+	}
 	f.bans = append(f.bans, recordedBan{
 		guildID:           guildID,
 		userID:            userID,
@@ -84,7 +119,27 @@ func (f *fakeClient) GuildBanCreateWithReason(guildID, userID, reason string, de
 	return nil
 }
 
+func (f *fakeClient) GuildBanDelete(guildID, userID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unbanErrByUser != nil {
+		if err, ok := f.unbanErrByUser[userID]; ok && err != nil {
+			return err
+		}
+	}
+	if f.unbanErr != nil {
+		return f.unbanErr
+	}
+	f.unbans = append(f.unbans, recordedUnban{
+		guildID: guildID,
+		userID:  userID,
+	})
+	return nil
+}
+
 func (f *fakeClient) GuildMemberDeleteWithReason(guildID, userID, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.kicks = append(f.kicks, recordedKick{
 		guildID: guildID,
 		userID:  userID,
@@ -94,6 +149,11 @@ func (f *fakeClient) GuildMemberDeleteWithReason(guildID, userID, reason string)
 }
 
 func (f *fakeClient) GuildMemberTimeout(guildID, userID string, until *time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.timeoutErr != nil {
+		return f.timeoutErr
+	}
 	f.timeouts = append(f.timeouts, recordedTimeout{
 		guildID: guildID,
 		userID:  userID,
@@ -116,6 +176,45 @@ func (f *fakeClient) MemberHasRole(string, string, string) (bool, error) {
 
 func (f *fakeClient) GuildMemberNickname(string, string, string) error {
 	return nil
+}
+
+func (f *fakeClient) unbanCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.unbans)
+}
+
+type fakeAuditLogger struct {
+	mu      sync.Mutex
+	entries []bot.ModAuditEntry
+	marked  []string
+	cleared []string
+}
+
+func (a *fakeAuditLogger) LogModeration(_ context.Context, _ bot.DiscordClient, entry bot.ModAuditEntry) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.entries = append(a.entries, entry)
+}
+
+func (a *fakeAuditLogger) MarkModAction(guildID, userID, action string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.marked = append(a.marked, guildID+":"+userID+":"+action)
+}
+
+func (a *fakeAuditLogger) ClearModAction(guildID, userID, action string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cleared = append(a.cleared, guildID+":"+userID+":"+action)
+}
+
+func (a *fakeAuditLogger) snapshotEntries() []bot.ModAuditEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]bot.ModAuditEntry, len(a.entries))
+	copy(out, a.entries)
+	return out
 }
 
 func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *store.WarningRepo, *fakeClient) {
@@ -142,6 +241,34 @@ func setupTestEnv(t *testing.T) (*bot.Router, *store.GuildRepo, *store.WarningRe
 	moderation.Register(router, guilds, warnings, rules)
 
 	return router, guilds, warnings, &fakeClient{botUserID: "bot-1"}
+}
+
+func setupTestEnvWithDeps(t *testing.T) (*bot.Router, *store.GuildRepo, *store.WarningRepo, *store.TimedBanRepo, *fakeAuditLogger, *moderation.Service, *fakeClient) {
+	t.Helper()
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+	if err := store.Migrate(context.Background(), db); err != nil {
+		t.Fatalf("store.Migrate failed: %v", err)
+	}
+
+	guilds := store.NewGuildRepo(db)
+	warnings := store.NewWarningRepo(db)
+	rules := store.NewRuleRepo(db)
+	timedBans := store.NewTimedBanRepo(db)
+	if _, err := rules.Set(context.Background(), "guild-1", 1, "No spam"); err != nil {
+		t.Fatalf("seed rule failed: %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := bot.NewRouter(logger)
+	audit := &fakeAuditLogger{}
+	svc := moderation.RegisterWithDeps(router, guilds, warnings, rules, timedBans, audit, logger)
+
+	return router, guilds, warnings, timedBans, audit, svc, &fakeClient{botUserID: "bot-1"}
 }
 
 func newSlashInteraction(guildID, invokerID, cmdName string, perms int64, opts ...*discordgo.ApplicationCommandInteractionDataOption) *discordgo.InteractionCreate {
@@ -469,4 +596,440 @@ func TestModerationRejectsMissingOrUnknownRule(t *testing.T) {
 	if len(saved) != 0 {
 		t.Fatalf("expected 0 warnings when rule_number is missing, got %d", len(saved))
 	}
+}
+
+
+func TestParseAndFormatDuration(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want time.Duration
+		fmt  string
+	}{
+		{"4d", 4 * 24 * time.Hour, "4d"},
+		{"5h", 5 * time.Hour, "5h"},
+		{"30m", 30 * time.Minute, "30m"},
+		{"45s", 45 * time.Second, "45s"},
+		{"1w2d", 9 * 24 * time.Hour, "1w2d"},
+		{"2h15m", 2*time.Hour + 15*time.Minute, "2h15m"},
+		{" 1W2D3H4M5S ", 9*24*time.Hour + 3*time.Hour + 4*time.Minute + 5*time.Second, "1w2d3h4m5s"},
+	}
+
+	for _, tc := range valid {
+		got, err := moderation.ParseDuration(tc.raw)
+		if err != nil {
+			t.Fatalf("ParseDuration(%q) returned unexpected error: %v", tc.raw, err)
+		}
+		if got != tc.want {
+			t.Fatalf("ParseDuration(%q) = %v, want %v", tc.raw, got, tc.want)
+		}
+		if formatted := moderation.FormatDuration(got); formatted != tc.fmt {
+			t.Fatalf("FormatDuration(%v) = %q, want %q", got, formatted, tc.fmt)
+		}
+	}
+
+	if got := moderation.FormatDuration(0); got != "0s" {
+		t.Fatalf("FormatDuration(0) = %q, want %q", got, "0s")
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"0s",
+		"0w0d",
+		"-5m",
+		"+5m",
+		"10x",
+		"abc",
+		"1d-2h",
+		"1d 2h",
+		"1.5h",
+		"5",
+		"d",
+		"99999999w",
+		"10000000000000000000s",
+	}
+	for _, raw := range invalid {
+		if got, err := moderation.ParseDuration(raw); err == nil {
+			t.Fatalf("ParseDuration(%q) unexpectedly succeeded with %v", raw, got)
+		}
+	}
+}
+
+func TestTimeoutSupportsDaysAndWeeksUpTo28Days(t *testing.T) {
+	router, _, _, client := setupTestEnv(t)
+	ctx := context.Background()
+
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "timeout", discordgo.PermissionModerateMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "4d"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+	))
+	assertEphemeralResponse(t, client, 0, "4d")
+
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "timeout", discordgo.PermissionModerateMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "4w"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+	))
+	assertEphemeralResponse(t, client, 1, "4w")
+
+	// Exceeding 28 days must be rejected before calling Discord.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "timeout", discordgo.PermissionModerateMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "29d"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+	))
+	assertEphemeralResponse(t, client, 2, "28 days")
+
+	if len(client.timeouts) != 2 {
+		t.Fatalf("expected 2 valid timeouts, got %d", len(client.timeouts))
+	}
+}
+
+func TestTimedBanPersistsAndAutoExpires(t *testing.T) {
+	router, _, _, timedBans, audit, svc, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	before := time.Now().UTC()
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "reason", Type: discordgo.ApplicationCommandOptionString, Value: "cooldown"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "4d"},
+	))
+	assertEphemeralResponse(t, client, 0, "4d")
+
+	if len(client.bans) != 1 {
+		t.Fatalf("expected 1 ban call, got %d", len(client.bans))
+	}
+	if len(audit.marked) != 1 || audit.marked[0] != "guild-1:target-1:ban" {
+		t.Fatalf("expected MarkModAction for ban, got %+v", audit.marked)
+	}
+	entries := audit.snapshotEntries()
+	if len(entries) != 1 || entries[0].EventType != string(store.LogEventModBan) || !strings.Contains(entries[0].Details, "4d") {
+		t.Fatalf("unexpected audit entries after timed ban: %+v", entries)
+	}
+
+	tb, found, err := timedBans.Get(ctx, "guild-1", "target-1")
+	if err != nil {
+		t.Fatalf("timedBans.Get failed: %v", err)
+	}
+	if !found {
+		t.Fatal("expected timed ban row to be persisted")
+	}
+	if diff := tb.ExpiresAt.Sub(before); diff < 4*24*time.Hour-5*time.Second || diff > 4*24*time.Hour+5*time.Second {
+		t.Fatalf("expected ExpiresAt ~4d from now, got %v", diff)
+	}
+
+	// Not expired after 3 days.
+	n, err := svc.ProcessExpiredBans(ctx, client, before.Add(3*24*time.Hour))
+	if err != nil || n != 0 {
+		t.Fatalf("expected 0 expired bans after 3d, got n=%d err=%v", n, err)
+	}
+	if client.unbanCount() != 0 {
+		t.Fatalf("expected 0 unbans before expiry, got %d", client.unbanCount())
+	}
+
+	// Expired after 4 days + 1 minute.
+	n, err = svc.ProcessExpiredBans(ctx, client, before.Add(4*24*time.Hour+time.Minute))
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 expired ban processed, got n=%d err=%v", n, err)
+	}
+	if client.unbanCount() != 1 {
+		t.Fatalf("expected 1 unban call, got %d", client.unbanCount())
+	}
+	if len(audit.marked) != 2 || audit.marked[1] != "guild-1:target-1:unban" {
+		t.Fatalf("expected MarkModAction for unban on expiry, got %+v", audit.marked)
+	}
+
+	_, found, err = timedBans.Get(ctx, "guild-1", "target-1")
+	if err != nil || found {
+		t.Fatalf("expected timed ban row deleted after expiry, found=%v err=%v", found, err)
+	}
+
+	entries = audit.snapshotEntries()
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 audit entries (ban + unban), got %d", len(entries))
+	}
+	unbanEntry := entries[1]
+	if unbanEntry.EventType != string(store.LogEventModUnban) || unbanEntry.ModeratorID != "bot-1" || !strings.Contains(unbanEntry.Reason, "Timed ban expired") {
+		t.Fatalf("unexpected expiry unban audit entry: %+v", unbanEntry)
+	}
+}
+
+func TestPermanentBanClearsStaleTimedBan(t *testing.T) {
+	router, _, _, timedBans, _, _, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "5h"},
+	))
+	if _, found, _ := timedBans.Get(ctx, "guild-1", "target-1"); !found {
+		t.Fatal("expected timed ban row before permanent ban")
+	}
+
+	// Permanent ban (no duration) must clear the stale timed ban record.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+	))
+	assertEphemeralResponse(t, client, 1, "banned")
+
+	if _, found, err := timedBans.Get(ctx, "guild-1", "target-1"); err != nil || found {
+		t.Fatalf("expected stale timed ban cleared after permanent ban, found=%v err=%v", found, err)
+	}
+}
+
+func TestBanFailureClearsModActionAndRequiresTimedBanRepo(t *testing.T) {
+	// REST failure clears MarkModAction and does not persist TimedBan.
+	router, _, _, timedBans, audit, _, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+	client.banErr = errors.New("discord unavailable")
+
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "4d"},
+	))
+	assertEphemeralResponse(t, client, 0, "failed to ban user")
+
+	if len(audit.marked) != 1 || len(audit.cleared) != 1 || audit.cleared[0] != "guild-1:target-1:ban" {
+		t.Fatalf("expected MarkModAction + ClearModAction on ban REST error, marked=%+v cleared=%+v", audit.marked, audit.cleared)
+	}
+	if _, found, _ := timedBans.Get(ctx, "guild-1", "target-1"); found {
+		t.Fatal("expected no timed ban row when REST ban fails")
+	}
+	if len(audit.snapshotEntries()) != 0 {
+		t.Fatalf("expected 0 audit entries on failed ban, got %d", len(audit.snapshotEntries()))
+	}
+
+	// Legacy Register (timedBans == nil) rejects timed ban BEFORE calling Discord REST API.
+	legacyRouter, _, _, legacyClient := setupTestEnv(t)
+	legacyRouter.HandleInteraction(ctx, legacyClient, newSlashInteraction("guild-1", "mod-1", "ban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "rule_number", Type: discordgo.ApplicationCommandOptionInteger, Value: float64(1)},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "duration", Type: discordgo.ApplicationCommandOptionString, Value: "4d"},
+	))
+	assertEphemeralResponse(t, legacyClient, 0, "timed bans repository")
+	if len(legacyClient.bans) != 0 {
+		t.Fatalf("expected 0 ban REST calls when timedBans is nil, got %d", len(legacyClient.bans))
+	}
+}
+
+func TestUnbanCommandSuccessAndPermissionAndUnknownBan(t *testing.T) {
+	router, _, _, timedBans, audit, _, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	// Seed a timed ban for a user who is NOT in the guild.
+	if err := timedBans.Upsert(ctx, store.TimedBan{
+		GuildID:     "guild-1",
+		UserID:      "non-member-1",
+		ModeratorID: "mod-1",
+		Reason:      "Rule #1: No spam",
+		ExpiresAt:   time.Now().UTC().Add(4 * 24 * time.Hour),
+	}); err != nil {
+		t.Fatalf("timedBans.Upsert failed: %v", err)
+	}
+
+	// Permission denied without BanMembers.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "user-1", "unban", 0,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "non-member-1"},
+	))
+	assertEphemeralResponse(t, client, 0, "permission")
+	if client.unbanCount() != 0 {
+		t.Fatalf("expected 0 unbans on unauthorized invoker, got %d", client.unbanCount())
+	}
+
+	// Authorized /unban succeeds and clears timed ban + logs mod_unban.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "unban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "non-member-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "reason", Type: discordgo.ApplicationCommandOptionString, Value: "appealed"},
+	))
+	assertEphemeralResponse(t, client, 1, "unbanned <@non-member-1>")
+
+	if client.unbanCount() != 1 || client.unbans[0].userID != "non-member-1" {
+		t.Fatalf("unexpected unban calls: %+v", client.unbans)
+	}
+	if _, found, err := timedBans.Get(ctx, "guild-1", "non-member-1"); err != nil || found {
+		t.Fatalf("expected timed ban row deleted on unban, found=%v err=%v", found, err)
+	}
+	if len(audit.marked) != 1 || audit.marked[0] != "guild-1:non-member-1:unban" {
+		t.Fatalf("expected MarkModAction for unban, got %+v", audit.marked)
+	}
+	entries := audit.snapshotEntries()
+	if len(entries) != 1 || entries[0].EventType != string(store.LogEventModUnban) || entries[0].Reason != "appealed" {
+		t.Fatalf("unexpected audit entries after unban: %+v", entries)
+	}
+
+	// 404 / ErrCodeUnknownBan clears MarkModAction, deletes stale timed_bans, replies cleanly, and does NOT log mod_unban.
+	if err := timedBans.Upsert(ctx, store.TimedBan{
+		GuildID:     "guild-1",
+		UserID:      "target-404",
+		ModeratorID: "mod-1",
+		Reason:      "stale",
+		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("timedBans.Upsert failed: %v", err)
+	}
+	client.unbanErr = &discordgo.RESTError{
+		Response: &http.Response{StatusCode: http.StatusNotFound},
+		Message:  &discordgo.APIErrorMessage{Code: discordgo.ErrCodeUnknownBan, Message: "Unknown Ban"},
+	}
+
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "unban", discordgo.PermissionBanMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-404"},
+	))
+	assertEphemeralResponse(t, client, 2, "not currently banned")
+
+	if len(audit.cleared) != 1 || audit.cleared[0] != "guild-1:target-404:unban" {
+		t.Fatalf("expected ClearModAction on unknown ban, got %+v", audit.cleared)
+	}
+	if _, found, err := timedBans.Get(ctx, "guild-1", "target-404"); err != nil || found {
+		t.Fatalf("expected stale timed ban cleared on 404, found=%v err=%v", found, err)
+	}
+	if len(audit.snapshotEntries()) != 1 {
+		t.Fatalf("expected no additional mod_unban audit entry on 404, got %d", len(audit.snapshotEntries()))
+	}
+}
+
+func TestProcessExpiredBansHandlesUnknownBanAndTransientError(t *testing.T) {
+	_, _, _, timedBans, audit, svc, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	now := time.Now().UTC()
+	for _, uid := range []string{"u-gone", "u-err"} {
+		if err := timedBans.Upsert(ctx, store.TimedBan{
+			GuildID:     "guild-1",
+			UserID:      uid,
+			ModeratorID: "mod-1",
+			Reason:      "test",
+			ExpiresAt:   now.Add(-time.Minute),
+			CreatedAt:   now.Add(-time.Hour),
+		}); err != nil {
+			t.Fatalf("Upsert(%s) failed: %v", uid, err)
+		}
+	}
+
+	client.unbanErrByUser = map[string]error{
+		"u-gone": &discordgo.RESTError{
+			Response: &http.Response{StatusCode: http.StatusNotFound},
+			Message:  &discordgo.APIErrorMessage{Code: discordgo.ErrCodeUnknownBan, Message: "Unknown Ban"},
+		},
+		"u-err": errors.New("temporary 503"),
+	}
+
+	n, err := svc.ProcessExpiredBans(ctx, client, now)
+	if err != nil {
+		t.Fatalf("ProcessExpiredBans failed: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0 unbans logged, got %d", n)
+	}
+
+	if _, found, _ := timedBans.Get(ctx, "guild-1", "u-gone"); found {
+		t.Fatal("expected u-gone timed ban row deleted on 404")
+	}
+	if _, found, _ := timedBans.Get(ctx, "guild-1", "u-err"); !found {
+		t.Fatal("expected u-err timed ban row retained for retry on transient error")
+	}
+	if len(audit.cleared) != 2 {
+		t.Fatalf("expected ClearModAction for both u-gone and u-err, got %+v", audit.cleared)
+	}
+	if len(audit.snapshotEntries()) != 0 {
+		t.Fatalf("expected 0 mod_unban logs for 404 and transient error, got %d", len(audit.snapshotEntries()))
+	}
+}
+
+func TestUntimeoutCommand(t *testing.T) {
+	router, _, _, _, audit, _, client := setupTestEnvWithDeps(t)
+	ctx := context.Background()
+
+	// Permission denied without ModerateMembers.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "user-1", "untimeout", 0,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+	))
+	assertEphemeralResponse(t, client, 0, "permission")
+	if len(client.timeouts) != 0 {
+		t.Fatalf("expected 0 timeout calls on unauthorized invoker, got %d", len(client.timeouts))
+	}
+
+	// Authorized /untimeout sets until=nil and logs mod_untimeout.
+	router.HandleInteraction(ctx, client, newSlashInteraction("guild-1", "mod-1", "untimeout", discordgo.PermissionModerateMembers,
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "user", Type: discordgo.ApplicationCommandOptionUser, Value: "target-1"},
+		&discordgo.ApplicationCommandInteractionDataOption{Name: "reason", Type: discordgo.ApplicationCommandOptionString, Value: "mistake"},
+	))
+	assertEphemeralResponse(t, client, 1, "removed timeout")
+
+	if len(client.timeouts) != 1 || client.timeouts[0].userID != "target-1" || client.timeouts[0].until != nil {
+		t.Fatalf("expected GuildMemberTimeout with nil until, got %+v", client.timeouts)
+	}
+	entries := audit.snapshotEntries()
+	if len(entries) != 1 || entries[0].EventType != string(store.LogEventModUntimeout) || entries[0].Reason != "mistake" {
+		t.Fatalf("unexpected audit entries after untimeout: %+v", entries)
+	}
+}
+
+func TestBanExpiryWorkerStopsCleanly(t *testing.T) {
+	_, _, _, timedBans, _, svc, client := setupTestEnvWithDeps(t)
+
+	now := time.Now().UTC()
+	if err := timedBans.Upsert(context.Background(), store.TimedBan{
+		GuildID:     "guild-1",
+		UserID:      "worker-target",
+		ModeratorID: "mod-1",
+		Reason:      "expired",
+		ExpiresAt:   now.Add(-time.Second),
+		CreatedAt:   now.Add(-time.Hour),
+	}); err != nil {
+		t.Fatalf("Upsert failed: %v", err)
+	}
+
+	workerCtx, cancel := context.WithCancel(context.Background())
+	done := svc.StartBanExpiryWorker(workerCtx, client, 20*time.Millisecond)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if client.unbanCount() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if client.unbanCount() != 1 {
+		cancel()
+		<-done
+		t.Fatalf("expected worker immediate sweep to unban expired ban, got %d unbans", client.unbanCount())
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartBanExpiryWorker did not close done channel after context cancellation")
+	}
+}
+
+func TestNoMuteCommandRegistered(t *testing.T) {
+	checkRouter := func(name string, router *bot.Router) {
+		t.Helper()
+		seen := make(map[string]bool)
+		for _, cmd := range router.Commands() {
+			seen[cmd.Name] = true
+		}
+		if seen["mute"] {
+			t.Fatalf("%s: /mute command MUST NOT be registered", name)
+		}
+		for _, required := range []string{"ban", "unban", "kick", "timeout", "untimeout", "warn", "warnings", "modlog"} {
+			if !seen[required] {
+				t.Fatalf("%s: expected /%s command to be registered", name, required)
+			}
+		}
+	}
+
+	legacyRouter, _, _, _ := setupTestEnv(t)
+	checkRouter("Register", legacyRouter)
+
+	depsRouter, _, _, _, _, _, _ := setupTestEnvWithDeps(t)
+	checkRouter("RegisterWithDeps", depsRouter)
 }

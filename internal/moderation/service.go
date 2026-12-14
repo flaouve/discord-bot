@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -20,37 +21,68 @@ const (
 )
 
 var (
-	errInvalidDuration = errors.New("duration must be positive and at most 28 days (e.g. 10m, 2h, 24h)")
+	errInvalidDuration = errors.New("duration must be positive and at most 28 days (e.g. 10m, 2h, 4d)")
 	errSelfOrBotTarget = errors.New("you cannot target yourself or the bot")
 	errMissingTarget   = errors.New("target user is required")
 )
 
 // Service implements moderation actions, validation, warning persistence, and audit logging.
 type Service struct {
-	guilds   *store.GuildRepo
-	warnings *store.WarningRepo
-	rules    *store.RuleRepo
-	logger   *slog.Logger
+	guilds    *store.GuildRepo
+	warnings  *store.WarningRepo
+	rules     *store.RuleRepo
+	timedBans *store.TimedBanRepo
+	audit     bot.ModAuditLogger
+	logger    *slog.Logger
 }
 
 // NewService creates a moderation Service using the given repositories and logger.
 func NewService(guilds *store.GuildRepo, warnings *store.WarningRepo, rules *store.RuleRepo, logger *slog.Logger) *Service {
+	return NewServiceWithDeps(guilds, warnings, rules, nil, nil, logger)
+}
+
+// NewServiceWithDeps creates a moderation Service with optional timed-ban persistence and audit logger.
+func NewServiceWithDeps(
+	guilds *store.GuildRepo,
+	warnings *store.WarningRepo,
+	rules *store.RuleRepo,
+	timedBans *store.TimedBanRepo,
+	audit bot.ModAuditLogger,
+	logger *slog.Logger,
+) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Service{
-		guilds:   guilds,
-		warnings: warnings,
-		rules:    rules,
-		logger:   logger,
+		guilds:    guilds,
+		warnings:  warnings,
+		rules:     rules,
+		timedBans: timedBans,
+		audit:     audit,
+		logger:    logger,
 	}
 }
 
-// Ban bans targetID from guildID, logs to the modlog channel if configured, and returns a user-facing message.
-func (s *Service) Ban(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID string, ruleNumber int, reason string, deleteDays int) (string, error) {
+// Ban bans targetID from guildID (permanently when durationStr is empty, or temporarily otherwise),
+// logs the action, and returns a user-facing message.
+func (s *Service) Ban(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID string, ruleNumber int, reason string, deleteDays int, durationStr string) (string, error) {
 	if err := validateTarget(client, modID, targetID); err != nil {
 		return "", err
 	}
+
+	trimmedDuration := strings.TrimSpace(durationStr)
+	var banDuration time.Duration
+	if trimmedDuration != "" {
+		parsed, err := ParseDuration(trimmedDuration)
+		if err != nil {
+			return "", err
+		}
+		if s.timedBans == nil {
+			return "", errors.New("timed bans repository is not configured")
+		}
+		banDuration = parsed
+	}
+
 	fullReason, err := s.resolveRuleReason(ctx, guildID, ruleNumber, reason)
 	if err != nil {
 		return "", err
@@ -59,12 +91,118 @@ func (s *Service) Ban(ctx context.Context, client bot.DiscordClient, guildID, mo
 		deleteDays = 0
 	}
 
+	if client == nil {
+		return "", errors.New("discord client is not configured")
+	}
+	if s.audit != nil {
+		s.audit.MarkModAction(guildID, targetID, "ban")
+	}
 	if err := client.GuildBanCreateWithReason(guildID, targetID, fullReason, deleteDays); err != nil {
+		if s.audit != nil {
+			s.audit.ClearModAction(guildID, targetID, "ban")
+		}
 		return "", fmt.Errorf("failed to ban user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Ban", targetID, modID, fullReason, "")
-	return fmt.Sprintf("Banned <@%s>. Reason: %s", targetID, fullReason), nil
+	if trimmedDuration == "" {
+		if s.timedBans != nil {
+			if err := s.timedBans.Delete(ctx, guildID, targetID); err != nil {
+				s.logger.Warn("failed to clear stale timed ban after permanent ban", "guild_id", guildID, "user_id", targetID, "error", err)
+			}
+		}
+		s.emitAudit(ctx, client, bot.ModAuditEntry{
+			GuildID:     guildID,
+			EventType:   string(store.LogEventModBan),
+			Action:      "Ban",
+			TargetID:    targetID,
+			ModeratorID: modID,
+			Reason:      fullReason,
+		})
+		return fmt.Sprintf("Banned <@%s>. Reason: %s", targetID, fullReason), nil
+	}
+
+	now := time.Now().UTC()
+	expiresAt := now.Add(banDuration)
+	formattedDuration := FormatDuration(banDuration)
+	details := fmt.Sprintf("Duration: %s (expires %s)", formattedDuration, expiresAt.Format(time.RFC3339))
+
+	if err := s.timedBans.Upsert(ctx, store.TimedBan{
+		GuildID:     guildID,
+		UserID:      targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+		ExpiresAt:   expiresAt,
+		CreatedAt:   now,
+	}); err != nil {
+		s.logger.Error("failed to persist timed ban", "guild_id", guildID, "user_id", targetID, "error", err)
+		s.emitAudit(ctx, client, bot.ModAuditEntry{
+			GuildID:     guildID,
+			EventType:   string(store.LogEventModBan),
+			Action:      "Ban",
+			TargetID:    targetID,
+			ModeratorID: modID,
+			Reason:      fullReason,
+			Details:     details,
+		})
+		return "", fmt.Errorf("banned <@%s>, but failed to save timed ban expiry: %w", targetID, err)
+	}
+
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModBan),
+		Action:      "Ban",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+		Details:     details,
+	})
+	return fmt.Sprintf("Banned <@%s> for %s (expires <t:%d:R>). Reason: %s", targetID, formattedDuration, expiresAt.Unix(), fullReason), nil
+}
+
+// Unban lifts an existing ban on targetID in guildID, removes any pending timed ban record,
+// logs the action, and returns a user-facing message.
+func (s *Service) Unban(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, reason string) (string, error) {
+	if err := validateTarget(client, modID, targetID); err != nil {
+		return "", err
+	}
+	fullReason := normalizeReason(reason)
+	if client == nil {
+		return "", errors.New("discord client is not configured")
+	}
+
+	if s.audit != nil {
+		s.audit.MarkModAction(guildID, targetID, "unban")
+	}
+	if err := client.GuildBanDelete(guildID, targetID); err != nil {
+		if s.audit != nil {
+			s.audit.ClearModAction(guildID, targetID, "unban")
+		}
+		if isUnknownBanError(err) {
+			if s.timedBans != nil {
+				if delErr := s.timedBans.Delete(ctx, guildID, targetID); delErr != nil {
+					s.logger.Warn("failed to clear stale timed ban on unknown ban", "guild_id", guildID, "user_id", targetID, "error", delErr)
+				}
+			}
+			return "", fmt.Errorf("User <@%s> is not currently banned.", targetID)
+		}
+		return "", fmt.Errorf("failed to unban user: %w", err)
+	}
+
+	if s.timedBans != nil {
+		if err := s.timedBans.Delete(ctx, guildID, targetID); err != nil {
+			s.logger.Warn("failed to delete timed ban record after unban", "guild_id", guildID, "user_id", targetID, "error", err)
+		}
+	}
+
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModUnban),
+		Action:      "Unban",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+	})
+	return fmt.Sprintf("Unbanned <@%s>. Reason: %s", targetID, fullReason), nil
 }
 
 // Kick kicks targetID from guildID, logs to the modlog channel if configured, and returns a user-facing message.
@@ -77,11 +215,21 @@ func (s *Service) Kick(ctx context.Context, client bot.DiscordClient, guildID, m
 		return "", err
 	}
 
+	if client == nil {
+		return "", errors.New("discord client is not configured")
+	}
 	if err := client.GuildMemberDeleteWithReason(guildID, targetID, fullReason); err != nil {
 		return "", fmt.Errorf("failed to kick user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Kick", targetID, modID, fullReason, "")
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModKick),
+		Action:      "Kick",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+	})
 	return fmt.Sprintf("Kicked <@%s>. Reason: %s", targetID, fullReason), nil
 }
 
@@ -99,13 +247,50 @@ func (s *Service) Timeout(ctx context.Context, client bot.DiscordClient, guildID
 		return "", err
 	}
 
+	if client == nil {
+		return "", errors.New("discord client is not configured")
+	}
 	until := time.Now().Add(d)
 	if err := client.GuildMemberTimeout(guildID, targetID, &until); err != nil {
 		return "", fmt.Errorf("failed to timeout user: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Timeout", targetID, modID, fullReason, d.String())
-	return fmt.Sprintf("Timed out <@%s> for %s. Reason: %s", targetID, d, fullReason), nil
+	formatted := FormatDuration(d)
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModTimeout),
+		Action:      "Timeout",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+		Details:     formatted,
+	})
+	return fmt.Sprintf("Timed out <@%s> for %s. Reason: %s", targetID, formatted, fullReason), nil
+}
+
+// Untimeout removes an active timeout from targetID in guildID, logs the action, and returns a user-facing message.
+func (s *Service) Untimeout(ctx context.Context, client bot.DiscordClient, guildID, modID, targetID, reason string) (string, error) {
+	if err := validateTarget(client, modID, targetID); err != nil {
+		return "", err
+	}
+	fullReason := normalizeReason(reason)
+	if client == nil {
+		return "", errors.New("discord client is not configured")
+	}
+
+	if err := client.GuildMemberTimeout(guildID, targetID, nil); err != nil {
+		return "", fmt.Errorf("failed to remove timeout: %w", err)
+	}
+
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModUntimeout),
+		Action:      "Untimeout",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+	})
+	return fmt.Sprintf("Removed timeout for <@%s>. Reason: %s", targetID, fullReason), nil
 }
 
 // Warn persists a warning for targetID, logs to the modlog channel if configured, and returns a user-facing message.
@@ -123,8 +308,114 @@ func (s *Service) Warn(ctx context.Context, client bot.DiscordClient, guildID, m
 		return "", fmt.Errorf("failed to record warning: %w", err)
 	}
 
-	s.logModAction(ctx, client, guildID, "Warn", targetID, modID, fullReason, fmt.Sprintf("#%d", id))
+	s.emitAudit(ctx, client, bot.ModAuditEntry{
+		GuildID:     guildID,
+		EventType:   string(store.LogEventModWarn),
+		Action:      "Warn",
+		TargetID:    targetID,
+		ModeratorID: modID,
+		Reason:      fullReason,
+		Details:     fmt.Sprintf("#%d", id),
+	})
 	return fmt.Sprintf("Warned <@%s> (Warning #%d). Reason: %s", targetID, id, fullReason), nil
+}
+
+// ProcessExpiredBans checks for timed bans that have expired at or before now, lifts them via client,
+// cleans up persisted rows, and logs unbans. Returns the count of expired bans unbanned.
+func (s *Service) ProcessExpiredBans(ctx context.Context, client bot.DiscordClient, now time.Time) (int, error) {
+	if s == nil || s.timedBans == nil {
+		return 0, errors.New("timed bans repository is not configured")
+	}
+	if client == nil {
+		return 0, errors.New("discord client is not configured")
+	}
+
+	expired, err := s.timedBans.ListExpired(ctx, now)
+	if err != nil {
+		return 0, err
+	}
+
+	processed := 0
+	for _, ban := range expired {
+		if ctx.Err() != nil {
+			return processed, ctx.Err()
+		}
+
+		if s.audit != nil {
+			s.audit.MarkModAction(ban.GuildID, ban.UserID, "unban")
+		}
+		err := client.GuildBanDelete(ban.GuildID, ban.UserID)
+		if err == nil || isUnknownBanError(err) {
+			if delErr := s.timedBans.Delete(ctx, ban.GuildID, ban.UserID); delErr != nil {
+				s.logger.Error("failed to delete expired timed ban", "guild_id", ban.GuildID, "user_id", ban.UserID, "error", delErr)
+			}
+			if err == nil {
+				modID := client.BotUserID()
+				if modID == "" {
+					modID = "system"
+				}
+				reason := fmt.Sprintf("Timed ban expired (original reason: %s)", ban.Reason)
+				s.emitAudit(ctx, client, bot.ModAuditEntry{
+					GuildID:     ban.GuildID,
+					EventType:   string(store.LogEventModUnban),
+					Action:      "Unban",
+					TargetID:    ban.UserID,
+					ModeratorID: modID,
+					Reason:      reason,
+					Details:     "Automatic timed ban expiry",
+				})
+				processed++
+			} else if s.audit != nil {
+				s.audit.ClearModAction(ban.GuildID, ban.UserID, "unban")
+			}
+			continue
+		}
+
+		if s.audit != nil {
+			s.audit.ClearModAction(ban.GuildID, ban.UserID, "unban")
+		}
+		s.logger.Warn("failed to unban expired timed ban, will retry", "guild_id", ban.GuildID, "user_id", ban.UserID, "error", err)
+	}
+
+	return processed, nil
+}
+
+// StartBanExpiryWorker runs an immediate expired-ban sweep and then polls every interval until ctx is canceled.
+// The returned channel is closed when the worker exits cleanly.
+func (s *Service) StartBanExpiryWorker(ctx context.Context, client bot.DiscordClient, interval time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+
+	go func() {
+		defer close(done)
+		if ctx.Err() != nil {
+			return
+		}
+
+		sweep := func(now time.Time) {
+			if _, err := s.ProcessExpiredBans(ctx, client, now); err != nil && ctx.Err() == nil {
+				s.logger.Warn("timed ban expiry sweep failed", "error", err)
+			}
+		}
+
+		sweep(time.Now().UTC())
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				sweep(now.UTC())
+			}
+		}
+	}()
+
+	return done
 }
 
 // ListWarnings formats up to the 10 most recent warnings for targetID in guildID.
@@ -164,6 +455,14 @@ func (s *Service) SetModlog(ctx context.Context, guildID, channelID string) (str
 		return "Modlog channel cleared.", nil
 	}
 	return fmt.Sprintf("Modlog channel set to <#%s>.", channelID), nil
+}
+
+func (s *Service) emitAudit(ctx context.Context, client bot.DiscordClient, entry bot.ModAuditEntry) {
+	if s.audit != nil {
+		s.audit.LogModeration(ctx, client, entry)
+		return
+	}
+	s.logModAction(ctx, client, entry.GuildID, entry.Action, entry.TargetID, entry.ModeratorID, entry.Reason, entry.Details)
 }
 
 func (s *Service) logModAction(ctx context.Context, client bot.DiscordClient, guildID, action, targetID, modID, reason, extra string) {
@@ -255,9 +554,26 @@ func normalizeReason(reason string) string {
 }
 
 func parseTimeoutDuration(raw string) (time.Duration, error) {
-	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	d, err := ParseDuration(raw)
 	if err != nil || d <= 0 || d > maxTimeoutDuration {
 		return 0, errInvalidDuration
 	}
 	return d, nil
+}
+
+func isUnknownBanError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var restErr *discordgo.RESTError
+	if !errors.As(err, &restErr) || restErr == nil {
+		return false
+	}
+	if restErr.Message != nil && restErr.Message.Code == discordgo.ErrCodeUnknownBan {
+		return true
+	}
+	if restErr.Response != nil && restErr.Response.StatusCode == http.StatusNotFound {
+		return true
+	}
+	return false
 }

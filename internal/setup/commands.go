@@ -7,10 +7,28 @@ import (
 	"alpha-bot/internal/store"
 )
 
-// Register registers /setup and /settings slash commands on the router.
+// Register registers /setup, /settings, and /embed slash commands on the router.
 func Register(r *bot.Router, guilds *store.GuildRepo, botName string) {
-	svc := NewService(guilds, botName)
+	RegisterWithLogs(r, guilds, nil, botName)
+}
+
+// RegisterWithLogs registers /setup, /settings (including logging configuration),
+// /embed, and the settings_log: interactive component handler on the router.
+func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRepo, botName string) *Service {
+	svc := NewServiceWithLogs(guilds, logs, botName)
+	if r == nil {
+		return svc
+	}
 	manageGuildPerm := int64(discordgo.PermissionManageGuild)
+
+	cats := store.AllCategories()
+	categoryChoices := make([]*discordgo.ApplicationCommandOptionChoice, 0, len(cats))
+	for _, cat := range cats {
+		categoryChoices = append(categoryChoices, &discordgo.ApplicationCommandOptionChoice{
+			Name:  store.CategoryLabel(cat),
+			Value: string(cat),
+		})
+	}
 
 	settingsOptions := []*discordgo.ApplicationCommandOption{
 		{
@@ -113,8 +131,106 @@ func Register(r *bot.Router, guilds *store.GuildRepo, botName string) {
 					},
 				},
 			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "logs",
+				Description: "Open the interactive event logging configuration dashboard",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "category",
+						Description: "Initial logging category to inspect",
+						Choices:     categoryChoices,
+					},
+				},
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "log_toggle",
+				Description: "Enable or disable a logging category or event type",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "enabled",
+						Description: "Whether logging should be enabled",
+						Required:    true,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "category",
+						Description: "Logging category to toggle",
+						Choices:     categoryChoices,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "event",
+						Description: "Specific event key (e.g. mod_ban, message_edit, member_avatar)",
+					},
+				},
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "log_channel",
+				Description: "Configure single or per-category event log destination channels",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "mode",
+						Description: "Channel routing mode",
+						Choices: []*discordgo.ApplicationCommandOptionChoice{
+							{Name: "Single channel (all logs)", Value: string(store.RoutingModeSingle)},
+							{Name: "Per-category channels", Value: string(store.RoutingModePerCategory)},
+						},
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "category",
+						Description: "Category whose channel to set or clear",
+						Choices:     categoryChoices,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionChannel,
+						Name:        "channel",
+						Description: "Destination text channel (omit to clear)",
+						ChannelTypes: []discordgo.ChannelType{
+							discordgo.ChannelTypeGuildText,
+						},
+					},
+				},
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionSubCommand,
+				Name:        "log_format",
+				Description: "Toggle embed vs plain-text log formatting globally, by category, or by event",
+				Options: []*discordgo.ApplicationCommandOption{
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "embed",
+						Description: "True for embed format, false for plain text",
+						Required:    true,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "category",
+						Description: "Category to override (omit for global format)",
+						Choices:     categoryChoices,
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionString,
+						Name:        "event",
+						Description: "Specific event key to override (e.g. mod_ban, typing_start)",
+					},
+					{
+						Type:        discordgo.ApplicationCommandOptionBoolean,
+						Name:        "reset",
+						Description: "Clear category/event override so it inherits its parent setting",
+					},
+				},
+			},
 		},
 	}, manageGuildPerm, svc.HandleSettings)
+
+	r.RegisterComponent(settingsLogPrefix, svc.HandleLogComponent)
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{
 		Name:                     "embed",
@@ -153,4 +269,6 @@ func Register(r *bot.Router, guilds *store.GuildRepo, botName string) {
 			},
 		},
 	}, manageGuildPerm, svc.SendAnnouncementEmbed)
+
+	return svc
 }

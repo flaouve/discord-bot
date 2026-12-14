@@ -18,11 +18,16 @@ type fakeClient struct {
 	responses []*discordgo.InteractionResponse
 }
 
-func (f *fakeClient) BotUserID() string       { return "bot-1" }
-func (f *fakeClient) GuildName(string) string { return "Test Server" }
+func (f *fakeClient) BotUserID() string               { return "bot-1" }
+func (f *fakeClient) GuildName(string) string         { return "Test Server" }
+func (f *fakeClient) ChannelName(string) string       { return "" }
+func (f *fakeClient) RoleName(string, string) string  { return "" }
 func (f *fakeClient) InteractionRespond(_ *discordgo.Interaction, r *discordgo.InteractionResponse) error {
 	f.responses = append(f.responses, r)
 	return nil
+}
+func (f *fakeClient) ChannelMessageSend(string, string) (*discordgo.Message, error) {
+	return &discordgo.Message{}, nil
 }
 func (f *fakeClient) ChannelMessageSendEmbed(string, *discordgo.MessageEmbed) (*discordgo.Message, error) {
 	return &discordgo.Message{}, nil
@@ -30,7 +35,8 @@ func (f *fakeClient) ChannelMessageSendEmbed(string, *discordgo.MessageEmbed) (*
 func (f *fakeClient) ChannelMessageSendComplex(string, *discordgo.MessageSend) (*discordgo.Message, error) {
 	return &discordgo.Message{}, nil
 }
-func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error  { return nil }
+func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error { return nil }
+func (f *fakeClient) GuildBanDelete(string, string) error                        { return nil }
 func (f *fakeClient) GuildMemberDeleteWithReason(string, string, string) error    { return nil }
 func (f *fakeClient) GuildMemberTimeout(string, string, *time.Time) error         { return nil }
 func (f *fakeClient) GuildMemberRoleAdd(string, string, string) error             { return nil }

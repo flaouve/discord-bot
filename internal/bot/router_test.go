@@ -16,9 +16,23 @@ type recordedResponse struct {
 	resp        *discordgo.InteractionResponse
 }
 
+type recordedMessage struct {
+	channelID string
+	content   string
+}
+
+type recordedUnban struct {
+	guildID string
+	userID  string
+}
+
 type fakeClient struct {
-	botUserID string
-	responses []recordedResponse
+	botUserID    string
+	channelNames map[string]string
+	roleNames    map[string]string
+	responses    []recordedResponse
+	messages     []recordedMessage
+	unbans       []recordedUnban
 }
 
 func (f *fakeClient) BotUserID() string {
@@ -29,9 +43,28 @@ func (f *fakeClient) GuildName(string) string {
 	return ""
 }
 
+func (f *fakeClient) ChannelName(channelID string) string {
+	if f.channelNames == nil {
+		return ""
+	}
+	return f.channelNames[channelID]
+}
+
+func (f *fakeClient) RoleName(guildID, roleID string) string {
+	if f.roleNames == nil {
+		return ""
+	}
+	return f.roleNames[guildID+":"+roleID]
+}
+
 func (f *fakeClient) InteractionRespond(i *discordgo.Interaction, resp *discordgo.InteractionResponse) error {
 	f.responses = append(f.responses, recordedResponse{interaction: i, resp: resp})
 	return nil
+}
+
+func (f *fakeClient) ChannelMessageSend(channelID, content string) (*discordgo.Message, error) {
+	f.messages = append(f.messages, recordedMessage{channelID: channelID, content: content})
+	return &discordgo.Message{}, nil
 }
 
 func (f *fakeClient) ChannelMessageSendEmbed(string, *discordgo.MessageEmbed) (*discordgo.Message, error) {
@@ -43,6 +76,11 @@ func (f *fakeClient) ChannelMessageSendComplex(string, *discordgo.MessageSend) (
 }
 
 func (f *fakeClient) GuildBanCreateWithReason(string, string, string, int) error {
+	return nil
+}
+
+func (f *fakeClient) GuildBanDelete(guildID, userID string) error {
+	f.unbans = append(f.unbans, recordedUnban{guildID: guildID, userID: userID})
 	return nil
 }
 
@@ -227,16 +265,59 @@ func TestSessionAdapterStateAndNilGuards(t *testing.T) {
 	if got := nilAdapter.GuildName("g-1"); got != "" {
 		t.Fatalf("expected empty GuildName on nil adapter, got %q", got)
 	}
+	if got := nilAdapter.ChannelName("ch-1"); got != "" {
+		t.Fatalf("expected empty ChannelName on nil adapter, got %q", got)
+	}
+	if got := nilAdapter.RoleName("g-1", "r-1"); got != "" {
+		t.Fatalf("expected empty RoleName on nil adapter, got %q", got)
+	}
 	if err := nilAdapter.InteractionRespond(&discordgo.Interaction{}, &discordgo.InteractionResponse{}); err == nil {
 		t.Fatal("expected error from InteractionRespond on nil adapter")
+	}
+	if _, err := nilAdapter.ChannelMessageSend("ch-1", "hello"); err == nil {
+		t.Fatal("expected error from ChannelMessageSend on nil adapter")
+	}
+	if err := nilAdapter.GuildBanDelete("g-1", "u-1"); err == nil {
+		t.Fatal("expected error from GuildBanDelete on nil adapter")
 	}
 	if _, err := nilAdapter.MemberHasRole("g-1", "u-1", "r-1"); err == nil {
 		t.Fatal("expected error from MemberHasRole on nil adapter")
 	}
 
+	nilSessionAdapter := bot.NewSessionAdapter(nil)
+	if got := nilSessionAdapter.ChannelName("ch-1"); got != "" {
+		t.Fatalf("expected empty ChannelName on nil session, got %q", got)
+	}
+	if got := nilSessionAdapter.RoleName("g-1", "r-1"); got != "" {
+		t.Fatalf("expected empty RoleName on nil session, got %q", got)
+	}
+	if _, err := nilSessionAdapter.ChannelMessageSend("ch-1", "hello"); err == nil {
+		t.Fatal("expected error from ChannelMessageSend on nil session")
+	}
+	if err := nilSessionAdapter.GuildBanDelete("g-1", "u-1"); err == nil {
+		t.Fatal("expected error from GuildBanDelete on nil session")
+	}
+
+	emptyStateAdapter := bot.NewSessionAdapter(&discordgo.Session{})
+	if got := emptyStateAdapter.ChannelName("ch-1"); got != "" {
+		t.Fatalf("expected empty ChannelName on nil state, got %q", got)
+	}
+	if got := emptyStateAdapter.RoleName("g-1", "r-1"); got != "" {
+		t.Fatalf("expected empty RoleName on nil state, got %q", got)
+	}
+
 	state := discordgo.NewState()
 	state.User = &discordgo.User{ID: "bot-99"}
-	if err := state.GuildAdd(&discordgo.Guild{ID: "guild-42", Name: "Alpha Server"}); err != nil {
+	if err := state.GuildAdd(&discordgo.Guild{
+		ID:   "guild-42",
+		Name: "Alpha Server",
+		Channels: []*discordgo.Channel{
+			{ID: "ch-42", GuildID: "guild-42", Name: "mod-log"},
+		},
+		Roles: []*discordgo.Role{
+			{ID: "role-42", Name: "Moderator"},
+		},
+	}); err != nil {
 		t.Fatalf("GuildAdd failed: %v", err)
 	}
 
@@ -249,5 +330,23 @@ func TestSessionAdapterStateAndNilGuards(t *testing.T) {
 	}
 	if got := adapter.GuildName("missing"); got != "" {
 		t.Fatalf("expected empty GuildName for missing guild, got %q", got)
+	}
+	if got := adapter.ChannelName("ch-42"); got != "mod-log" {
+		t.Fatalf("expected ChannelName %q, got %q", "mod-log", got)
+	}
+	if got := adapter.ChannelName("missing"); got != "" {
+		t.Fatalf("expected empty ChannelName for missing channel, got %q", got)
+	}
+	if got := adapter.ChannelName(""); got != "" {
+		t.Fatalf("expected empty ChannelName for empty id, got %q", got)
+	}
+	if got := adapter.RoleName("guild-42", "role-42"); got != "Moderator" {
+		t.Fatalf("expected RoleName %q, got %q", "Moderator", got)
+	}
+	if got := adapter.RoleName("guild-42", "missing"); got != "" {
+		t.Fatalf("expected empty RoleName for missing role, got %q", got)
+	}
+	if got := adapter.RoleName("", "role-42"); got != "" {
+		t.Fatalf("expected empty RoleName for empty guild id, got %q", got)
 	}
 }

@@ -36,6 +36,37 @@ var schemaStatements = []string{
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		PRIMARY KEY (guild_id, rule_number)
 	);`,
+	`CREATE TABLE IF NOT EXISTS guild_log_config (
+		guild_id TEXT PRIMARY KEY,
+		routing_mode TEXT NOT NULL DEFAULT 'single',
+		single_channel_id TEXT NOT NULL DEFAULT '',
+		global_embed INTEGER NOT NULL DEFAULT 1
+	);`,
+	`CREATE TABLE IF NOT EXISTS guild_log_categories (
+		guild_id TEXT NOT NULL,
+		category TEXT NOT NULL,
+		enabled INTEGER,
+		channel_id TEXT NOT NULL DEFAULT '',
+		embed_override INTEGER,
+		PRIMARY KEY (guild_id, category)
+	);`,
+	`CREATE TABLE IF NOT EXISTS guild_log_events (
+		guild_id TEXT NOT NULL,
+		event_type TEXT NOT NULL,
+		enabled INTEGER,
+		embed_override INTEGER,
+		PRIMARY KEY (guild_id, event_type)
+	);`,
+	`CREATE TABLE IF NOT EXISTS timed_bans (
+		guild_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		moderator_id TEXT NOT NULL,
+		reason TEXT NOT NULL,
+		expires_at_ms INTEGER NOT NULL,
+		created_at_ms INTEGER NOT NULL,
+		PRIMARY KEY (guild_id, user_id)
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_timed_bans_expires_at ON timed_bans(expires_at_ms);`,
 }
 
 // Migrate applies idempotent schema migrations to the SQLite database.
