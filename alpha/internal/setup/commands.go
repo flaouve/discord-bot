@@ -13,7 +13,7 @@ func Register(r *bot.Router, guilds *store.GuildRepo, botName string) {
 }
 
 // RegisterWithLogs registers /setup, /settings, /embed, and the settings_ui:, settings_log:,
-// and settings_modal: interactive handlers on the router.
+// settings_modal:, setup_wiz:, and setup_wiz_modal: interactive handlers on the router.
 func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRepo, botName string) *Service {
 	svc := NewServiceWithLogs(guilds, logs, botName)
 	if r == nil {
@@ -21,45 +21,10 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 	}
 	manageGuildPerm := int64(discordgo.PermissionManageGuild)
 
-	settingsOptions := []*discordgo.ApplicationCommandOption{
-		{
-			Type:        discordgo.ApplicationCommandOptionChannel,
-			Name:        "modlog_channel",
-			Description: "Channel for moderation audit logs",
-			ChannelTypes: []discordgo.ChannelType{
-				discordgo.ChannelTypeGuildText,
-			},
-		},
-		{
-			Type:        discordgo.ApplicationCommandOptionChannel,
-			Name:        "welcome_channel",
-			Description: "Channel for welcome messages",
-			ChannelTypes: []discordgo.ChannelType{
-				discordgo.ChannelTypeGuildText,
-			},
-		},
-		{
-			Type:        discordgo.ApplicationCommandOptionString,
-			Name:        "welcome_message",
-			Description: "Welcome template (supports {user} and {server})",
-		},
-		{
-			Type:        discordgo.ApplicationCommandOptionRole,
-			Name:        "autorole",
-			Description: "Role automatically assigned to new members",
-		},
-		{
-			Type:        discordgo.ApplicationCommandOptionString,
-			Name:        "bot_nickname",
-			Description: "Bot nickname on this server (leave empty to reset)",
-		},
-	}
-
 	r.RegisterCommand(&discordgo.ApplicationCommand{
 		Name:                     "setup",
-		Description:              "Configure server settings for the bot in one command",
+		Description:              "Launch the interactive 4-step server setup wizard",
 		DefaultMemberPermissions: &manageGuildPerm,
-		Options:                  settingsOptions,
 	}, manageGuildPerm, svc.Setup)
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{
@@ -87,6 +52,8 @@ func RegisterWithLogs(r *bot.Router, guilds *store.GuildRepo, logs *store.LogRep
 	r.RegisterComponent(settingsUIPrefix, svc.HandleSettingsComponent)
 	r.RegisterComponent(settingsLogPrefix, svc.HandleLogComponent)
 	r.RegisterModal(settingsModalPrefix, svc.HandleSettingsModal)
+	r.RegisterComponent(setupWizPrefix, svc.HandleWizardComponent)
+	r.RegisterModal(setupWizModalPrefix, svc.HandleWizardModal)
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{
 		Name:                     "embed",

@@ -143,100 +143,10 @@ func (s *Service) HandleSettingsComponent(ctx context.Context, client bot.Discor
 		s.respondSettingsSection(ctx, client, i, "onboarding", discordgo.InteractionResponseUpdateMessage)
 
 	case "onb_msg_modal":
-		cfg, err := s.guilds.Get(ctx, i.GuildID)
-		if err != nil {
-			bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
-			return
-		}
-		s.respondModal(client, i, settingsModalPrefix+"welcome_msg", "Edit Welcome Message", []discordgo.MessageComponent{
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "welcome_message",
-						Label:       "Welcome Message ({user}, {server})",
-						Style:       discordgo.TextInputParagraph,
-						Placeholder: "Welcome {user} to {server}!",
-						Value:       cfg.WelcomeMessage,
-						Required:    false,
-						MaxLength:   1000,
-					},
-				},
-			},
-		})
+		s.openWelcomeMsgModal(ctx, client, i, settingsModalPrefix+"welcome_msg")
 
 	case "app_modal":
-		cfg, err := s.guilds.Get(ctx, i.GuildID)
-		if err != nil {
-			bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
-			return
-		}
-		s.respondModal(client, i, settingsModalPrefix+"appearance", "Edit Theme & Titles", []discordgo.MessageComponent{
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "color",
-						Label:       "Embed Color (Hex, e.g. #FF5733)",
-						Style:       discordgo.TextInputShort,
-						Placeholder: "#5865F2",
-						Value:       cfg.EmbedColor,
-						Required:    false,
-						MaxLength:   16,
-					},
-				},
-			},
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "footer",
-						Label:       "Embed Footer Text",
-						Style:       discordgo.TextInputShort,
-						Placeholder: "Leave empty to clear",
-						Value:       cfg.EmbedFooter,
-						Required:    false,
-						MaxLength:   256,
-					},
-				},
-			},
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "welcome_title",
-						Label:       "Welcome Embed Title",
-						Style:       discordgo.TextInputShort,
-						Placeholder: "Welcome!",
-						Value:       cfg.WelcomeTitle,
-						Required:    false,
-						MaxLength:   128,
-					},
-				},
-			},
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "rules_title",
-						Label:       "Rules Embed Title",
-						Style:       discordgo.TextInputShort,
-						Placeholder: "Server Rules",
-						Value:       cfg.RulesTitle,
-						Required:    false,
-						MaxLength:   128,
-					},
-				},
-			},
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "modlog_title",
-						Label:       "Modlog Title ({action})",
-						Style:       discordgo.TextInputShort,
-						Placeholder: "Moderation: {action}",
-						Value:       cfg.ModlogTitle,
-						Required:    false,
-						MaxLength:   128,
-					},
-				},
-			},
-		})
+		s.openAppearanceModal(ctx, client, i, settingsModalPrefix+"appearance")
 
 	case "app_reset":
 		if !s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
@@ -251,26 +161,7 @@ func (s *Service) HandleSettingsComponent(ctx context.Context, client bot.Discor
 		s.respondSettingsSection(ctx, client, i, "appearance", discordgo.InteractionResponseUpdateMessage)
 
 	case "prof_modal":
-		cfg, err := s.guilds.Get(ctx, i.GuildID)
-		if err != nil {
-			bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
-			return
-		}
-		s.respondModal(client, i, settingsModalPrefix+"profile", "Edit Bot Nickname", []discordgo.MessageComponent{
-			discordgo.ActionsRow{
-				Components: []discordgo.MessageComponent{
-					discordgo.TextInput{
-						CustomID:    "nickname",
-						Label:       "Bot Nickname (leave empty to reset)",
-						Style:       discordgo.TextInputShort,
-						Placeholder: s.botName,
-						Value:       cfg.BotNickname,
-						Required:    false,
-						MaxLength:   32,
-					},
-				},
-			},
-		})
+		s.openProfileModal(ctx, client, i, settingsModalPrefix+"profile")
 
 	case "prof_reset":
 		if err := client.GuildMemberNickname(i.GuildID, "@me", ""); err != nil {
@@ -309,46 +200,19 @@ func (s *Service) HandleSettingsModal(ctx context.Context, client bot.DiscordCli
 
 	switch modalName {
 	case "welcome_msg":
-		msg := strings.TrimSpace(fields["welcome_message"])
-		if !s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
-			cfg.WelcomeMessage = msg
-		}) {
+		if !s.applyWelcomeMsgModal(ctx, client, i, fields) {
 			return
 		}
 		s.respondSettingsSection(ctx, client, i, "onboarding", discordgo.InteractionResponseUpdateMessage)
 
 	case "appearance":
-		color := strings.TrimSpace(fields["color"])
-		if color != "" {
-			if _, err := bot.ParseHexColor(color, bot.DefaultEmbedColor); err != nil {
-				bot.ReplyEphemeral(client, i.Interaction, err.Error())
-				return
-			}
-			if !strings.HasPrefix(color, "#") {
-				color = "#" + color
-			}
-			color = strings.ToUpper(color)
-		}
-		if !s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
-			cfg.EmbedColor = color
-			cfg.EmbedFooter = strings.TrimSpace(fields["footer"])
-			cfg.WelcomeTitle = strings.TrimSpace(fields["welcome_title"])
-			cfg.RulesTitle = strings.TrimSpace(fields["rules_title"])
-			cfg.ModlogTitle = strings.TrimSpace(fields["modlog_title"])
-		}) {
+		if !s.applyAppearanceModal(ctx, client, i, fields) {
 			return
 		}
 		s.respondSettingsSection(ctx, client, i, "appearance", discordgo.InteractionResponseUpdateMessage)
 
 	case "profile":
-		nick := strings.TrimSpace(fields["nickname"])
-		if err := client.GuildMemberNickname(i.GuildID, "@me", nick); err != nil {
-			bot.ReplyEphemeral(client, i.Interaction, "Failed to update bot server profile: "+err.Error())
-			return
-		}
-		if !s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
-			cfg.BotNickname = nick
-		}) {
+		if !s.applyProfileModal(ctx, client, i, fields) {
 			return
 		}
 		s.respondSettingsSection(ctx, client, i, "profile", discordgo.InteractionResponseUpdateMessage)
@@ -356,6 +220,166 @@ func (s *Service) HandleSettingsModal(ctx context.Context, client bot.DiscordCli
 	default:
 		bot.ReplyEphemeral(client, i.Interaction, "Unknown settings modal.")
 	}
+}
+
+func (s *Service) openWelcomeMsgModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, customID string) {
+	cfg, err := s.guilds.Get(ctx, i.GuildID)
+	if err != nil {
+		bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
+		return
+	}
+	s.respondModal(client, i, customID, "Edit Welcome Message", []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "welcome_message",
+					Label:       "Welcome Message ({user}, {server})",
+					Style:       discordgo.TextInputParagraph,
+					Placeholder: "Welcome {user} to {server}!",
+					Value:       cfg.WelcomeMessage,
+					Required:    false,
+					MaxLength:   1000,
+				},
+			},
+		},
+	})
+}
+
+func (s *Service) openAppearanceModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, customID string) {
+	cfg, err := s.guilds.Get(ctx, i.GuildID)
+	if err != nil {
+		bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
+		return
+	}
+	s.respondModal(client, i, customID, "Edit Theme & Titles", []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "color",
+					Label:       "Embed Color (Hex, e.g. #FF5733)",
+					Style:       discordgo.TextInputShort,
+					Placeholder: "#5865F2",
+					Value:       cfg.EmbedColor,
+					Required:    false,
+					MaxLength:   16,
+				},
+			},
+		},
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "footer",
+					Label:       "Embed Footer Text",
+					Style:       discordgo.TextInputShort,
+					Placeholder: "Leave empty to clear",
+					Value:       cfg.EmbedFooter,
+					Required:    false,
+					MaxLength:   256,
+				},
+			},
+		},
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "welcome_title",
+					Label:       "Welcome Embed Title",
+					Style:       discordgo.TextInputShort,
+					Placeholder: "Welcome!",
+					Value:       cfg.WelcomeTitle,
+					Required:    false,
+					MaxLength:   128,
+				},
+			},
+		},
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "rules_title",
+					Label:       "Rules Embed Title",
+					Style:       discordgo.TextInputShort,
+					Placeholder: "Server Rules",
+					Value:       cfg.RulesTitle,
+					Required:    false,
+					MaxLength:   128,
+				},
+			},
+		},
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "modlog_title",
+					Label:       "Modlog Title ({action})",
+					Style:       discordgo.TextInputShort,
+					Placeholder: "Moderation: {action}",
+					Value:       cfg.ModlogTitle,
+					Required:    false,
+					MaxLength:   128,
+				},
+			},
+		},
+	})
+}
+
+func (s *Service) openProfileModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, customID string) {
+	cfg, err := s.guilds.Get(ctx, i.GuildID)
+	if err != nil {
+		bot.ReplyEphemeral(client, i.Interaction, "Failed to load server settings.")
+		return
+	}
+	s.respondModal(client, i, customID, "Edit Bot Nickname", []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: []discordgo.MessageComponent{
+				discordgo.TextInput{
+					CustomID:    "nickname",
+					Label:       "Bot Nickname (leave empty to reset)",
+					Style:       discordgo.TextInputShort,
+					Placeholder: s.botName,
+					Value:       cfg.BotNickname,
+					Required:    false,
+					MaxLength:   32,
+				},
+			},
+		},
+	})
+}
+
+func (s *Service) applyWelcomeMsgModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, fields map[string]string) bool {
+	msg := strings.TrimSpace(fields["welcome_message"])
+	return s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
+		cfg.WelcomeMessage = msg
+	})
+}
+
+func (s *Service) applyAppearanceModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, fields map[string]string) bool {
+	color := strings.TrimSpace(fields["color"])
+	if color != "" {
+		if _, err := bot.ParseHexColor(color, bot.DefaultEmbedColor); err != nil {
+			bot.ReplyEphemeral(client, i.Interaction, err.Error())
+			return false
+		}
+		if !strings.HasPrefix(color, "#") {
+			color = "#" + color
+		}
+		color = strings.ToUpper(color)
+	}
+	return s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
+		cfg.EmbedColor = color
+		cfg.EmbedFooter = strings.TrimSpace(fields["footer"])
+		cfg.WelcomeTitle = strings.TrimSpace(fields["welcome_title"])
+		cfg.RulesTitle = strings.TrimSpace(fields["rules_title"])
+		cfg.ModlogTitle = strings.TrimSpace(fields["modlog_title"])
+	})
+}
+
+func (s *Service) applyProfileModal(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, fields map[string]string) bool {
+	nick := strings.TrimSpace(fields["nickname"])
+	if err := client.GuildMemberNickname(i.GuildID, "@me", nick); err != nil {
+		bot.ReplyEphemeral(client, i.Interaction, "Failed to update bot server profile: "+err.Error())
+		return false
+	}
+	return s.mutateGuildSettings(ctx, client, i, func(cfg *store.GuildSettings) {
+		cfg.BotNickname = nick
+	})
 }
 
 func (s *Service) mutateGuildSettings(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, fn func(*store.GuildSettings)) bool {

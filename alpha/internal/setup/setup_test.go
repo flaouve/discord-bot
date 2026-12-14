@@ -99,32 +99,20 @@ func cmdInteraction(name string, opts ...*discordgo.ApplicationCommandInteractio
 	}
 }
 
-func TestSetupConfiguresAllFieldsAndNickname(t *testing.T) {
-	router, guilds, client := setupTestEnv(t)
+func TestSetupLaunchesWizardStepOne(t *testing.T) {
+	router, _, client := setupTestEnv(t)
 
-	i := cmdInteraction("setup",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "modlog_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-mod"},
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "welcome_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-wel"},
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "welcome_message", Type: discordgo.ApplicationCommandOptionString, Value: "Hi {user}!"},
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "autorole", Type: discordgo.ApplicationCommandOptionRole, Value: "role-1"},
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "bot_nickname", Type: discordgo.ApplicationCommandOptionString, Value: "Sunucu Botu"},
-	)
+	router.HandleInteraction(context.Background(), client, cmdInteraction("setup"))
 
-	router.HandleInteraction(context.Background(), client, i)
-
-	if len(client.nickCalls) != 1 || client.nickCalls[0].userID != "@me" || client.nickCalls[0].nickname != "Sunucu Botu" {
-		t.Fatalf("unexpected nick calls: %+v", client.nickCalls)
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 response, got %d", len(client.responses))
 	}
-
-	s, err := guilds.Get(context.Background(), "guild-1")
-	if err != nil {
-		t.Fatalf("guilds.Get: %v", err)
+	resp := client.responses[0]
+	if resp.Data.Flags != discordgo.MessageFlagsEphemeral || len(resp.Data.Embeds) != 1 {
+		t.Fatalf("expected ephemeral embed response, got %+v", resp)
 	}
-	if s.ModlogChannelID != "ch-mod" || s.WelcomeChannelID != "ch-wel" || s.WelcomeMessage != "Hi {user}!" || s.AutoroleID != "role-1" || s.BotNickname != "Sunucu Botu" {
-		t.Fatalf("unexpected saved settings: %+v", s)
-	}
-	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Kekse") {
-		t.Fatalf("expected summary mentioning bot name, got %+v", client.responses)
+	if !strings.Contains(resp.Data.Embeds[0].Title, "Kekse") || !strings.Contains(resp.Data.Embeds[0].Title, "[1/4]") {
+		t.Fatalf("expected Kekse Step [1/4] embed title, got %q", resp.Data.Embeds[0].Title)
 	}
 }
 
@@ -988,8 +976,12 @@ func TestSetupNilInteractionDataAndOptionGuards(t *testing.T) {
 	svc.HandleLogComponent(ctx, client, nilDataCmd(discordgo.InteractionMessageComponent))
 	svc.HandleSettingsComponent(ctx, client, nilDataCmd(discordgo.InteractionMessageComponent))
 	svc.HandleSettingsModal(ctx, client, nilDataCmd(discordgo.InteractionModalSubmit))
+	svc.HandleWizardComponent(ctx, client, nilDataCmd(discordgo.InteractionMessageComponent))
+	svc.HandleWizardModal(ctx, client, nilDataCmd(discordgo.InteractionModalSubmit))
 	svc.HandleSettingsComponent(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "settings_ui:unknown_action"))
 	svc.HandleSettingsModal(ctx, client, modalInteraction(discordgo.PermissionManageGuild, "settings_modal:unknown_modal", nil))
+	svc.HandleWizardComponent(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:unknown_action"))
+	svc.HandleWizardModal(ctx, client, modalInteraction(discordgo.PermissionManageGuild, "setup_wiz_modal:unknown_modal", nil))
 
 	// Wrong Data concrete types also must not panic.
 	svc.HandleSettings(ctx, client, &discordgo.InteractionCreate{
@@ -1025,11 +1017,219 @@ func TestSetupDefaultsBotNameToKekseWhenEmpty(t *testing.T) {
 	setup.Register(router, guilds, "")
 	client := &fakeClient{botID: "bot-1"}
 
-	router.HandleInteraction(context.Background(), client, cmdInteraction("setup",
-		&discordgo.ApplicationCommandInteractionDataOption{Name: "welcome_channel", Type: discordgo.ApplicationCommandOptionChannel, Value: "ch-wel"},
-	))
+	router.HandleInteraction(context.Background(), client, cmdInteraction("setup"))
 
-	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "Kekse") {
-		t.Fatalf("expected summary mentioning Kekse, got %+v", client.responses)
+	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 || !strings.Contains(client.responses[0].Data.Embeds[0].Title, "Kekse") {
+		t.Fatalf("expected wizard embed title mentioning Kekse, got %+v", client.responses)
+	}
+}
+
+func TestSetupWizardFlowAndFinish(t *testing.T) {
+	router, guilds, logs, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	// Verify /setup command registration has no cluttered options.
+	var setupCmd *discordgo.ApplicationCommand
+	for _, cmd := range router.Commands() {
+		if cmd.Name == "setup" {
+			setupCmd = cmd
+			break
+		}
+	}
+	if setupCmd == nil {
+		t.Fatal("expected /setup command to be registered")
+	}
+	if len(setupCmd.Options) != 0 {
+		t.Fatalf("expected /setup to have 0 options, got %d", len(setupCmd.Options))
+	}
+
+	// 1. /setup opens Step 1/4 (Moderation & Modlog) ephemerally.
+	router.HandleInteraction(ctx, client, cmdInteraction("setup"))
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 response, got %d", len(client.responses))
+	}
+	r1 := client.responses[0]
+	if r1.Type != discordgo.InteractionResponseChannelMessageWithSource || r1.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral channel message, got %+v", r1)
+	}
+	if len(r1.Data.Embeds) != 1 || !strings.Contains(r1.Data.Embeds[0].Title, "[1/4]") {
+		t.Fatalf("expected Step 1/4 embed title with [1/4], got %+v", r1.Data.Embeds)
+	}
+	if _, ok := findSelectByCustomID(r1.Data.Components, "setup_wiz:mod_ch"); !ok {
+		t.Fatal("expected modlog channel select menu in Step 1/4")
+	}
+	if _, ok := findButtonByCustomID(r1.Data.Components, "setup_wiz:step:2"); !ok {
+		t.Fatal("expected Next button (setup_wiz:step:2) in Step 1/4")
+	}
+
+	// Select modlog channel in Step 1/4.
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:mod_ch", "ch-mod-wiz"))
+	cfg, err := guilds.Get(ctx, "guild-1")
+	if err != nil || cfg.ModlogChannelID != "ch-mod-wiz" {
+		t.Fatalf("expected ModlogChannelID 'ch-mod-wiz', got %+v (err=%v)", cfg, err)
+	}
+
+	// 2. Click Next -> Step 2/4 (Onboarding).
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:step:2"))
+	r2 := client.responses[len(client.responses)-1]
+	if r2.Type != discordgo.InteractionResponseUpdateMessage {
+		t.Fatalf("expected UpdateMessage on step transition, got %v", r2.Type)
+	}
+	if len(r2.Data.Embeds) != 1 || !strings.Contains(r2.Data.Embeds[0].Title, "[2/4]") {
+		t.Fatalf("expected Step 2/4 embed title with [2/4], got %+v", r2.Data.Embeds)
+	}
+	if _, ok := findSelectByCustomID(r2.Data.Components, "setup_wiz:onb_ch"); !ok {
+		t.Fatal("expected welcome channel select in Step 2/4")
+	}
+	if _, ok := findSelectByCustomID(r2.Data.Components, "setup_wiz:onb_role"); !ok {
+		t.Fatal("expected autorole select in Step 2/4")
+	}
+	if _, ok := findButtonByCustomID(r2.Data.Components, "setup_wiz:welcome_modal"); !ok {
+		t.Fatal("expected Edit Welcome Message button in Step 2/4")
+	}
+
+	// 3. Click Next -> Step 3/4 (Appearance & Bot Profile).
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:step:3"))
+	r3 := client.responses[len(client.responses)-1]
+	if len(r3.Data.Embeds) != 1 || !strings.Contains(r3.Data.Embeds[0].Title, "[3/4]") {
+		t.Fatalf("expected Step 3/4 embed title with [3/4], got %+v", r3.Data.Embeds)
+	}
+	if _, ok := findButtonByCustomID(r3.Data.Components, "setup_wiz:app_modal"); !ok {
+		t.Fatal("expected Edit Theme & Titles button in Step 3/4")
+	}
+	if _, ok := findButtonByCustomID(r3.Data.Components, "setup_wiz:prof_modal"); !ok {
+		t.Fatal("expected Edit Bot Nickname button in Step 3/4")
+	}
+
+	// 4. Click Next -> Step 4/4 (Event Logging).
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:step:4"))
+	r4 := client.responses[len(client.responses)-1]
+	if len(r4.Data.Embeds) != 1 || !strings.Contains(r4.Data.Embeds[0].Title, "[4/4]") {
+		t.Fatalf("expected Step 4/4 embed title with [4/4], got %+v", r4.Data.Embeds)
+	}
+	if _, ok := findSelectByCustomID(r4.Data.Components, "setup_wiz:log_ch"); !ok {
+		t.Fatal("expected event logging channel select in Step 4/4")
+	}
+	if _, ok := findButtonByCustomID(r4.Data.Components, "setup_wiz:finish"); !ok {
+		t.Fatal("expected Finish button in Step 4/4")
+	}
+
+	// Select primary logging channel in Step 4/4.
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:log_ch", "ch-log-wiz"))
+	logCfg, err := logs.Get(ctx, "guild-1")
+	if err != nil || logCfg.SingleChannelID != "ch-log-wiz" {
+		t.Fatalf("expected SingleChannelID 'ch-log-wiz', got %+v (err=%v)", logCfg, err)
+	}
+
+	// 5. Click Finish -> Final summary embed with Open /settings button.
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:finish"))
+	rFin := client.responses[len(client.responses)-1]
+	if len(rFin.Data.Embeds) != 1 || !strings.Contains(rFin.Data.Embeds[0].Title, "Setup Complete") {
+		t.Fatalf("expected final summary embed, got %+v", rFin.Data.Embeds)
+	}
+	if _, ok := findButtonByCustomID(rFin.Data.Components, "settings_ui:nav:overview"); !ok {
+		t.Fatal("expected Open /settings button (settings_ui:nav:overview) in final summary")
+	}
+}
+
+func TestSetupWizardModalsAndBackSkip(t *testing.T) {
+	router, guilds, _, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	// Welcome message modal open & submit
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:welcome_modal"))
+	m1 := client.responses[len(client.responses)-1]
+	if m1.Type != discordgo.InteractionResponseModal || m1.Data.CustomID != "setup_wiz_modal:welcome_msg" {
+		t.Fatalf("expected welcome_msg modal, got %+v", m1)
+	}
+	router.HandleInteraction(ctx, client, modalInteraction(discordgo.PermissionManageGuild, "setup_wiz_modal:welcome_msg", map[string]string{
+		"welcome_message": "Welcome {user} to {server}!",
+	}))
+	rWel := client.responses[len(client.responses)-1]
+	if len(rWel.Data.Embeds) != 1 || !strings.Contains(rWel.Data.Embeds[0].Title, "[2/4]") {
+		t.Fatalf("expected Step 2/4 after welcome modal submit, got %+v", rWel.Data.Embeds)
+	}
+
+	// Appearance modal open & submit
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:app_modal"))
+	m2 := client.responses[len(client.responses)-1]
+	if m2.Type != discordgo.InteractionResponseModal || m2.Data.CustomID != "setup_wiz_modal:appearance" {
+		t.Fatalf("expected appearance modal, got %+v", m2)
+	}
+	router.HandleInteraction(ctx, client, modalInteraction(discordgo.PermissionManageGuild, "setup_wiz_modal:appearance", map[string]string{
+		"color":         "#12AB34",
+		"footer":        "Wizard Footer",
+		"welcome_title": "Hi!",
+		"rules_title":   "Rules",
+		"modlog_title":  "Mod {action}",
+	}))
+	rApp := client.responses[len(client.responses)-1]
+	if len(rApp.Data.Embeds) != 1 || !strings.Contains(rApp.Data.Embeds[0].Title, "[3/4]") {
+		t.Fatalf("expected Step 3/4 after appearance modal submit, got %+v", rApp.Data.Embeds)
+	}
+	if rApp.Data.Embeds[0].Color != 0x12AB34 || rApp.Data.Embeds[0].Footer == nil || rApp.Data.Embeds[0].Footer.Text != "Wizard Footer" {
+		t.Fatalf("expected guild theme applied to wizard embed, got color=%x footer=%+v", rApp.Data.Embeds[0].Color, rApp.Data.Embeds[0].Footer)
+	}
+
+	// Profile modal open & submit
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:prof_modal"))
+	m3 := client.responses[len(client.responses)-1]
+	if m3.Type != discordgo.InteractionResponseModal || m3.Data.CustomID != "setup_wiz_modal:profile" {
+		t.Fatalf("expected profile modal, got %+v", m3)
+	}
+	router.HandleInteraction(ctx, client, modalInteraction(discordgo.PermissionManageGuild, "setup_wiz_modal:profile", map[string]string{
+		"nickname": "Kekse Wiz",
+	}))
+	if len(client.nickCalls) != 1 || client.nickCalls[0].nickname != "Kekse Wiz" {
+		t.Fatalf("expected GuildMemberNickname call, got %+v", client.nickCalls)
+	}
+
+	cfg, err := guilds.Get(ctx, "guild-1")
+	if err != nil {
+		t.Fatalf("guilds.Get: %v", err)
+	}
+	if cfg.WelcomeMessage != "Welcome {user} to {server}!" || cfg.EmbedColor != "#12AB34" || cfg.BotNickname != "Kekse Wiz" {
+		t.Fatalf("unexpected saved guild settings: %+v", cfg)
+	}
+
+	// Skip from Step 1 -> Step 2, Back from Step 2 -> Step 1
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:skip:2"))
+	if !strings.Contains(client.responses[len(client.responses)-1].Data.Embeds[0].Title, "[2/4]") {
+		t.Fatal("expected skip:2 to navigate to Step 2/4")
+	}
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionManageGuild, "setup_wiz:step:1"))
+	if !strings.Contains(client.responses[len(client.responses)-1].Data.Embeds[0].Title, "[1/4]") {
+		t.Fatal("expected step:1 to navigate back to Step 1/4")
+	}
+}
+
+func TestSetupWizardPermissions(t *testing.T) {
+	router, _, _, _, client := setupTestEnvWithLogs(t)
+	ctx := context.Background()
+
+	noPermCmd := &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "user-1"},
+				Permissions: discordgo.PermissionSendMessages,
+			},
+			Data: discordgo.ApplicationCommandInteractionData{Name: "setup"},
+		},
+	}
+	router.HandleInteraction(ctx, client, noPermCmd)
+	if len(client.responses) != 1 || !strings.Contains(client.responses[0].Data.Content, "permission") {
+		t.Fatalf("expected permission error for /setup, got %+v", client.responses)
+	}
+
+	router.HandleInteraction(ctx, client, componentInteraction(discordgo.PermissionSendMessages, "setup_wiz:step:2"))
+	if len(client.responses) != 2 || !strings.Contains(client.responses[1].Data.Content, "permission") {
+		t.Fatalf("expected permission error for setup_wiz component, got %+v", client.responses)
+	}
+
+	router.HandleInteraction(ctx, client, modalInteraction(discordgo.PermissionSendMessages, "setup_wiz_modal:profile", map[string]string{"nickname": "Hack"}))
+	if len(client.responses) != 3 || !strings.Contains(client.responses[2].Data.Content, "permission") {
+		t.Fatalf("expected permission error for setup_wiz_modal, got %+v", client.responses)
 	}
 }
