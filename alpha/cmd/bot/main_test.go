@@ -218,7 +218,7 @@ func TestBuildAppRegistersExpectedCommandsAndNoMute(t *testing.T) {
 		}
 	}
 
-	for _, requiredCmd := range []string{"settings", "ban", "unban", "untimeout", "kick", "timeout", "warn", "warnings", "setup", "embed", "rolemenu", "rules"} {
+	for _, requiredCmd := range []string{"settings", "ban", "unban", "untimeout", "kick", "timeout", "warn", "warnings", "setup", "embed", "rolemenu", "rules", "rules-manage", "help"} {
 		if _, ok := cmds[requiredCmd]; !ok {
 			t.Fatalf("expected command %q to be registered", requiredCmd)
 		}

@@ -175,20 +175,47 @@ func rulesModalInteraction(perms int64, customID string, fields map[string]strin
 	}
 }
 
-func TestRulesCommandExposesOnlyViewAndManage(t *testing.T) {
+func rulesManageInteraction(perms int64) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			Type:    discordgo.InteractionApplicationCommand,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User:        &discordgo.User{ID: "user-1"},
+				Permissions: perms,
+			},
+			Data: discordgo.ApplicationCommandInteractionData{
+				Name: "rules-manage",
+			},
+		},
+	}
+}
+
+func TestRulesAndRulesManagePermissions(t *testing.T) {
 	router, _, _ := setupTestEnv(t)
-	var rulesCmd *discordgo.ApplicationCommand
+	var rulesCmd, manageCmd *discordgo.ApplicationCommand
 	for _, cmd := range router.Commands() {
-		if cmd.Name == "rules" {
+		switch cmd.Name {
+		case "rules":
 			rulesCmd = cmd
-			break
+		case "rules-manage":
+			manageCmd = cmd
 		}
 	}
 	if rulesCmd == nil {
 		t.Fatal("expected /rules command to be registered")
 	}
-	if len(rulesCmd.Options) != 2 || rulesCmd.Options[0].Name != "view" || rulesCmd.Options[1].Name != "manage" {
-		t.Fatalf("expected /rules subcommands [view, manage], got %+v", rulesCmd.Options)
+	if rulesCmd.DefaultMemberPermissions != nil {
+		t.Fatalf("expected /rules DefaultMemberPermissions to be nil, got %v", *rulesCmd.DefaultMemberPermissions)
+	}
+	if len(rulesCmd.Options) != 1 || rulesCmd.Options[0].Name != "view" {
+		t.Fatalf("expected /rules subcommands [view], got %+v", rulesCmd.Options)
+	}
+	if manageCmd == nil {
+		t.Fatal("expected /rules-manage command to be registered")
+	}
+	if manageCmd.DefaultMemberPermissions == nil || *manageCmd.DefaultMemberPermissions != discordgo.PermissionManageGuild {
+		t.Fatalf("expected /rules-manage DefaultMemberPermissions=PermissionManageGuild, got %v", manageCmd.DefaultMemberPermissions)
 	}
 }
 
@@ -196,8 +223,8 @@ func TestRulesManageRequiresManageGuildOrAdmin(t *testing.T) {
 	router, repo, client := setupTestEnv(t)
 	ctx := context.Background()
 
-	// Regular user rejected on manage, component, and modal
-	router.HandleInteraction(ctx, client, rulesInteraction(0, "manage"))
+	// Regular user rejected on /rules-manage, component, and modal
+	router.HandleInteraction(ctx, client, rulesManageInteraction(0))
 	router.HandleInteraction(ctx, client, rulesComponentInteraction(0, "rules_ui:add_modal"))
 	router.HandleInteraction(ctx, client, rulesModalInteraction(0, "rules_modal:add", map[string]string{"text": "No spam"}))
 
@@ -228,8 +255,8 @@ func TestRulesManageInteractiveAddEditAndRemove(t *testing.T) {
 		t.Fatalf("guilds.Upsert: %v", err)
 	}
 
-	// 1. Open /rules manage
-	router.HandleInteraction(ctx, client, rulesInteraction(discordgo.PermissionManageGuild, "manage"))
+	// 1. Open /rules-manage
+	router.HandleInteraction(ctx, client, rulesManageInteraction(discordgo.PermissionManageGuild))
 	if len(client.responses) != 1 || len(client.responses[0].Data.Embeds) != 1 {
 		t.Fatalf("expected 1 embed response from /rules manage, got %+v", client.responses)
 	}
@@ -322,8 +349,8 @@ func TestRulesViewEmptyReturnsThemedEmbed(t *testing.T) {
 	if emb.Color != 0x123456 || emb.Footer == nil || emb.Footer.Text != "Rules Footer" {
 		t.Fatalf("expected guild theme applied, got color=%x footer=%+v", emb.Color, emb.Footer)
 	}
-	if !strings.Contains(emb.Description, "/rules manage") {
-		t.Fatalf("expected /rules manage hint in description, got %q", emb.Description)
+	if !strings.Contains(emb.Description, "/rules-manage") {
+		t.Fatalf("expected /rules-manage hint in description, got %q", emb.Description)
 	}
 }
 

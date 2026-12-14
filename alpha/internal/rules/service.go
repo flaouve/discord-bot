@@ -36,7 +36,7 @@ func (s *Service) HandleRules(ctx context.Context, client bot.DiscordClient, i *
 	}
 	subs := i.ApplicationCommandData().Options
 	if len(subs) == 0 {
-		bot.ReplyEphemeral(client, i.Interaction, "Please choose a subcommand: `view` or `manage`.")
+		s.viewRules(ctx, client, i, nil)
 		return
 	}
 
@@ -44,15 +44,21 @@ func (s *Service) HandleRules(ctx context.Context, client bot.DiscordClient, i *
 	switch sub.Name {
 	case "view":
 		s.viewRules(ctx, client, i, optionMap(sub.Options))
-	case "manage":
-		if !bot.HasPermission(i.Member, discordgo.PermissionManageGuild) {
-			bot.ReplyEphemeral(client, i.Interaction, "You do not have permission to manage server rules.")
-			return
-		}
-		s.openManagePanel(ctx, client, i, false, "")
 	default:
 		bot.ReplyEphemeral(client, i.Interaction, "Unknown rules subcommand.")
 	}
+}
+
+// HandleRulesManage opens the interactive rules manager (Manage Server / Administrator only).
+func (s *Service) HandleRulesManage(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate) {
+	if i == nil || i.Interaction == nil || i.GuildID == "" {
+		return
+	}
+	if !bot.HasPermission(i.Member, discordgo.PermissionManageGuild) {
+		bot.ReplyEphemeral(client, i.Interaction, "You do not have permission to manage server rules.")
+		return
+	}
+	s.openManagePanel(ctx, client, i, false, "")
 }
 
 func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *discordgo.InteractionCreate, opts map[string]*discordgo.ApplicationCommandInteractionDataOption) {
@@ -106,7 +112,7 @@ func (s *Service) viewRules(ctx context.Context, client bot.DiscordClient, i *di
 	if len(list) == 0 {
 		embed := &discordgo.MessageEmbed{
 			Title:       title,
-			Description: "No server rules have been configured yet.\nUse `/rules manage` to create your first server rule.",
+			Description: "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.",
 		}
 		bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
 		var comps []discordgo.MessageComponent
@@ -294,7 +300,7 @@ func (s *Service) updateToViewPanel(ctx context.Context, client bot.DiscordClien
 	if len(list) == 0 {
 		embed = &discordgo.MessageEmbed{
 			Title:       title,
-			Description: "No server rules have been configured yet.\nUse `/rules manage` to create your first server rule.",
+			Description: "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.",
 		}
 		bot.ApplyGuildTheme(embed, theme.EmbedColor, theme.EmbedFooter, bot.DefaultEmbedColor)
 	} else {

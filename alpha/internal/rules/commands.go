@@ -7,16 +7,16 @@ import (
 	"kekse-bot/internal/store"
 )
 
-// Register registers the /rules slash command, rules_ui: component handler,
-// and rules_modal: modal handler on the router.
-// View is open to everyone; manage enforces Manage Server / Administrator inside the handler.
+// Register registers /rules (public view), /rules-manage (Manage Server / Admin),
+// the rules_ui: component handler, and the rules_modal: modal handler on the router.
 func Register(r *bot.Router, rules *store.RuleRepo, guilds *store.GuildRepo) {
 	svc := NewService(rules, guilds)
 	minRule := 1.0
+	manageGuildPerm := int64(discordgo.PermissionManageGuild)
 
 	r.RegisterCommand(&discordgo.ApplicationCommand{
 		Name:        "rules",
-		Description: "View or manage server rules",
+		Description: "View server rules",
 		Options: []*discordgo.ApplicationCommandOption{
 			{
 				Type:        discordgo.ApplicationCommandOptionSubCommand,
@@ -36,13 +36,14 @@ func Register(r *bot.Router, rules *store.RuleRepo, guilds *store.GuildRepo) {
 					},
 				},
 			},
-			{
-				Type:        discordgo.ApplicationCommandOptionSubCommand,
-				Name:        "manage",
-				Description: "Open the interactive server rules manager (Manage Server / Admin only)",
-			},
 		},
 	}, 0, svc.HandleRules)
+
+	r.RegisterCommand(&discordgo.ApplicationCommand{
+		Name:                     "rules-manage",
+		Description:              "Open the interactive server rules manager",
+		DefaultMemberPermissions: &manageGuildPerm,
+	}, manageGuildPerm, svc.HandleRulesManage)
 
 	r.RegisterComponent(rulesUIPrefix, svc.HandleRulesComponent)
 	r.RegisterModal(rulesModalPrefix, svc.HandleRulesModal)
