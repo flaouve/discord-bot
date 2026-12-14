@@ -1,0 +1,17 @@
+[tools]
+go = "1.26.11"
+
+[env]
+_.file = ".env"
+
+[tasks.run]
+description = "Botu baslat"
+run = "go run ./cmd/bot"
+
+[tasks.build]
+description = "Botu derle"
+run = "go build -o bin/alpha ./cmd/bot"
+
+[tasks.test]
+description = "Testleri calistir"
+run = "go test ./..."

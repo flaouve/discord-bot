@@ -38,3 +38,14 @@ go.work.sum
 
 *.db
 *.db*
+
+# Build output
+bin/
+
+# devenv
+.devenv/
+devenv.local.nix
+
+# mise local overrides
+mise.local.toml
+.mise.local.toml
