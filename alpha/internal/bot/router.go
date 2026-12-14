@@ -18,6 +18,9 @@ type ComponentHandler func(ctx context.Context, client DiscordClient, i *discord
 // AutocompleteHandler handles an application command autocomplete interaction.
 type AutocompleteHandler func(ctx context.Context, client DiscordClient, i *discordgo.InteractionCreate)
 
+// ModalHandler handles a modal submit interaction.
+type ModalHandler func(ctx context.Context, client DiscordClient, i *discordgo.InteractionCreate)
+
 type commandEntry struct {
 	def          *discordgo.ApplicationCommand
 	requiredPerm int64
@@ -29,6 +32,11 @@ type componentEntry struct {
 	handler ComponentHandler
 }
 
+type modalEntry struct {
+	prefix  string
+	handler ModalHandler
+}
+
 // Router dispatches Discord interactions and member-join events to registered handlers.
 type Router struct {
 	mu            sync.RWMutex
@@ -36,6 +44,7 @@ type Router struct {
 	commands      map[string]commandEntry
 	commandDefs   []*discordgo.ApplicationCommand
 	components    []componentEntry
+	modals        []modalEntry
 	autocompletes map[string]AutocompleteHandler
 	memberAdd     []func(context.Context, DiscordClient, *discordgo.GuildMemberAdd)
 }
@@ -114,6 +123,28 @@ func (r *Router) RegisterAutocomplete(commandName string, h AutocompleteHandler)
 		r.autocompletes = make(map[string]AutocompleteHandler)
 	}
 	r.autocompletes[commandName] = h
+}
+
+// RegisterModal registers a modal submit handler matched by custom ID prefix.
+func (r *Router) RegisterModal(prefix string, h ModalHandler) {
+	if r == nil || prefix == "" || h == nil {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for idx, existing := range r.modals {
+		if existing.prefix == prefix {
+			r.modals[idx].handler = h
+			return
+		}
+	}
+
+	r.modals = append(r.modals, modalEntry{
+		prefix:  prefix,
+		handler: h,
+	})
 }
 
 // RegisterMemberAdd registers a handler invoked on GuildMemberAdd events.
@@ -211,6 +242,32 @@ func (r *Router) HandleInteraction(ctx context.Context, client DiscordClient, i 
 		}
 
 		h(ctx, client, i)
+
+	case discordgo.InteractionModalSubmit:
+		data, ok := i.Data.(discordgo.ModalSubmitInteractionData)
+		if !ok {
+			return
+		}
+
+		r.mu.RLock()
+		var matched ModalHandler
+		for _, entry := range r.modals {
+			if strings.HasPrefix(data.CustomID, entry.prefix) {
+				matched = entry.handler
+				break
+			}
+		}
+		r.mu.RUnlock()
+
+		if matched == nil {
+			if r.logger != nil {
+				r.logger.Warn("unhandled modal interaction", "custom_id", data.CustomID)
+			}
+			ReplyEphemeral(client, i.Interaction, "Unknown modal.")
+			return
+		}
+
+		matched(ctx, client, i)
 	}
 }
 

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"kekse-bot/internal/bot"
 	"github.com/bwmarrin/discordgo"
+	"kekse-bot/internal/bot"
 )
 
 type recordedResponse struct {
@@ -412,6 +412,7 @@ func TestRouterNilInteractionDataGuards(t *testing.T) {
 		discordgo.InteractionApplicationCommand,
 		discordgo.InteractionMessageComponent,
 		discordgo.InteractionApplicationCommandAutocomplete,
+		discordgo.InteractionModalSubmit,
 	}
 
 	for _, typ := range types {
@@ -423,4 +424,86 @@ func TestRouterNilInteractionDataGuards(t *testing.T) {
 			},
 		})
 	}
+}
+
+func newModalSubmitInteraction(customID string) *discordgo.InteractionCreate {
+	return &discordgo.InteractionCreate{
+		Interaction: &discordgo.Interaction{
+			ID:      "int-modal-1",
+			Type:    discordgo.InteractionModalSubmit,
+			GuildID: "guild-1",
+			Member: &discordgo.Member{
+				User: &discordgo.User{ID: "user-1"},
+			},
+			Data: discordgo.ModalSubmitInteractionData{
+				CustomID: customID,
+			},
+		},
+	}
+}
+
+func TestRouterDispatchesModalSubmitByPrefix(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	var gotCustomID string
+	calls := 0
+	router.RegisterModal("settings_modal:", func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+		calls++
+		gotCustomID = i.ModalSubmitData().CustomID
+	})
+
+	// Nil/empty registrations should be safe no-ops.
+	var nilRouter *bot.Router
+	nilRouter.RegisterModal("settings_modal:", func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+	router.RegisterModal("", func(context.Context, bot.DiscordClient, *discordgo.InteractionCreate) {})
+	router.RegisterModal("settings_modal_nil:", nil)
+
+	router.HandleInteraction(context.Background(), client, newModalSubmitInteraction("settings_modal:theme"))
+
+	if calls != 1 {
+		t.Fatalf("expected modal handler to be called once, got %d", calls)
+	}
+	if gotCustomID != "settings_modal:theme" {
+		t.Fatalf("expected modal handler to receive custom_id %q, got %q", "settings_modal:theme", gotCustomID)
+	}
+
+	// Re-registering the same prefix replaces the previous handler.
+	replacedCalls := 0
+	router.RegisterModal("settings_modal:", func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+		replacedCalls++
+	})
+	router.HandleInteraction(context.Background(), client, newModalSubmitInteraction("settings_modal:theme"))
+	if calls != 1 || replacedCalls != 1 {
+		t.Fatalf("expected replaced handler to run (calls=%d, replacedCalls=%d)", calls, replacedCalls)
+	}
+}
+
+func TestRouterIgnoresUnknownModalSubmit(t *testing.T) {
+	router := bot.NewRouter(newTestLogger())
+	client := &fakeClient{botUserID: "bot-1"}
+
+	calls := 0
+	router.RegisterModal("settings_modal:", func(ctx context.Context, c bot.DiscordClient, i *discordgo.InteractionCreate) {
+		calls++
+	})
+
+	router.HandleInteraction(context.Background(), client, newModalSubmitInteraction("unknown_modal:foo"))
+
+	if calls != 0 {
+		t.Fatalf("expected unknown modal not to invoke registered handler, got %d calls", calls)
+	}
+	if len(client.responses) != 1 {
+		t.Fatalf("expected 1 ephemeral error response for unknown modal, got %d", len(client.responses))
+	}
+	resp := client.responses[0].resp
+	if resp.Type != discordgo.InteractionResponseChannelMessageWithSource {
+		t.Fatalf("expected InteractionResponseChannelMessageWithSource, got %v", resp.Type)
+	}
+	if resp.Data == nil || resp.Data.Flags != discordgo.MessageFlagsEphemeral {
+		t.Fatalf("expected ephemeral message flag, got %+v", resp.Data)
+	}
+
+	// Zero-value Router should not panic on unknown modal submit.
+	(&bot.Router{}).HandleInteraction(context.Background(), client, newModalSubmitInteraction("unknown_modal:bar"))
 }
