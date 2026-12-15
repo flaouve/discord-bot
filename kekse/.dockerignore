@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.superpowers
+bin/
+*.db
+*.db-shm
+*.db-wal
+docs/
+mise.toml

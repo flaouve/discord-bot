@@ -1,0 +1,21 @@
+services:
+  kekse:
+    image: registry.gitlab.com/flaouve/discord-bot/kekse:${IMAGE_TAG:-latest}
+    container_name: kekse-bot
+    restart: unless-stopped
+    stop_grace_period: 15s
+    env_file:
+      - .env
+    environment:
+      # Override local .env DB_PATH so SQLite lives in the persistent volume
+      DB_PATH: /data/kekse.db
+    volumes:
+      - kekse_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  kekse_data:

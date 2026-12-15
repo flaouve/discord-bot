@@ -19,3 +19,16 @@ build-icelatte:
   only:
     changes:
       - icelatte/**/*
+
+build-kekse:
+  stage: build
+  image: docker:24.0.7
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+  script:
+    - docker build -f ./kekse/Dockerfile -t $CI_REGISTRY_IMAGE/kekse:latest -t $CI_REGISTRY_IMAGE/kekse:$CI_COMMIT_SHORT_SHA ./kekse
+    - docker push $CI_REGISTRY_IMAGE/kekse:latest
+    - docker push $CI_REGISTRY_IMAGE/kekse:$CI_COMMIT_SHORT_SHA
+  only:
+    changes:
+      - kekse/**/*
