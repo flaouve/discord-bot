@@ -1,0 +1,1889 @@
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use serenity::all::{
+    ActionExecution, ActionRowComponent, ActivityData, AuditLogEntry, ButtonKind,
+    ButtonStyle as SButtonStyle, ChannelId, ChannelPinsUpdateEvent as SChannelPinsUpdateEvent,
+    ChannelType as SChannelType, Command, CommandDataOption, CommandDataOptionValue,
+    CommandOptionType as SOptionType, CommandPermissions, ComponentInteractionDataKind, Context,
+    CreateActionRow, CreateAllowedMentions, CreateButton, CreateCommand, CreateCommandOption,
+    CreateEmbed, CreateEmbedFooter, CreateInputText, CreateInteractionResponse,
+    CreateInteractionResponseFollowup, CreateInteractionResponseMessage, CreateMessage,
+    CreateModal, CreateSelectMenu, CreateSelectMenuKind, CreateSelectMenuOption, CurrentUser,
+    EditInteractionResponse, EditMember, Emoji, EmojiId, EventHandler, Guild, GuildChannel,
+    GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
+    GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
+    GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, Integration,
+    IntegrationId, Interaction as SInteraction, InteractionContext, InteractionId,
+    InviteCreateEvent as SInviteCreateEvent, InviteDeleteEvent as SInviteDeleteEvent,
+    Member as SMember, Message as SMessage, MessageId,
+    MessagePollVoteAddEvent as SMessagePollVoteAddEvent,
+    MessagePollVoteRemoveEvent as SMessagePollVoteRemoveEvent,
+    MessageUpdateEvent as SMessageUpdateEvent, PartialGuild, PartialGuildChannel,
+    Permissions as SPermissions, Presence, Reaction, Ready, ResumedEvent, Role, RoleId,
+    Rule as SAutoModRule, ScheduledEvent, StageInstance, Sticker, StickerId,
+    ThreadListSyncEvent as SThreadListSyncEvent, ThreadMember,
+    ThreadMembersUpdateEvent as SThreadMembersUpdateEvent, Timestamp,
+    TypingStartEvent as STypingStartEvent, UnavailableGuild, User as SUser, UserId, VoiceState,
+};
+use serenity::cache::Cache;
+use serenity::http::Http;
+use tracing::{error, info, warn};
+
+use crate::logging::{serenity_bridge, types as log_types, LoggingService};
+
+use super::client::{DiscordClient, DiscordError};
+use super::router::Router;
+use super::types::{
+    ActionRow, ApplicationCommandData, ButtonStyle, ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType, CommandOptionValue, Component, Embed,
+    GuildMemberAdd, Interaction, InteractionContextType, InteractionData, InteractionResponse,
+    InteractionResponseData, InteractionResponseType, InteractionType, Member, Message,
+    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, Permissions, RoleInfo,
+    SelectMenuKind, TextInputStyle, User, EPHEMERAL_FLAG,
+};
+
+pub struct SerenityAdapter {
+    cache: Option<Arc<Cache>>,
+    http: Option<Arc<Http>>,
+    bot_user_id: RwLock<String>,
+}
+
+impl SerenityAdapter {
+    pub fn empty() -> Self {
+        Self {
+            cache: None,
+            http: None,
+            bot_user_id: RwLock::new(String::new()),
+        }
+    }
+
+    pub fn from_cache(cache: Arc<Cache>) -> Self {
+        Self {
+            cache: Some(cache),
+            http: None,
+            bot_user_id: RwLock::new(String::new()),
+        }
+    }
+
+    pub fn new(cache: Arc<Cache>, http: Arc<Http>) -> Self {
+        Self {
+            cache: Some(cache),
+            http: Some(http),
+            bot_user_id: RwLock::new(String::new()),
+        }
+    }
+
+    pub fn set_bot_user_id(&self, id: String) {
+        if let Ok(mut guard) = self.bot_user_id.write() {
+            *guard = id;
+        }
+    }
+
+    fn http(&self) -> Result<&Http, DiscordError> {
+        self.http.as_deref().ok_or(DiscordError::NilSession)
+    }
+
+    async fn resolve_guild_roles_and_owner(
+        &self,
+        guild_id: &str,
+    ) -> Result<(UserId, HashMap<RoleId, Role>, Option<SMember>), DiscordError> {
+        if guild_id.is_empty() {
+            return Err(DiscordError::Api("guild ID is required".to_string()));
+        }
+        let gid = parse_guild_id(guild_id)?;
+
+        if let Some(cache) = &self.cache {
+            if let Some(guild) = cache.guild(gid) {
+                if guild.owner_id.get() != 0 && !guild.roles.is_empty() {
+                    return Ok((guild.owner_id, guild.roles.clone(), None));
+                }
+            }
+        }
+
+        let http = self.http()?;
+        let partial = http
+            .get_guild(gid)
+            .await
+            .map_err(DiscordError::from_serenity)?;
+        Ok((partial.owner_id, partial.roles, None))
+    }
+
+    async fn resolve_member(&self, guild_id: &str, user_id: &str) -> Result<SMember, DiscordError> {
+        if guild_id.is_empty() || user_id.is_empty() {
+            return Err(DiscordError::Api(
+                "guild ID and user ID are required".to_string(),
+            ));
+        }
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+
+        if let Some(cache) = &self.cache {
+            if let Some(guild) = cache.guild(gid) {
+                if let Some(member) = guild.members.get(&uid) {
+                    return Ok(member.clone());
+                }
+            }
+        }
+
+        let http = self.http()?;
+        http.get_member(gid, uid)
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+}
+
+#[async_trait]
+impl DiscordClient for SerenityAdapter {
+    fn bot_user_id(&self) -> String {
+        if let Ok(guard) = self.bot_user_id.read() {
+            if !guard.is_empty() {
+                return guard.clone();
+            }
+        }
+        if let Some(cache) = &self.cache {
+            let id = cache.current_user().id.get();
+            if id != 0 {
+                return id.to_string();
+            }
+        }
+        String::new()
+    }
+
+    fn guild_name(&self, guild_id: &str) -> String {
+        let Some(cache) = &self.cache else {
+            return String::new();
+        };
+        let Ok(gid) = parse_guild_id(guild_id) else {
+            return String::new();
+        };
+        cache
+            .guild(gid)
+            .map(|g| g.name.clone())
+            .unwrap_or_default()
+    }
+
+    fn channel_name(&self, channel_id: &str) -> String {
+        let Some(cache) = &self.cache else {
+            return String::new();
+        };
+        let Ok(cid) = parse_channel_id(channel_id) else {
+            return String::new();
+        };
+        cache
+            .guilds()
+            .into_iter()
+            .find_map(|gid| {
+                cache.guild(gid).and_then(|g| {
+                    g.channels
+                        .get(&cid)
+                        .or_else(|| g.threads.iter().find(|t| t.id == cid))
+                        .map(|ch| ch.name.clone())
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn role_name(&self, guild_id: &str, role_id: &str) -> String {
+        let Some(cache) = &self.cache else {
+            return String::new();
+        };
+        let (Ok(gid), Ok(rid)) = (parse_guild_id(guild_id), parse_role_id(role_id)) else {
+            return String::new();
+        };
+        cache
+            .guild(gid)
+            .and_then(|g| g.roles.get(&rid).map(|r| r.name.clone()))
+            .unwrap_or_default()
+    }
+
+    async fn interaction_respond(
+        &self,
+        interaction: &Interaction,
+        resp: InteractionResponse,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let iid = parse_interaction_id(&interaction.id)?;
+        let builder = to_serenity_interaction_response(resp);
+        http.create_interaction_response(iid, &interaction.token, &builder, Vec::new())
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn interaction_response_edit(
+        &self,
+        interaction: &Interaction,
+        content: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let builder = EditInteractionResponse::new().content(content);
+        http.edit_original_interaction_response(&interaction.token, &builder, Vec::new())
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn followup_message_create(
+        &self,
+        interaction: &Interaction,
+        ephemeral: bool,
+        content: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let builder = CreateInteractionResponseFollowup::new()
+            .content(content)
+            .ephemeral(ephemeral);
+        http.create_followup_message(&interaction.token, &builder, Vec::new())
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn channel_message_send(
+        &self,
+        channel_id: &str,
+        content: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        cid.say(http, content)
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn channel_message_send_embed(
+        &self,
+        channel_id: &str,
+        embed: Embed,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let builder = CreateMessage::new().embed(to_serenity_embed(embed));
+        cid.send_message(http, builder)
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn channel_message_send_complex(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mut builder = CreateMessage::new();
+        if !data.content.is_empty() {
+            builder = builder.content(data.content);
+        }
+        if !data.embeds.is_empty() {
+            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+        }
+        if !data.components.is_empty() {
+            builder = builder.components(
+                data.components
+                    .into_iter()
+                    .map(to_serenity_action_row)
+                    .collect(),
+            );
+        }
+        if data.suppress_mentions {
+            builder = builder.allowed_mentions(
+                CreateAllowedMentions::new()
+                    .empty_users()
+                    .empty_roles(),
+            );
+        }
+        cid.send_message(http, builder)
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_ban_create_with_reason(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        reason: &str,
+        delete_message_days: u8,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        http.ban_user(gid, uid, delete_message_days, Some(reason))
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_ban_delete(&self, guild_id: &str, user_id: &str) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        http.remove_ban(gid, uid, None)
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_member_delete_with_reason(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        reason: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        http.kick_member(gid, uid, Some(reason))
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_member_timeout(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        until: Option<DateTime<Utc>>,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let edit = match until {
+            Some(dt) => {
+                let ts = Timestamp::from_unix_timestamp(dt.timestamp())
+                    .map_err(|e| DiscordError::Api(e.to_string()))?;
+                EditMember::new().disable_communication_until_datetime(ts)
+            }
+            None => EditMember::new().enable_communication(),
+        };
+        gid.edit_member(http, uid, edit)
+            .await
+            .map(|_| ())
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_member_role_add(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        role_id: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let rid = parse_role_id(role_id)?;
+        http.add_member_role(gid, uid, rid, None)
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn guild_member_role_remove(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        role_id: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let rid = parse_role_id(role_id)?;
+        http.remove_member_role(gid, uid, rid, None)
+            .await
+            .map_err(DiscordError::from_serenity)
+    }
+
+    async fn member_has_role(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        role_id: &str,
+    ) -> Result<bool, DiscordError> {
+        let rid = parse_role_id(role_id)?;
+        let member = self.resolve_member(guild_id, user_id).await?;
+        Ok(member.roles.contains(&rid))
+    }
+
+    async fn guild_member_nickname(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        nickname: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        if user_id == "@me" {
+            let nick_opt = (!nickname.is_empty()).then_some(nickname);
+            http.edit_nickname(gid, nick_opt, None)
+                .await
+                .map_err(DiscordError::from_serenity)
+        } else {
+            let uid = parse_user_id(user_id)?;
+            gid.edit_member(http, uid, EditMember::new().nickname(nickname))
+                .await
+                .map(|_| ())
+                .map_err(DiscordError::from_serenity)
+        }
+    }
+
+    async fn guild_owner_id(&self, guild_id: &str) -> Result<String, DiscordError> {
+        let (owner_id, _, _) = self.resolve_guild_roles_and_owner(guild_id).await?;
+        Ok(owner_id.get().to_string())
+    }
+
+    async fn member_highest_role_position(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<(i64, bool), DiscordError> {
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let (owner_id, roles, _) = self.resolve_guild_roles_and_owner(guild_id).await?;
+        let member = self.resolve_member(guild_id, user_id).await?;
+
+        let mut is_admin = uid == owner_id
+            || member
+                .permissions
+                .is_some_and(|p| p.contains(SPermissions::ADMINISTRATOR));
+
+        let mut highest: i64 = 0;
+        let everyone_id = RoleId::new(gid.get());
+        if let Some(r) = roles.get(&everyone_id) {
+            highest = i64::from(r.position);
+            if r.permissions.contains(SPermissions::ADMINISTRATOR) {
+                is_admin = true;
+            }
+        }
+        for rid in &member.roles {
+            if let Some(r) = roles.get(rid) {
+                let pos = i64::from(r.position);
+                if pos > highest {
+                    highest = pos;
+                }
+                if r.permissions.contains(SPermissions::ADMINISTRATOR) {
+                    is_admin = true;
+                }
+            }
+        }
+        Ok((highest, is_admin))
+    }
+
+    async fn guild_member_permissions(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<u64, DiscordError> {
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let (owner_id, roles, _) = self.resolve_guild_roles_and_owner(guild_id).await?;
+        if uid == owner_id {
+            return Ok(Permissions::ALL);
+        }
+        let member = self.resolve_member(guild_id, user_id).await?;
+
+        let mut perms = SPermissions::empty();
+        let everyone_id = RoleId::new(gid.get());
+        if let Some(everyone) = roles.get(&everyone_id) {
+            perms |= everyone.permissions;
+        }
+        for rid in &member.roles {
+            if let Some(r) = roles.get(rid) {
+                perms |= r.permissions;
+            }
+        }
+        if perms.contains(SPermissions::ADMINISTRATOR) {
+            return Ok(Permissions::ALL);
+        }
+        Ok(perms.bits())
+    }
+
+    async fn role_info(&self, guild_id: &str, role_id: &str) -> Result<RoleInfo, DiscordError> {
+        if guild_id.is_empty() || role_id.is_empty() {
+            return Err(DiscordError::Api(
+                "guild ID and role ID are required".to_string(),
+            ));
+        }
+        let gid = parse_guild_id(guild_id)?;
+        let rid = parse_role_id(role_id)?;
+
+        if let Some(cache) = &self.cache {
+            if let Some(guild) = cache.guild(gid) {
+                if let Some(role) = guild.roles.get(&rid) {
+                    return Ok(role_to_info(role));
+                }
+            }
+        }
+
+        let http = self.http()?;
+        let roles = http
+            .get_guild_roles(gid)
+            .await
+            .map_err(DiscordError::from_serenity)?;
+        roles
+            .into_iter()
+            .find(|r| r.id == rid)
+            .map(|r| role_to_info(&r))
+            .ok_or_else(|| DiscordError::Api("role not found".to_string()))
+    }
+
+    async fn channel_guild_id(&self, channel_id: &str) -> Result<String, DiscordError> {
+        if channel_id.is_empty() {
+            return Err(DiscordError::Api("channel ID is required".to_string()));
+        }
+        let cid = parse_channel_id(channel_id)?;
+
+        if let Some(cache) = &self.cache {
+            for gid in cache.guilds() {
+                if let Some(g) = cache.guild(gid) {
+                    if g.channels.contains_key(&cid) || g.threads.iter().any(|t| t.id == cid) {
+                        return Ok(g.id.get().to_string());
+                    }
+                }
+            }
+        }
+
+        let http = self.http()?;
+        let ch = http
+            .get_channel(cid)
+            .await
+            .map_err(DiscordError::from_serenity)?;
+        match ch.guild() {
+            Some(gc) => Ok(gc.guild_id.get().to_string()),
+            None => Err(DiscordError::Api("channel is not a guild channel".to_string())),
+        }
+    }
+
+    async fn user_channel_permissions(
+        &self,
+        user_id: &str,
+        channel_id: &str,
+    ) -> Result<u64, DiscordError> {
+        let uid = parse_user_id(user_id)?;
+        let cid = parse_channel_id(channel_id)?;
+
+        if let Some(cache) = &self.cache {
+            for gid in cache.guilds() {
+                if let Some(g) = cache.guild(gid) {
+                    if let Some(ch) = g
+                        .channels
+                        .get(&cid)
+                        .or_else(|| g.threads.iter().find(|t| t.id == cid))
+                    {
+                        if let Some(member) = g.members.get(&uid) {
+                            return Ok(g.user_permissions_in(ch, member).bits());
+                        }
+                    }
+                }
+            }
+        }
+
+        let http = self.http()?;
+        let ch = http
+            .get_channel(cid)
+            .await
+            .map_err(DiscordError::from_serenity)?
+            .guild()
+            .ok_or_else(|| DiscordError::Api("channel is not a guild channel".to_string()))?;
+        let partial_guild = http
+            .get_guild(ch.guild_id)
+            .await
+            .map_err(DiscordError::from_serenity)?;
+        let member = http
+            .get_member(ch.guild_id, uid)
+            .await
+            .map_err(DiscordError::from_serenity)?;
+        Ok(partial_guild.user_permissions_in(&ch, &member).bits())
+    }
+}
+
+fn role_to_info(r: &Role) -> RoleInfo {
+    RoleInfo {
+        id: r.id.get().to_string(),
+        name: r.name.clone(),
+        position: i64::from(r.position),
+        managed: r.managed,
+        permissions: r.permissions.bits(),
+    }
+}
+
+fn parse_u64_id(raw: &str) -> Result<u64, DiscordError> {
+    if raw.is_empty() || raw.len() > 20 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(DiscordError::InvalidSnowflake(raw.to_string()));
+    }
+    let v = raw
+        .parse::<u64>()
+        .map_err(|_| DiscordError::InvalidSnowflake(raw.to_string()))?;
+    if v == 0 {
+        return Err(DiscordError::InvalidSnowflake(raw.to_string()));
+    }
+    Ok(v)
+}
+
+fn parse_guild_id(raw: &str) -> Result<GuildId, DiscordError> {
+    parse_u64_id(raw).map(GuildId::new)
+}
+
+fn parse_channel_id(raw: &str) -> Result<ChannelId, DiscordError> {
+    parse_u64_id(raw).map(ChannelId::new)
+}
+
+fn parse_user_id(raw: &str) -> Result<UserId, DiscordError> {
+    parse_u64_id(raw).map(UserId::new)
+}
+
+fn parse_role_id(raw: &str) -> Result<RoleId, DiscordError> {
+    parse_u64_id(raw).map(RoleId::new)
+}
+
+fn parse_interaction_id(raw: &str) -> Result<InteractionId, DiscordError> {
+    parse_u64_id(raw).map(InteractionId::new)
+}
+
+pub fn to_serenity_embed(e: Embed) -> CreateEmbed {
+    let mut ce = CreateEmbed::new();
+    if !e.title.is_empty() {
+        ce = ce.title(e.title);
+    }
+    if !e.description.is_empty() {
+        ce = ce.description(e.description);
+    }
+    if let Some(color) = e.color {
+        ce = ce.color(color);
+    }
+    for f in e.fields {
+        ce = ce.field(f.name, f.value, f.inline);
+    }
+    if let Some(footer) = e.footer {
+        let mut cf = CreateEmbedFooter::new(footer.text);
+        if !footer.icon_url.is_empty() {
+            cf = cf.icon_url(footer.icon_url);
+        }
+        ce = ce.footer(cf);
+    }
+    if let Some(thumb) = e.thumbnail {
+        if !thumb.url.is_empty() {
+            ce = ce.thumbnail(thumb.url);
+        }
+    }
+    if let Some(ts_str) = e.timestamp {
+        if let Ok(dt) = DateTime::parse_from_rfc3339(&ts_str) {
+            if let Ok(ts) = Timestamp::from_unix_timestamp(dt.timestamp()) {
+                ce = ce.timestamp(ts);
+            }
+        }
+    }
+    ce
+}
+
+fn to_serenity_channel_type(ct: ChannelType) -> SChannelType {
+    match ct {
+        ChannelType::GuildText => SChannelType::Text,
+        ChannelType::GuildVoice => SChannelType::Voice,
+        ChannelType::GuildCategory => SChannelType::Category,
+        ChannelType::GuildNews => SChannelType::News,
+        ChannelType::GuildNewsThread => SChannelType::NewsThread,
+        ChannelType::GuildPublicThread => SChannelType::PublicThread,
+        ChannelType::GuildPrivateThread => SChannelType::PrivateThread,
+        ChannelType::GuildStageVoice => SChannelType::Stage,
+        ChannelType::GuildForum => SChannelType::Forum,
+        ChannelType::GuildMedia => SChannelType::from(16),
+    }
+}
+
+pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
+    let mut buttons: Vec<CreateButton> = Vec::new();
+    for comp in row.components {
+        match comp {
+            Component::Button {
+                custom_id,
+                label,
+                style,
+                disabled,
+                url,
+            } => {
+                let mut btn = if let Some(u) = url {
+                    CreateButton::new_link(u)
+                } else {
+                    CreateButton::new(custom_id).style(match style {
+                        ButtonStyle::Primary => SButtonStyle::Primary,
+                        ButtonStyle::Secondary => SButtonStyle::Secondary,
+                        ButtonStyle::Success => SButtonStyle::Success,
+                        ButtonStyle::Danger => SButtonStyle::Danger,
+                        ButtonStyle::Link => SButtonStyle::Primary,
+                    })
+                };
+                if !label.is_empty() {
+                    btn = btn.label(label);
+                }
+                if disabled {
+                    btn = btn.disabled(true);
+                }
+                buttons.push(btn);
+            }
+            Component::SelectMenu {
+                kind,
+                custom_id,
+                placeholder,
+                min_values,
+                max_values,
+                options,
+                channel_types,
+                disabled,
+            } => {
+                let skind = match kind {
+                    SelectMenuKind::String => CreateSelectMenuKind::String {
+                        options: options
+                            .into_iter()
+                            .map(|o| {
+                                let mut so = CreateSelectMenuOption::new(o.label, o.value)
+                                    .default_selection(o.default);
+                                if !o.description.is_empty() {
+                                    so = so.description(o.description);
+                                }
+                                so
+                            })
+                            .collect(),
+                    },
+                    SelectMenuKind::User => CreateSelectMenuKind::User {
+                        default_users: None,
+                    },
+                    SelectMenuKind::Role => CreateSelectMenuKind::Role {
+                        default_roles: None,
+                    },
+                    SelectMenuKind::Mentionable => CreateSelectMenuKind::Mentionable {
+                        default_users: None,
+                        default_roles: None,
+                    },
+                    SelectMenuKind::Channel => CreateSelectMenuKind::Channel {
+                        channel_types: if channel_types.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                channel_types
+                                    .into_iter()
+                                    .map(to_serenity_channel_type)
+                                    .collect(),
+                            )
+                        },
+                        default_channels: None,
+                    },
+                };
+                let mut sm = CreateSelectMenu::new(custom_id, skind);
+                if !placeholder.is_empty() {
+                    sm = sm.placeholder(placeholder);
+                }
+                if let Some(min) = min_values {
+                    sm = sm.min_values(min);
+                }
+                if let Some(max) = max_values {
+                    sm = sm.max_values(max);
+                }
+                if disabled {
+                    sm = sm.disabled(true);
+                }
+                return CreateActionRow::SelectMenu(sm);
+            }
+            Component::TextInput {
+                custom_id,
+                label,
+                style,
+                placeholder,
+                value,
+                required,
+                min_length,
+                max_length,
+            } => {
+                let sstyle = match style {
+                    TextInputStyle::Short => SInputTextStyle::Short,
+                    TextInputStyle::Paragraph => SInputTextStyle::Paragraph,
+                };
+                let mut ti = CreateInputText::new(sstyle, label, custom_id).required(required);
+                if !placeholder.is_empty() {
+                    ti = ti.placeholder(placeholder);
+                }
+                if !value.is_empty() {
+                    ti = ti.value(value);
+                }
+                if let Some(min) = min_length {
+                    ti = ti.min_length(min);
+                }
+                if let Some(max) = max_length {
+                    ti = ti.max_length(max);
+                }
+                return CreateActionRow::InputText(ti);
+            }
+        }
+    }
+    CreateActionRow::Buttons(buttons)
+}
+
+fn to_serenity_response_message(data: InteractionResponseData) -> CreateInteractionResponseMessage {
+    let mut msg = CreateInteractionResponseMessage::new();
+    if !data.content.is_empty() {
+        msg = msg.content(data.content);
+    }
+    if !data.embeds.is_empty() {
+        msg = msg.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+    }
+    if !data.components.is_empty() {
+        msg = msg.components(
+            data.components
+                .into_iter()
+                .map(to_serenity_action_row)
+                .collect(),
+        );
+    }
+    if (data.flags & EPHEMERAL_FLAG) == EPHEMERAL_FLAG {
+        msg = msg.ephemeral(true);
+    }
+    msg
+}
+
+pub fn to_serenity_interaction_response(resp: InteractionResponse) -> CreateInteractionResponse {
+    let data = resp.data.unwrap_or_default();
+    match resp.kind {
+        InteractionResponseType::ChannelMessageWithSource => {
+            CreateInteractionResponse::Message(to_serenity_response_message(data))
+        }
+        InteractionResponseType::DeferredChannelMessageWithSource => {
+            CreateInteractionResponse::Defer(to_serenity_response_message(data))
+        }
+        InteractionResponseType::UpdateMessage => {
+            CreateInteractionResponse::UpdateMessage(to_serenity_response_message(data))
+        }
+        InteractionResponseType::DeferredUpdateMessage => CreateInteractionResponse::Acknowledge,
+        InteractionResponseType::ApplicationCommandAutocompleteResult => {
+            let mut ac = serenity::builder::CreateAutocompleteResponse::new();
+            for ch in data.choices {
+                ac = ac.add_string_choice(ch.name, ch.value);
+            }
+            CreateInteractionResponse::Autocomplete(ac)
+        }
+        InteractionResponseType::Modal => {
+            let rows: Vec<CreateActionRow> = data
+                .components
+                .into_iter()
+                .map(to_serenity_action_row)
+                .collect();
+            let modal = CreateModal::new(data.custom_id, data.title).components(rows);
+            CreateInteractionResponse::Modal(modal)
+        }
+    }
+}
+
+pub fn to_serenity_command(def: &CommandDef) -> CreateCommand {
+    let mut cmd = CreateCommand::new(&def.name).description(&def.description);
+    if let Some(perms) = def.default_member_permissions {
+        cmd = cmd.default_member_permissions(SPermissions::from_bits_truncate(perms));
+    }
+    #[allow(deprecated)]
+    if let Some(dm) = def.dm_permission {
+        cmd = cmd.dm_permission(dm);
+    }
+    if let Some(ctxs) = &def.contexts {
+        let mapped: Vec<InteractionContext> = ctxs
+            .iter()
+            .map(|c| match c {
+                InteractionContextType::Guild => InteractionContext::Guild,
+            })
+            .collect();
+        cmd = cmd.contexts(mapped);
+    }
+    for opt in &def.options {
+        cmd = cmd.add_option(to_serenity_command_option(opt));
+    }
+    cmd
+}
+
+fn to_serenity_command_option(opt: &CommandOptionDef) -> CreateCommandOption {
+    let kind = match opt.kind {
+        CommandOptionType::SubCommand => SOptionType::SubCommand,
+        CommandOptionType::SubCommandGroup => SOptionType::SubCommandGroup,
+        CommandOptionType::String => SOptionType::String,
+        CommandOptionType::Integer => SOptionType::Integer,
+        CommandOptionType::Boolean => SOptionType::Boolean,
+        CommandOptionType::User => SOptionType::User,
+        CommandOptionType::Channel => SOptionType::Channel,
+    };
+    let mut co = CreateCommandOption::new(kind, &opt.name, &opt.description)
+        .required(opt.required)
+        .set_autocomplete(opt.autocomplete);
+    for ch in &opt.choices {
+        co = co.add_string_choice(&ch.name, &ch.value);
+    }
+    if !opt.channel_types.is_empty() {
+        co = co.channel_types(
+            opt.channel_types
+                .iter()
+                .copied()
+                .map(to_serenity_channel_type)
+                .collect(),
+        );
+    }
+    if let Some(min) = opt.min_value {
+        if let Ok(min_u) = u64::try_from(min) {
+            co = co.min_int_value(min_u);
+        }
+    }
+    if let Some(max) = opt.max_value {
+        if let Ok(max_u) = u64::try_from(max) {
+            co = co.max_int_value(max_u);
+        }
+    }
+    for sub in &opt.options {
+        co = co.add_sub_option(to_serenity_command_option(sub));
+    }
+    co
+}
+
+pub fn from_serenity_user(u: &SUser) -> User {
+    User {
+        id: u.id.get().to_string(),
+        username: u.name.clone(),
+        discriminator: u
+            .discriminator
+            .map(|d| format!("{:04}", d.get()))
+            .unwrap_or_else(|| "0".to_string()),
+        global_name: u.global_name.clone().unwrap_or_default(),
+        bot: u.bot,
+    }
+}
+
+pub fn from_serenity_member(m: &SMember) -> Member {
+    Member {
+        guild_id: m.guild_id.get().to_string(),
+        user: Some(from_serenity_user(&m.user)),
+        nick: m.nick.clone().unwrap_or_default(),
+        roles: m.roles.iter().map(|r| r.get().to_string()).collect(),
+        permissions: m.permissions.map(|p| p.bits()).unwrap_or(0),
+    }
+}
+
+fn from_serenity_command_options(opts: &[CommandDataOption]) -> Vec<CommandOption> {
+    opts.iter()
+        .filter_map(|o| {
+            let value = match &o.value {
+                CommandDataOptionValue::String(s) => CommandOptionValue::String(s.clone()),
+                CommandDataOptionValue::Integer(i) => CommandOptionValue::Integer(*i),
+                CommandDataOptionValue::Boolean(b) => CommandOptionValue::Boolean(*b),
+                CommandDataOptionValue::User(u) => CommandOptionValue::User(u.get().to_string()),
+                CommandDataOptionValue::Channel(c) => {
+                    CommandOptionValue::Channel(c.get().to_string())
+                }
+                CommandDataOptionValue::Role(r) => CommandOptionValue::String(r.get().to_string()),
+                CommandDataOptionValue::Mentionable(m) => {
+                    CommandOptionValue::String(m.get().to_string())
+                }
+                CommandDataOptionValue::Attachment(a) => {
+                    CommandOptionValue::String(a.get().to_string())
+                }
+                CommandDataOptionValue::Number(n) => CommandOptionValue::String(n.to_string()),
+                CommandDataOptionValue::Autocomplete { value, .. } => {
+                    CommandOptionValue::String(value.clone())
+                }
+                CommandDataOptionValue::SubCommand(sub) => {
+                    CommandOptionValue::SubCommand(from_serenity_command_options(sub))
+                }
+                CommandDataOptionValue::SubCommandGroup(sub) => {
+                    CommandOptionValue::SubCommandGroup(from_serenity_command_options(sub))
+                }
+                _ => return None,
+            };
+            Some(CommandOption {
+                name: o.name.clone(),
+                value,
+            })
+        })
+        .collect()
+}
+
+fn from_serenity_message_components(msg: &SMessage) -> Message {
+    let components = msg
+        .components
+        .iter()
+        .map(|row| ActionRow {
+            components: row
+                .components
+                .iter()
+                .filter_map(|c| match c {
+                    ActionRowComponent::Button(b) => {
+                        let (custom_id, style, url) = match &b.data {
+                            ButtonKind::NonLink { custom_id, style } => {
+                                let mapped = match style {
+                                    SButtonStyle::Primary => ButtonStyle::Primary,
+                                    SButtonStyle::Secondary => ButtonStyle::Secondary,
+                                    SButtonStyle::Success => ButtonStyle::Success,
+                                    SButtonStyle::Danger => ButtonStyle::Danger,
+                                    _ => ButtonStyle::Primary,
+                                };
+                                (custom_id.clone(), mapped, None)
+                            }
+                            ButtonKind::Link { url } => {
+                                (String::new(), ButtonStyle::Link, Some(url.clone()))
+                            }
+                            _ => (String::new(), ButtonStyle::Secondary, None),
+                        };
+                        Some(Component::Button {
+                            custom_id,
+                            label: b.label.clone().unwrap_or_default(),
+                            style,
+                            disabled: b.disabled,
+                            url,
+                        })
+                    }
+                    _ => None,
+                })
+                .collect(),
+        })
+        .collect();
+
+    Message {
+        id: msg.id.get().to_string(),
+        channel_id: msg.channel_id.get().to_string(),
+        content: msg.content.clone(),
+        embeds: Vec::new(),
+        components,
+    }
+}
+
+pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
+    match i {
+        SInteraction::Command(cmd) => Some(Interaction {
+            id: cmd.id.get().to_string(),
+            token: cmd.token.clone(),
+            kind: InteractionType::ApplicationCommand,
+            guild_id: cmd.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+            channel_id: cmd.channel_id.get().to_string(),
+            member: cmd.member.as_deref().map(from_serenity_member),
+            user: Some(from_serenity_user(&cmd.user)),
+            message: None,
+            data: InteractionData::ApplicationCommand(ApplicationCommandData {
+                id: cmd.data.id.get().to_string(),
+                name: cmd.data.name.clone(),
+                options: from_serenity_command_options(&cmd.data.options),
+            }),
+        }),
+        SInteraction::Autocomplete(cmd) => Some(Interaction {
+            id: cmd.id.get().to_string(),
+            token: cmd.token.clone(),
+            kind: InteractionType::Autocomplete,
+            guild_id: cmd.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+            channel_id: cmd.channel_id.get().to_string(),
+            member: cmd.member.as_deref().map(from_serenity_member),
+            user: Some(from_serenity_user(&cmd.user)),
+            message: None,
+            data: InteractionData::Autocomplete(ApplicationCommandData {
+                id: cmd.data.id.get().to_string(),
+                name: cmd.data.name.clone(),
+                options: from_serenity_command_options(&cmd.data.options),
+            }),
+        }),
+        SInteraction::Component(comp) => {
+            let (component_type, values) = match &comp.data.kind {
+                ComponentInteractionDataKind::Button => (2, Vec::new()),
+                ComponentInteractionDataKind::StringSelect { values } => (3, values.clone()),
+                ComponentInteractionDataKind::UserSelect { values } => {
+                    (5, values.iter().map(|v| v.get().to_string()).collect())
+                }
+                ComponentInteractionDataKind::RoleSelect { values } => {
+                    (6, values.iter().map(|v| v.get().to_string()).collect())
+                }
+                ComponentInteractionDataKind::MentionableSelect { values } => {
+                    (7, values.iter().map(|v| v.get().to_string()).collect())
+                }
+                ComponentInteractionDataKind::ChannelSelect { values } => {
+                    (8, values.iter().map(|v| v.get().to_string()).collect())
+                }
+                ComponentInteractionDataKind::Unknown(v) => (*v, Vec::new()),
+            };
+            Some(Interaction {
+                id: comp.id.get().to_string(),
+                token: comp.token.clone(),
+                kind: InteractionType::MessageComponent,
+                guild_id: comp.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+                channel_id: comp.channel_id.get().to_string(),
+                member: comp.member.as_ref().map(from_serenity_member),
+                user: Some(from_serenity_user(&comp.user)),
+                message: Some(from_serenity_message_components(&comp.message)),
+                data: InteractionData::MessageComponent(MessageComponentData {
+                    custom_id: comp.data.custom_id.clone(),
+                    component_type,
+                    values,
+                }),
+            })
+        }
+        SInteraction::Modal(modal) => {
+            let components = modal
+                .data
+                .components
+                .iter()
+                .map(|row| {
+                    row.components
+                        .iter()
+                        .filter_map(|c| match c {
+                            ActionRowComponent::InputText(ti) => Some(ModalInputValue {
+                                custom_id: ti.custom_id.clone(),
+                                value: ti.value.clone().unwrap_or_default(),
+                            }),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .collect();
+            Some(Interaction {
+                id: modal.id.get().to_string(),
+                token: modal.token.clone(),
+                kind: InteractionType::ModalSubmit,
+                guild_id: modal.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+                channel_id: modal.channel_id.get().to_string(),
+                member: modal.member.as_ref().map(from_serenity_member),
+                user: Some(from_serenity_user(&modal.user)),
+                message: modal.message.as_deref().map(from_serenity_message_components),
+                data: InteractionData::ModalSubmit(ModalSubmitData {
+                    custom_id: modal.data.custom_id.clone(),
+                    components,
+                }),
+            })
+        }
+        SInteraction::Ping(_) | _ => None,
+    }
+}
+
+pub struct SerenityEventHandler {
+    pub router: Arc<Router>,
+    pub log_svc: Arc<LoggingService>,
+    pub bot_name: String,
+    pub adapter: Arc<RwLock<Option<Arc<SerenityAdapter>>>>,
+}
+
+impl SerenityEventHandler {
+    pub fn new(
+        router: Arc<Router>,
+        log_svc: Arc<LoggingService>,
+        bot_name: String,
+        adapter: Arc<RwLock<Option<Arc<SerenityAdapter>>>>,
+    ) -> Self {
+        Self {
+            router,
+            log_svc,
+            bot_name,
+            adapter,
+        }
+    }
+
+    fn client(&self, ctx: &Context) -> Arc<dyn DiscordClient> {
+        if let Ok(guard) = self.adapter.read() {
+            if let Some(existing) = guard.as_ref() {
+                return existing.clone();
+            }
+        }
+        let created = Arc::new(SerenityAdapter::new(ctx.cache.clone(), ctx.http.clone()));
+        if let Ok(mut guard) = self.adapter.write() {
+            if let Some(existing) = guard.as_ref() {
+                return existing.clone();
+            }
+            *guard = Some(created.clone());
+        }
+        created
+    }
+}
+
+fn find_guild_id_for_channel(cache: &Cache, channel_id: ChannelId) -> String {
+    for gid in cache.guilds() {
+        if let Some(g) = cache.guild(gid) {
+            if g.channels.contains_key(&channel_id)
+                || g.threads.iter().any(|t| t.id == channel_id)
+            {
+                return gid.get().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+#[async_trait]
+impl EventHandler for SerenityEventHandler {
+    async fn ready(&self, ctx: Context, data_about_bot: Ready) {
+        let bot_user_id = data_about_bot.user.id.get().to_string();
+        if let Ok(guard) = self.adapter.read() {
+            if let Some(existing) = guard.as_ref() {
+                existing.set_bot_user_id(bot_user_id.clone());
+            }
+        }
+
+        let cmds: Vec<CreateCommand> = self
+            .router
+            .commands()
+            .iter()
+            .map(to_serenity_command)
+            .collect();
+        if let Err(err) = Command::set_global_commands(&ctx.http, cmds).await {
+            error!(error = %err, "failed to bulk overwrite global commands");
+        }
+
+        ctx.set_activity(Some(ActivityData::playing(&self.bot_name)));
+        info!(
+            bot_name = %self.bot_name,
+            bot_user_id = %bot_user_id,
+            "bot is running"
+        );
+    }
+
+    async fn resume(&self, _ctx: Context, _event: ResumedEvent) {
+        info!("discord gateway session resumed");
+    }
+
+    async fn interaction_create(&self, ctx: Context, interaction: SInteraction) {
+        let Some(mapped) = from_serenity_interaction(&interaction) else {
+            return;
+        };
+        let client = self.client(&ctx);
+        // Dual dispatch: command/component router AND slash command audit log.
+        self.router
+            .handle_interaction(client.clone(), mapped.clone())
+            .await;
+        self.log_svc.on_interaction_create(&client, &mapped).await;
+    }
+
+    async fn guild_member_addition(&self, ctx: Context, new_member: SMember) {
+        let client = self.client(&ctx);
+        let add_event = GuildMemberAdd {
+            guild_id: new_member.guild_id.get().to_string(),
+            member: from_serenity_member(&new_member),
+        };
+        // Dual dispatch: onboarding welcome/autorole AND member_join log.
+        self.router
+            .handle_member_add(client.clone(), add_event)
+            .await;
+
+        let tag = new_member
+            .user
+            .primary_guild
+            .as_ref()
+            .map(serenity_bridge::server_tag_from_primary_guild);
+        let log_ev = log_types::GuildMemberAddEvent {
+            member: serenity_bridge::from_member(&new_member),
+        };
+        self.log_svc
+            .on_guild_member_add(&client, &log_ev, tag.as_ref())
+            .await;
+    }
+
+    async fn guild_member_removal(
+        &self,
+        ctx: Context,
+        guild_id: GuildId,
+        user: SUser,
+        member_data_if_available: Option<SMember>,
+    ) {
+        let client = self.client(&ctx);
+        let roles = member_data_if_available
+            .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
+            .unwrap_or_default();
+        self.log_svc
+            .on_guild_member_remove(
+                &client,
+                &log_types::GuildMemberRemoveEvent {
+                    guild_id: guild_id.get().to_string(),
+                    user: serenity_bridge::from_user(&user),
+                    roles,
+                },
+            )
+            .await;
+    }
+
+    async fn guild_member_update(
+        &self,
+        ctx: Context,
+        old_if_available: Option<SMember>,
+        new: Option<SMember>,
+        event: SGuildMemberUpdateEvent,
+    ) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_guild_member_update(
+            &self.log_svc,
+            &client,
+            old_if_available.as_ref(),
+            new.as_ref(),
+            &event,
+        )
+        .await;
+    }
+
+    async fn guild_members_chunk(&self, _ctx: Context, chunk: SGuildMembersChunkEvent) {
+        serenity_bridge::dispatch_guild_members_chunk(&self.log_svc, &chunk).await;
+    }
+
+    async fn user_update(&self, ctx: Context, _old_data: Option<CurrentUser>, new: CurrentUser) {
+        let client = self.client(&ctx);
+        let tag = new
+            .primary_guild
+            .as_ref()
+            .map(serenity_bridge::server_tag_from_primary_guild);
+        self.log_svc
+            .on_user_update(
+                &client,
+                &log_types::UserUpdateEvent {
+                    user: serenity_bridge::from_user(&new),
+                },
+                tag.as_ref(),
+            )
+            .await;
+    }
+
+    async fn presence_update(&self, ctx: Context, new_data: Presence) {
+        let client = self.client(&ctx);
+        let (ev, patch) = serenity_bridge::from_presence(&new_data);
+        self.log_svc
+            .on_presence_update_with_profile(&client, &ev, Some(&patch))
+            .await;
+    }
+
+    async fn typing_start(&self, ctx: Context, event: STypingStartEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_typing_start(&self.log_svc, &client, &event).await;
+    }
+
+    async fn voice_state_update(&self, ctx: Context, old: Option<VoiceState>, new: VoiceState) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_voice_state(&new, old.as_ref());
+        self.log_svc.on_voice_state_update(&client, &ev).await;
+    }
+
+    async fn stage_instance_create(&self, ctx: Context, stage_instance: StageInstance) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_stage_instance(&stage_instance);
+        self.log_svc.on_stage_instance_create(&client, &ev).await;
+    }
+
+    async fn stage_instance_update(&self, ctx: Context, stage_instance: StageInstance) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_stage_instance(&stage_instance);
+        self.log_svc.on_stage_instance_update(&client, &ev).await;
+    }
+
+    async fn stage_instance_delete(&self, ctx: Context, stage_instance: StageInstance) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_stage_instance(&stage_instance);
+        self.log_svc.on_stage_instance_delete(&client, &ev).await;
+    }
+
+    async fn guild_ban_addition(&self, ctx: Context, guild_id: GuildId, banned_user: SUser) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_ban_add(
+                &client,
+                &log_types::GuildBanEvent {
+                    guild_id: guild_id.get().to_string(),
+                    user: serenity_bridge::from_user(&banned_user),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_ban_removal(&self, ctx: Context, guild_id: GuildId, unbanned_user: SUser) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_ban_remove(
+                &client,
+                &log_types::GuildBanEvent {
+                    guild_id: guild_id.get().to_string(),
+                    user: serenity_bridge::from_user(&unbanned_user),
+                },
+            )
+            .await;
+    }
+
+    async fn message(&self, ctx: Context, new_message: SMessage) {
+        let client = self.client(&ctx);
+        let msg = serenity_bridge::from_message(&new_message);
+        self.log_svc
+            .on_message_create(&client, &log_types::MessageCreateEvent { message: msg })
+            .await;
+    }
+
+    async fn message_update(
+        &self,
+        ctx: Context,
+        _old_if_available: Option<SMessage>,
+        new: Option<SMessage>,
+        event: SMessageUpdateEvent,
+    ) {
+        let client = self.client(&ctx);
+        let msg = match new {
+            Some(m) => serenity_bridge::from_message(&m),
+            None => serenity_bridge::from_message_update(&event),
+        };
+        self.log_svc
+            .on_message_update(&client, &log_types::MessageUpdateEvent { message: msg })
+            .await;
+    }
+
+    async fn message_delete(
+        &self,
+        ctx: Context,
+        channel_id: ChannelId,
+        deleted_message_id: MessageId,
+        guild_id: Option<GuildId>,
+    ) {
+        let client = self.client(&ctx);
+        let gid = guild_id
+            .map(|g| g.get().to_string())
+            .unwrap_or_else(|| find_guild_id_for_channel(&ctx.cache, channel_id));
+        self.log_svc
+            .on_message_delete(
+                &client,
+                &log_types::MessageDeleteEvent {
+                    id: deleted_message_id.get().to_string(),
+                    guild_id: gid,
+                    channel_id: channel_id.get().to_string(),
+                    before_delete: None,
+                },
+            )
+            .await;
+    }
+
+    async fn message_delete_bulk(
+        &self,
+        ctx: Context,
+        channel_id: ChannelId,
+        multiple_deleted_messages_ids: Vec<MessageId>,
+        guild_id: Option<GuildId>,
+    ) {
+        let client = self.client(&ctx);
+        let gid = guild_id
+            .map(|g| g.get().to_string())
+            .unwrap_or_else(|| find_guild_id_for_channel(&ctx.cache, channel_id));
+        self.log_svc
+            .on_message_delete_bulk(
+                &client,
+                &log_types::MessageDeleteBulkEvent {
+                    guild_id: gid,
+                    channel_id: channel_id.get().to_string(),
+                    messages: multiple_deleted_messages_ids
+                        .iter()
+                        .map(|m| m.get().to_string())
+                        .collect(),
+                },
+            )
+            .await;
+    }
+
+    async fn reaction_add(&self, ctx: Context, add_reaction: Reaction) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_reaction_add(&self.log_svc, &client, &add_reaction).await;
+    }
+
+    async fn reaction_remove(&self, ctx: Context, removed_reaction: Reaction) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_reaction_remove(&self.log_svc, &client, &removed_reaction).await;
+    }
+
+    async fn reaction_remove_all(
+        &self,
+        ctx: Context,
+        channel_id: ChannelId,
+        removed_from_message_id: MessageId,
+    ) {
+        let client = self.client(&ctx);
+        let gid = find_guild_id_for_channel(&ctx.cache, channel_id);
+        self.log_svc
+            .on_message_reaction_remove_all(
+                &client,
+                &log_types::MessageReactionRemoveAllEvent {
+                    guild_id: gid,
+                    channel_id: channel_id.get().to_string(),
+                    message_id: removed_from_message_id.get().to_string(),
+                },
+            )
+            .await;
+    }
+
+    async fn reaction_remove_emoji(&self, ctx: Context, removed_reactions: Reaction) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_reaction_remove_emoji(
+            &self.log_svc,
+            &client,
+            &removed_reactions,
+        )
+        .await;
+    }
+
+    async fn channel_pins_update(&self, ctx: Context, pin: SChannelPinsUpdateEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_channel_pins_update(&self.log_svc, &client, &pin).await;
+    }
+
+    async fn poll_vote_add(&self, ctx: Context, event: SMessagePollVoteAddEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_poll_vote_add(&self.log_svc, &client, &event).await;
+    }
+
+    async fn poll_vote_remove(&self, ctx: Context, event: SMessagePollVoteRemoveEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_poll_vote_remove(&self.log_svc, &client, &event).await;
+    }
+
+    async fn guild_create(&self, _ctx: Context, guild: Guild, _is_new: Option<bool>) {
+        let (ev, tags) = serenity_bridge::from_guild(&guild);
+        self.log_svc.on_guild_create(&ev, Some(&tags)).await;
+    }
+
+    async fn guild_delete(&self, _ctx: Context, incomplete: UnavailableGuild, _full: Option<Guild>) {
+        self.log_svc
+            .on_guild_delete(&incomplete.id.get().to_string(), incomplete.unavailable)
+            .await;
+    }
+
+    async fn guild_update(
+        &self,
+        ctx: Context,
+        _old_data_if_available: Option<Guild>,
+        new_data: PartialGuild,
+    ) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_partial_guild(&new_data);
+        self.log_svc.on_guild_update(&client, &ev).await;
+    }
+
+    async fn channel_create(&self, ctx: Context, channel: GuildChannel) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_guild_channel(&channel);
+        self.log_svc.on_channel_create(&client, &ev).await;
+    }
+
+    async fn channel_update(
+        &self,
+        ctx: Context,
+        old: Option<GuildChannel>,
+        new: GuildChannel,
+    ) {
+        let client = self.client(&ctx);
+        let ev = log_types::ChannelUpdateEvent {
+            channel: serenity_bridge::from_guild_channel(&new),
+            before_update: old.as_ref().map(serenity_bridge::from_guild_channel),
+        };
+        self.log_svc.on_channel_update(&client, &ev).await;
+    }
+
+    async fn channel_delete(
+        &self,
+        ctx: Context,
+        channel: GuildChannel,
+        _messages: Option<Vec<SMessage>>,
+    ) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_guild_channel(&channel);
+        self.log_svc.on_channel_delete(&client, &ev).await;
+    }
+
+    async fn thread_create(&self, ctx: Context, thread: GuildChannel) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_guild_channel(&thread);
+        self.log_svc.on_thread_create(&client, &ev).await;
+    }
+
+    async fn thread_update(&self, ctx: Context, old: Option<GuildChannel>, new: GuildChannel) {
+        let client = self.client(&ctx);
+        let ev = log_types::ThreadUpdateEvent {
+            channel: serenity_bridge::from_guild_channel(&new),
+            before_update: old.as_ref().map(serenity_bridge::from_guild_channel),
+        };
+        self.log_svc.on_thread_update(&client, &ev).await;
+    }
+
+    async fn thread_delete(
+        &self,
+        ctx: Context,
+        thread: PartialGuildChannel,
+        full_thread_data: Option<GuildChannel>,
+    ) {
+        let client = self.client(&ctx);
+        let ev = full_thread_data
+            .as_ref()
+            .map(serenity_bridge::from_guild_channel)
+            .unwrap_or_else(|| serenity_bridge::from_partial_guild_channel(&thread));
+        self.log_svc.on_thread_delete(&client, &ev).await;
+    }
+
+    async fn thread_list_sync(&self, _ctx: Context, thread_list_sync: SThreadListSyncEvent) {
+        serenity_bridge::dispatch_thread_list_sync(&self.log_svc, &thread_list_sync).await;
+    }
+
+    async fn thread_members_update(
+        &self,
+        ctx: Context,
+        thread_members_update: SThreadMembersUpdateEvent,
+    ) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_thread_members_update(
+            &self.log_svc,
+            &client,
+            &thread_members_update,
+        )
+        .await;
+    }
+
+    async fn thread_member_update(&self, ctx: Context, thread_member: ThreadMember) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_thread_member_update(&self.log_svc, &client, &thread_member)
+            .await;
+    }
+
+    async fn guild_role_create(&self, ctx: Context, new: Role) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_role_create(
+                &client,
+                &log_types::GuildRoleEvent {
+                    guild_id: new.guild_id.get().to_string(),
+                    role: serenity_bridge::from_role(&new),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_role_update(
+        &self,
+        ctx: Context,
+        _old_data_if_available: Option<Role>,
+        new: Role,
+    ) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_role_update(
+                &client,
+                &log_types::GuildRoleEvent {
+                    guild_id: new.guild_id.get().to_string(),
+                    role: serenity_bridge::from_role(&new),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_role_delete(
+        &self,
+        ctx: Context,
+        guild_id: GuildId,
+        removed_role_id: RoleId,
+        _removed_role_data_if_available: Option<Role>,
+    ) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_role_delete(
+                &client,
+                &log_types::GuildRoleDeleteEvent {
+                    guild_id: guild_id.get().to_string(),
+                    role_id: removed_role_id.get().to_string(),
+                },
+            )
+            .await;
+    }
+
+    async fn invite_create(&self, ctx: Context, data: SInviteCreateEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_invite_create(&self.log_svc, &client, &data).await;
+    }
+
+    async fn invite_delete(&self, ctx: Context, data: SInviteDeleteEvent) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_invite_delete(&self.log_svc, &client, &data).await;
+    }
+
+    async fn guild_emojis_update(
+        &self,
+        ctx: Context,
+        guild_id: GuildId,
+        current_state: HashMap<EmojiId, Emoji>,
+    ) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_emojis_update(
+                &client,
+                &log_types::GuildEmojisUpdateEvent {
+                    guild_id: guild_id.get().to_string(),
+                    emojis: current_state
+                        .values()
+                        .map(serenity_bridge::from_emoji)
+                        .collect(),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_stickers_update(
+        &self,
+        ctx: Context,
+        guild_id: GuildId,
+        current_state: HashMap<StickerId, Sticker>,
+    ) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_stickers_update(
+                &client,
+                &log_types::GuildStickersUpdateEvent {
+                    guild_id: guild_id.get().to_string(),
+                    stickers: current_state
+                        .values()
+                        .map(serenity_bridge::from_sticker)
+                        .collect(),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_scheduled_event_create(&self, ctx: Context, event: ScheduledEvent) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_scheduled_event(&event);
+        self.log_svc
+            .on_guild_scheduled_event_create(&client, &ev)
+            .await;
+    }
+
+    async fn guild_scheduled_event_update(&self, ctx: Context, event: ScheduledEvent) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_scheduled_event(&event);
+        self.log_svc
+            .on_guild_scheduled_event_update(&client, &ev)
+            .await;
+    }
+
+    async fn guild_scheduled_event_delete(&self, ctx: Context, event: ScheduledEvent) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_scheduled_event(&event);
+        self.log_svc
+            .on_guild_scheduled_event_delete(&client, &ev)
+            .await;
+    }
+
+    async fn guild_scheduled_event_user_add(
+        &self,
+        ctx: Context,
+        subscribed: GuildScheduledEventUserAddEvent,
+    ) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_scheduled_event_user_add(&self.log_svc, &client, &subscribed)
+            .await;
+    }
+
+    async fn guild_scheduled_event_user_remove(
+        &self,
+        ctx: Context,
+        unsubscribed: GuildScheduledEventUserRemoveEvent,
+    ) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_scheduled_event_user_remove(
+            &self.log_svc,
+            &client,
+            &unsubscribed,
+        )
+        .await;
+    }
+
+    async fn auto_moderation_rule_create(&self, ctx: Context, rule: SAutoModRule) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_automod_rule(&rule);
+        self.log_svc.on_automod_rule_create(&client, &ev).await;
+    }
+
+    async fn auto_moderation_rule_update(&self, ctx: Context, rule: SAutoModRule) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_automod_rule(&rule);
+        self.log_svc.on_automod_rule_update(&client, &ev).await;
+    }
+
+    async fn auto_moderation_rule_delete(&self, ctx: Context, rule: SAutoModRule) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_automod_rule(&rule);
+        self.log_svc.on_automod_rule_delete(&client, &ev).await;
+    }
+
+    async fn auto_moderation_action_execution(&self, ctx: Context, execution: ActionExecution) {
+        let client = self.client(&ctx);
+        let ev = serenity_bridge::from_automod_action(&execution);
+        self.log_svc
+            .on_automod_action_execution(&client, &ev)
+            .await;
+    }
+
+    async fn webhook_update(&self, ctx: Context, guild_id: GuildId, belongs_to_channel_id: ChannelId) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_webhooks_update(
+                &client,
+                &log_types::WebhooksUpdateEvent {
+                    guild_id: guild_id.get().to_string(),
+                    channel_id: belongs_to_channel_id.get().to_string(),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_integrations_update(&self, ctx: Context, guild_id: GuildId) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_guild_integrations_update(
+                &client,
+                &log_types::GuildIntegrationsUpdateEvent {
+                    guild_id: guild_id.get().to_string(),
+                },
+            )
+            .await;
+    }
+
+    async fn integration_create(&self, ctx: Context, integration: Integration) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_integration_create(&self.log_svc, &client, &integration).await;
+    }
+
+    async fn integration_update(&self, ctx: Context, integration: Integration) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_integration_update(&self.log_svc, &client, &integration).await;
+    }
+
+    async fn integration_delete(
+        &self,
+        ctx: Context,
+        integration_id: IntegrationId,
+        guild_id: GuildId,
+        application_id: Option<serenity::all::ApplicationId>,
+    ) {
+        let client = self.client(&ctx);
+        self.log_svc
+            .on_integration_delete(
+                &client,
+                &log_types::IntegrationDeleteEvent {
+                    guild_id: guild_id.get().to_string(),
+                    id: integration_id.get().to_string(),
+                    application_id: application_id
+                        .map(|a| a.get().to_string())
+                        .unwrap_or_default(),
+                },
+            )
+            .await;
+    }
+
+    async fn guild_audit_log_entry_create(
+        &self,
+        ctx: Context,
+        entry: AuditLogEntry,
+        guild_id: GuildId,
+    ) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_audit_log_entry(&self.log_svc, &client, guild_id.get(), &entry)
+            .await;
+    }
+
+    async fn command_permissions_update(&self, ctx: Context, permission: CommandPermissions) {
+        let client = self.client(&ctx);
+        serenity_bridge::dispatch_command_permissions_update(&self.log_svc, &client, &permission)
+            .await;
+    }
+
+    async fn category_create(&self, _ctx: Context, _category: GuildChannel) {}
+    async fn category_delete(&self, _ctx: Context, _category: GuildChannel) {}
+
+    async fn ratelimit(&self, data: serenity::http::RatelimitInfo) {
+        warn!(limit = data.limit, remaining = ?data.timeout, global = data.global, "discord http ratelimit");
+    }
+}

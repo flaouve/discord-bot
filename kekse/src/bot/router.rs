@@ -1,0 +1,489 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, RwLock};
+
+use tracing::{error, warn};
+
+use super::client::DiscordClient;
+use super::types::{
+    CommandDef, GuildMemberAdd, Interaction, InteractionContextType, InteractionData,
+    InteractionResponse, InteractionResponseData, InteractionResponseType, InteractionType,
+    Member, Permissions, EPHEMERAL_FLAG,
+};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub type CommandHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type ComponentHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type AutocompleteHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type ModalHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type MemberAddHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, GuildMemberAdd) -> BoxFuture<'static, ()> + Send + Sync>;
+
+#[derive(Clone)]
+struct CommandEntry {
+    required_perm: u64,
+    guild_only: bool,
+    handler: CommandHandler,
+}
+
+#[derive(Clone)]
+struct ComponentEntry {
+    prefix: String,
+    required_perm: u64,
+    guild_only: bool,
+    handler: ComponentHandler,
+}
+
+#[derive(Clone)]
+struct ModalEntry {
+    prefix: String,
+    required_perm: u64,
+    guild_only: bool,
+    handler: ModalHandler,
+}
+
+#[derive(Clone)]
+struct AutocompleteEntry {
+    required_perm: u64,
+    guild_only: bool,
+    handler: AutocompleteHandler,
+}
+
+#[derive(Default)]
+struct RouterState {
+    commands: HashMap<String, CommandEntry>,
+    command_defs: Vec<CommandDef>,
+    components: Vec<ComponentEntry>,
+    modals: Vec<ModalEntry>,
+    autocompletes: HashMap<String, AutocompleteEntry>,
+    member_add: Vec<MemberAddHandler>,
+}
+
+pub struct Router {
+    state: RwLock<RouterState>,
+}
+
+impl Default for Router {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Router {
+    pub fn new() -> Self {
+        Self {
+            state: RwLock::new(RouterState::default()),
+        }
+    }
+
+    pub fn register_command<F>(&self, mut def: CommandDef, required_perm: u64, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if def.name.is_empty() {
+            return;
+        }
+
+        let guild_only = def.name != "help";
+        if guild_only {
+            if def.dm_permission.is_none() {
+                def.dm_permission = Some(false);
+            }
+            if def.contexts.is_none() {
+                def.contexts = Some(vec![InteractionContextType::Guild]);
+            }
+        }
+
+        let mut st = self.state.write().unwrap();
+        if !st.commands.contains_key(&def.name) {
+            st.command_defs.push(def.clone());
+        } else if let Some(existing) = st.command_defs.iter_mut().find(|c| c.name == def.name) {
+            *existing = def.clone();
+        }
+
+        st.commands.insert(
+            def.name,
+            CommandEntry {
+                required_perm,
+                guild_only,
+                handler: Arc::new(handler),
+            },
+        );
+    }
+
+    pub fn register_component<F>(&self, prefix: &str, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_component_with_perm(prefix, 0, true, handler);
+    }
+
+    pub fn register_component_with_perm<F>(
+        &self,
+        prefix: &str,
+        required_perm: u64,
+        guild_only: bool,
+        handler: F,
+    ) where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if prefix.is_empty() {
+            return;
+        }
+        let handler: ComponentHandler = Arc::new(handler);
+        let mut st = self.state.write().unwrap();
+        if let Some(existing) = st.components.iter_mut().find(|c| c.prefix == prefix) {
+            existing.required_perm = required_perm;
+            existing.guild_only = guild_only;
+            existing.handler = handler;
+            return;
+        }
+        st.components.push(ComponentEntry {
+            prefix: prefix.to_string(),
+            required_perm,
+            guild_only,
+            handler,
+        });
+    }
+
+    pub fn register_autocomplete<F>(&self, command_name: &str, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_autocomplete_with_perm(command_name, 0, true, handler);
+    }
+
+    pub fn register_autocomplete_with_perm<F>(
+        &self,
+        command_name: &str,
+        required_perm: u64,
+        guild_only: bool,
+        handler: F,
+    ) where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if command_name.is_empty() {
+            return;
+        }
+        let mut st = self.state.write().unwrap();
+        st.autocompletes.insert(
+            command_name.to_string(),
+            AutocompleteEntry {
+                required_perm,
+                guild_only,
+                handler: Arc::new(handler),
+            },
+        );
+    }
+
+    pub fn register_modal<F>(&self, prefix: &str, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_modal_with_perm(prefix, 0, true, handler);
+    }
+
+    pub fn register_modal_with_perm<F>(
+        &self,
+        prefix: &str,
+        required_perm: u64,
+        guild_only: bool,
+        handler: F,
+    ) where
+        F: Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if prefix.is_empty() {
+            return;
+        }
+        let handler: ModalHandler = Arc::new(handler);
+        let mut st = self.state.write().unwrap();
+        if let Some(existing) = st.modals.iter_mut().find(|m| m.prefix == prefix) {
+            existing.required_perm = required_perm;
+            existing.guild_only = guild_only;
+            existing.handler = handler;
+            return;
+        }
+        st.modals.push(ModalEntry {
+            prefix: prefix.to_string(),
+            required_perm,
+            guild_only,
+            handler,
+        });
+    }
+
+    pub fn register_member_add<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, GuildMemberAdd) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.state.write().unwrap();
+        st.member_add.push(Arc::new(handler));
+    }
+
+    pub fn commands(&self) -> Vec<CommandDef> {
+        self.state.read().unwrap().command_defs.clone()
+    }
+
+    pub async fn handle_interaction(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: Interaction,
+    ) {
+        match interaction.kind {
+            InteractionType::ApplicationCommand => {
+                let InteractionData::ApplicationCommand(ref data) = interaction.data else {
+                    return;
+                };
+                let cmd_name = data.name.clone();
+                let entry = { self.state.read().unwrap().commands.get(&cmd_name).cloned() };
+                let Some(entry) = entry else {
+                    warn!(command = %cmd_name, "unknown application command");
+                    reply_ephemeral(client.as_ref(), &interaction, "Unknown command.").await;
+                    return;
+                };
+
+                if entry.guild_only
+                    && (interaction.guild_id.is_empty() || interaction.member.is_none())
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "This command can only be used inside a server.",
+                    )
+                    .await;
+                    return;
+                }
+
+                if entry.required_perm != 0
+                    && !has_permission(interaction.member.as_ref(), entry.required_perm)
+                {
+                    warn!(command = %cmd_name, guild_id = %interaction.guild_id, "command permission denied");
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "You do not have permission to use this command.",
+                    )
+                    .await;
+                    return;
+                }
+
+                let guild_id = interaction.guild_id.clone();
+                let handler = entry.handler;
+                run_isolated(move || handler(client, interaction), "interaction", &guild_id).await;
+            }
+            InteractionType::MessageComponent => {
+                let InteractionData::MessageComponent(ref data) = interaction.data else {
+                    return;
+                };
+                let custom_id = data.custom_id.clone();
+                let matched = {
+                    self.state
+                        .read()
+                        .unwrap()
+                        .components
+                        .iter()
+                        .find(|c| custom_id.starts_with(&c.prefix))
+                        .cloned()
+                };
+                let Some(matched) = matched else {
+                    warn!(custom_id = %custom_id, "unhandled component interaction");
+                    return;
+                };
+
+                if matched.guild_only
+                    && (interaction.guild_id.is_empty() || interaction.member.is_none())
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "This interaction can only be used inside a server.",
+                    )
+                    .await;
+                    return;
+                }
+
+                if matched.required_perm != 0
+                    && !has_permission(interaction.member.as_ref(), matched.required_perm)
+                {
+                    warn!(custom_id = %custom_id, guild_id = %interaction.guild_id, "component permission denied");
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "You do not have permission to use this control.",
+                    )
+                    .await;
+                    return;
+                }
+
+                let guild_id = interaction.guild_id.clone();
+                let handler = matched.handler;
+                run_isolated(move || handler(client, interaction), "interaction", &guild_id).await;
+            }
+            InteractionType::Autocomplete => {
+                let InteractionData::Autocomplete(ref data) = interaction.data else {
+                    return;
+                };
+                let entry = {
+                    self.state
+                        .read()
+                        .unwrap()
+                        .autocompletes
+                        .get(&data.name)
+                        .cloned()
+                };
+                let Some(entry) = entry else {
+                    return;
+                };
+                if entry.guild_only
+                    && (interaction.guild_id.is_empty() || interaction.member.is_none())
+                {
+                    return;
+                }
+                if entry.required_perm != 0
+                    && !has_permission(interaction.member.as_ref(), entry.required_perm)
+                {
+                    return;
+                }
+
+                let guild_id = interaction.guild_id.clone();
+                let handler = entry.handler;
+                run_isolated(move || handler(client, interaction), "autocomplete", &guild_id).await;
+            }
+            InteractionType::ModalSubmit => {
+                let InteractionData::ModalSubmit(ref data) = interaction.data else {
+                    return;
+                };
+                let custom_id = data.custom_id.clone();
+                let matched = {
+                    self.state
+                        .read()
+                        .unwrap()
+                        .modals
+                        .iter()
+                        .find(|m| custom_id.starts_with(&m.prefix))
+                        .cloned()
+                };
+                let Some(matched) = matched else {
+                    warn!(custom_id = %custom_id, "unhandled modal interaction");
+                    reply_ephemeral(client.as_ref(), &interaction, "Unknown modal.").await;
+                    return;
+                };
+
+                if matched.guild_only
+                    && (interaction.guild_id.is_empty() || interaction.member.is_none())
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "This form can only be submitted inside a server.",
+                    )
+                    .await;
+                    return;
+                }
+
+                if matched.required_perm != 0
+                    && !has_permission(interaction.member.as_ref(), matched.required_perm)
+                {
+                    warn!(custom_id = %custom_id, guild_id = %interaction.guild_id, "modal permission denied");
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "You do not have permission to submit this form.",
+                    )
+                    .await;
+                    return;
+                }
+
+                let guild_id = interaction.guild_id.clone();
+                let handler = matched.handler;
+                run_isolated(move || handler(client, interaction), "modal", &guild_id).await;
+            }
+        }
+    }
+
+    pub async fn handle_member_add(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: GuildMemberAdd,
+    ) {
+        let handlers = { self.state.read().unwrap().member_add.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "member_add", &guild_id).await;
+        }
+    }
+}
+
+async fn run_isolated<F>(build_fut: F, kind: &str, guild_id: &str)
+where
+    F: FnOnce() -> BoxFuture<'static, ()> + Send + 'static,
+{
+    let handle = tokio::spawn(async move {
+        let fut = build_fut();
+        fut.await;
+    });
+    if let Err(join_err) = handle.await {
+        if join_err.is_panic() {
+            error!(kind, guild_id, "panic recovered in handler");
+        } else {
+            error!(kind, guild_id, error = %join_err, "handler task failed");
+        }
+    }
+}
+
+pub async fn reply_ephemeral(
+    client: &dyn DiscordClient,
+    interaction: &Interaction,
+    content: &str,
+) {
+    let resp = InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(InteractionResponseData {
+            content: content.to_string(),
+            flags: EPHEMERAL_FLAG,
+            ..Default::default()
+        }),
+    };
+    if let Err(err) = client.interaction_respond(interaction, resp).await {
+        error!(error = %err, "failed to send ephemeral interaction response");
+    }
+}
+
+pub fn has_permission(member: Option<&Member>, perm: u64) -> bool {
+    let Some(m) = member else {
+        return false;
+    };
+    (m.permissions & perm) == perm
+        || (m.permissions & Permissions::ADMINISTRATOR) == Permissions::ADMINISTRATOR
+}

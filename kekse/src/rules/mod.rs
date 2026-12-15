@@ -1,0 +1,98 @@
+pub mod service;
+
+use std::sync::Arc;
+
+use crate::bot::router::Router;
+use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
+use crate::store::{GuildRepo, RuleRepo};
+
+pub use service::{RulesService, RULES_MODAL_PREFIX, RULES_UI_PREFIX};
+
+/// Registers `/rules` (public view), `/rules-manage` (Manage Server / Admin),
+/// the `rules_ui:` component handler, and the `rules_modal:` modal handler on `router`.
+pub fn register(router: &Router, rules: Arc<RuleRepo>, guilds: Arc<GuildRepo>) {
+    let svc = Arc::new(RulesService::new(rules, guilds));
+
+    let rules_cmd = CommandDef {
+        name: "rules".to_string(),
+        description: "View server rules".to_string(),
+        default_member_permissions: None,
+        options: vec![CommandOptionDef {
+            kind: CommandOptionType::SubCommand,
+            name: "view".to_string(),
+            description: "View server rules (all or a specific rule number)".to_string(),
+            options: vec![
+                CommandOptionDef {
+                    kind: CommandOptionType::Integer,
+                    name: "number".to_string(),
+                    description: "Specific rule number to view".to_string(),
+                    min_value: Some(1),
+                    ..Default::default()
+                },
+                CommandOptionDef {
+                    kind: CommandOptionType::Boolean,
+                    name: "public".to_string(),
+                    description: "Show publicly in the channel (default: false, only visible to you)"
+                        .to_string(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let svc_rules = svc.clone();
+    router.register_command(rules_cmd, 0, move |client, interaction| {
+        let svc = svc_rules.clone();
+        Box::pin(async move {
+            svc.handle_rules(client.as_ref(), &interaction).await;
+        })
+    });
+
+    let manage_cmd = CommandDef {
+        name: "rules-manage".to_string(),
+        description: "Open the interactive server rules manager".to_string(),
+        default_member_permissions: Some(Permissions::MANAGE_GUILD),
+        ..Default::default()
+    };
+
+    let svc_manage = svc.clone();
+    router.register_command(
+        manage_cmd,
+        Permissions::MANAGE_GUILD,
+        move |client, interaction| {
+            let svc = svc_manage.clone();
+            Box::pin(async move {
+                svc.handle_rules_manage(client.as_ref(), &interaction).await;
+            })
+        },
+    );
+
+    let svc_comp = svc.clone();
+    router.register_component_with_perm(
+        RULES_UI_PREFIX,
+        Permissions::MANAGE_GUILD,
+        true,
+        move |client, interaction| {
+            let svc = svc_comp.clone();
+            Box::pin(async move {
+                svc.handle_rules_component(client.as_ref(), &interaction)
+                    .await;
+            })
+        },
+    );
+
+    let svc_modal = svc;
+    router.register_modal_with_perm(
+        RULES_MODAL_PREFIX,
+        Permissions::MANAGE_GUILD,
+        true,
+        move |client, interaction| {
+            let svc = svc_modal.clone();
+            Box::pin(async move {
+                svc.handle_rules_modal(client.as_ref(), &interaction).await;
+            })
+        },
+    );
+}

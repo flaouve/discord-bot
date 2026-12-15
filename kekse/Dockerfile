@@ -1,25 +1,25 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26-alpine AS builder
+FROM rust:1-bookworm AS builder
 
 WORKDIR /src
 
-COPY go.mod go.sum ./
-RUN go mod download
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo build --release --locked
 
-COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kekse-bot ./cmd/bot
+FROM debian:bookworm-slim
 
-FROM alpine:3.21
-
-RUN apk add --no-cache ca-certificates tzdata && \
-    addgroup -S app && \
-    adduser -S -G app app && \
-    mkdir -p /data && \
-    chown -R app:app /data
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates tzdata && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --system app && \
+    useradd --system --gid app --home-dir /app --no-create-home app && \
+    mkdir -p /app /data && \
+    chown -R app:app /app /data
 
 WORKDIR /app
-COPY --from=builder /out/kekse-bot /app/kekse-bot
+COPY --from=builder /src/target/release/kekse-bot /app/kekse-bot
 
 ENV DB_PATH=/data/kekse.db
 

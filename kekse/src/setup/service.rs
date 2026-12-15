@@ -1,0 +1,331 @@
+use std::sync::Arc;
+
+use crate::bot::client::DiscordClient;
+use crate::bot::embed::{apply_guild_theme, parse_hex_color, DEFAULT_EMBED_COLOR};
+use crate::bot::permissions::invoker_id;
+use crate::bot::router::{has_permission, reply_ephemeral};
+use crate::bot::types::{
+    Embed, Interaction, InteractionResponseType, MessageSend, Permissions,
+};
+use crate::store::{GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings};
+
+pub const MAX_EMBED_TITLE_LEN: usize = 256;
+pub const MAX_EMBED_DESC_LEN: usize = 4096;
+pub const MAX_EMBED_FIELD_NAME: usize = 256;
+pub const MAX_EMBED_FIELD_VAL: usize = 1024;
+pub const MAX_EMBED_FOOTER_LEN: usize = 2048;
+pub const MAX_EMBED_TOTAL_LEN: usize = 6000;
+
+#[derive(Clone)]
+pub struct SetupService {
+    pub(crate) guilds: Arc<GuildRepo>,
+    pub(crate) logs: Option<Arc<LogRepo>>,
+    pub(crate) bot_name: String,
+}
+
+impl SetupService {
+    pub fn new(guilds: Arc<GuildRepo>, bot_name: impl Into<String>) -> Self {
+        Self::new_with_logs(guilds, None, bot_name)
+    }
+
+    pub fn new_with_logs(
+        guilds: Arc<GuildRepo>,
+        logs: Option<Arc<LogRepo>>,
+        bot_name: impl Into<String>,
+    ) -> Self {
+        let mut name = bot_name.into();
+        if name.is_empty() {
+            name = "Kekse".to_string();
+        }
+        Self {
+            guilds,
+            logs,
+            bot_name: name,
+        }
+    }
+
+    pub fn bot_name(&self) -> &str {
+        &self.bot_name
+    }
+
+    /// Launches the interactive 4-step server setup wizard ephemerally.
+    pub async fn setup(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        if interaction.guild_id.is_empty() {
+            return;
+        }
+        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "You do not have permission to manage server settings.",
+            )
+            .await;
+            return;
+        }
+        self.respond_wizard_step(
+            client,
+            &interaction,
+            1,
+            InteractionResponseType::ChannelMessageWithSource,
+        )
+        .await;
+    }
+
+    /// Posts a custom announcement embed to the target (or current) channel.
+    pub async fn send_announcement_embed(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: Interaction,
+    ) {
+        if interaction.guild_id.is_empty() {
+            return;
+        }
+        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "You do not have permission to send announcement embeds.",
+            )
+            .await;
+            return;
+        }
+
+        let Some(data) = interaction.application_command_data() else {
+            return;
+        };
+
+        let title = data.get_string("title").unwrap_or("").trim().to_string();
+        let desc = data
+            .get_string("description")
+            .unwrap_or("")
+            .trim()
+            .replace(r"\n", "\n");
+        if title.is_empty() || desc.is_empty() {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Title and description are required.",
+            )
+            .await;
+            return;
+        }
+
+        let target_ch = data
+            .get_channel_id("channel")
+            .or_else(|| data.get_string("channel"))
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| interaction.channel_id.clone());
+
+        if !target_ch.is_empty() {
+            match client.channel_guild_id(&target_ch).await {
+                Err(_) => {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Target channel must belong to this server.",
+                    )
+                    .await;
+                    return;
+                }
+                Ok(ch_guild) if !ch_guild.is_empty() && ch_guild != interaction.guild_id => {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Target channel must belong to this server.",
+                    )
+                    .await;
+                    return;
+                }
+                Ok(_) => {}
+            }
+
+            let need =
+                Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::EMBED_LINKS;
+            let uid = invoker_id(&interaction);
+            if !uid.is_empty() {
+                if let Ok(perms) = client.user_channel_permissions(&uid, &target_ch).await {
+                    if (perms & need) != need {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            "You do not have permission to send embeds in that channel.",
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+            let bot_id = client.bot_user_id();
+            if !bot_id.is_empty() {
+                if let Ok(perms) = client.user_channel_permissions(&bot_id, &target_ch).await {
+                    if (perms & need) != need {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            "I do not have permission to send embeds in that channel.",
+                        )
+                        .await;
+                        return;
+                    }
+                }
+            }
+        }
+
+        let theme = self
+            .guilds
+            .get(&interaction.guild_id)
+            .await
+            .unwrap_or_default();
+
+        let mut color_hex = theme.embed_color.clone();
+        if let Some(override_color) = data.get_string("color") {
+            if !override_color.trim().is_empty() {
+                if let Err(err) = parse_hex_color(override_color, DEFAULT_EMBED_COLOR) {
+                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    return;
+                }
+                color_hex = override_color.to_string();
+            }
+        }
+
+        let mut footer = theme.embed_footer.clone();
+        if let Some(override_footer) = data.get_string("footer") {
+            footer = override_footer.trim().to_string();
+        }
+
+        let mut embed = Embed {
+            title,
+            description: desc,
+            ..Default::default()
+        };
+        apply_guild_theme(&mut embed, &color_hex, &footer, DEFAULT_EMBED_COLOR);
+        sanitize_embed_bounds(&mut embed);
+
+        if client
+            .channel_message_send_complex(
+                &target_ch,
+                MessageSend {
+                    embeds: vec![embed],
+                    suppress_mentions: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .is_err()
+        {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Failed to send announcement embed.",
+            )
+            .await;
+            return;
+        }
+
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            &format!("Announcement embed sent to <#{target_ch}>."),
+        )
+        .await;
+    }
+
+    pub(crate) async fn load_guild_settings_best_effort(&self, guild_id: &str) -> GuildSettings {
+        self.guilds
+            .get(guild_id)
+            .await
+            .unwrap_or_else(|_| GuildSettings {
+                guild_id: guild_id.to_string(),
+                ..Default::default()
+            })
+    }
+}
+
+pub fn truncate_summary(s: &str, max_bytes: usize) -> String {
+    if max_bytes == 0 {
+        return String::new();
+    }
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    if max_bytes <= 3 {
+        let mut limit = max_bytes;
+        while limit > 0 && !s.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        return s[..limit].to_string();
+    }
+    let mut limit = max_bytes - 3;
+    while limit > 0 && !s.is_char_boundary(limit) {
+        limit -= 1;
+    }
+    format!("{}...", &s[..limit])
+}
+
+pub(crate) fn format_mode_label(embed: bool) -> &'static str {
+    if embed {
+        "Embed"
+    } else {
+        "Plain Text"
+    }
+}
+
+pub(crate) fn category_effective_enabled(settings: &LogSettings, cat: LogCategory) -> bool {
+    if let Some(c) = settings.categories.get(&cat) {
+        if let Some(enabled) = c.enabled {
+            return enabled;
+        }
+    }
+    cat.default_enabled()
+}
+
+pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
+    embed.title = truncate_summary(&embed.title, MAX_EMBED_TITLE_LEN);
+    embed.description = truncate_summary(&embed.description, MAX_EMBED_DESC_LEN);
+    for f in &mut embed.fields {
+        f.name = truncate_summary(&f.name, MAX_EMBED_FIELD_NAME);
+        f.value = truncate_summary(&f.value, MAX_EMBED_FIELD_VAL);
+    }
+    if let Some(footer) = &mut embed.footer {
+        footer.text = truncate_summary(&footer.text, MAX_EMBED_FOOTER_LEN);
+    }
+
+    let mut excess = embed_total_len(embed).saturating_sub(MAX_EMBED_TOTAL_LEN);
+    if excess == 0 {
+        return;
+    }
+
+    fn trim_field(s: &mut String, excess: &mut usize) {
+        if *excess == 0 || s.is_empty() {
+            return;
+        }
+        let before = s.len();
+        let target = before.saturating_sub(*excess);
+        *s = truncate_summary(s, target);
+        *excess = excess.saturating_sub(before - s.len());
+    }
+
+    if let Some(footer) = &mut embed.footer {
+        trim_field(&mut footer.text, &mut excess);
+    }
+    trim_field(&mut embed.description, &mut excess);
+    for f in embed.fields.iter_mut().rev() {
+        if excess == 0 {
+            break;
+        }
+        trim_field(&mut f.value, &mut excess);
+    }
+    trim_field(&mut embed.title, &mut excess);
+}
+
+pub(crate) fn embed_total_len(embed: &Embed) -> usize {
+    let mut total = embed.title.len() + embed.description.len();
+    for f in &embed.fields {
+        total += f.name.len() + f.value.len();
+    }
+    if let Some(footer) = &embed.footer {
+        total += footer.text.len();
+    }
+    total
+}

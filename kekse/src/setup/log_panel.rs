@@ -1,0 +1,901 @@
+use std::sync::Arc;
+
+use tracing::error;
+
+use crate::bot::client::DiscordClient;
+use crate::bot::embed::{apply_guild_theme, DEFAULT_EMBED_COLOR};
+use crate::bot::router::{has_permission, reply_ephemeral};
+use crate::bot::types::{
+    ActionRow, ButtonStyle, ChannelType, Component, Embed, EmbedField, Interaction,
+    InteractionResponse, InteractionResponseData, InteractionResponseType, Permissions,
+    SelectMenuKind, SelectOption, EPHEMERAL_FLAG,
+};
+use crate::store::{
+    all_categories, category_label, event_label, events_for_category, GuildSettings, LogCategory,
+    LogEventType, LogSettings, RoutingMode,
+};
+
+use super::service::{
+    category_effective_enabled, format_mode_label, sanitize_embed_bounds, truncate_summary,
+    SetupService,
+};
+use super::settings_panel::SETTINGS_UI_PREFIX;
+
+pub const SETTINGS_LOG_PREFIX: &str = "settings_log:";
+
+impl SetupService {
+    pub(crate) async fn open_log_panel(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: &Interaction,
+        resp_type: InteractionResponseType,
+    ) {
+        let Some(logs) = &self.logs else {
+            reply_ephemeral(
+                client.as_ref(),
+                interaction,
+                "Event logging is not configured.",
+            )
+            .await;
+            return;
+        };
+
+        let cat = LogCategory::Moderation;
+        let ev = first_event_for_category(cat);
+
+        let Ok(settings) = logs.get(&interaction.guild_id).await else {
+            reply_ephemeral(
+                client.as_ref(),
+                interaction,
+                "Failed to load logging settings.",
+            )
+            .await;
+            return;
+        };
+        let guild_cfg = self
+            .load_guild_settings_best_effort(&interaction.guild_id)
+            .await;
+
+        let (embed, components) = build_log_panel(
+            client.as_ref(),
+            &interaction.guild_id,
+            &settings,
+            &guild_cfg,
+            cat,
+            ev,
+        );
+
+        if let Err(err) = client
+            .interaction_respond(
+                interaction,
+                InteractionResponse {
+                    kind: resp_type,
+                    data: Some(InteractionResponseData {
+                        embeds: vec![embed],
+                        components,
+                        flags: EPHEMERAL_FLAG,
+                        ..Default::default()
+                    }),
+                },
+            )
+            .await
+        {
+            error!(
+                guild_id = %interaction.guild_id,
+                error = %err,
+                "failed to send logging panel response"
+            );
+        }
+    }
+
+    /// Handles interactive component callbacks prefixed with "settings_log:".
+    pub async fn handle_log_component(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: Interaction,
+    ) {
+        if interaction.guild_id.is_empty() {
+            return;
+        }
+        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "You do not have permission to manage logging settings.",
+            )
+            .await;
+            return;
+        }
+        let Some(logs) = &self.logs else {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Event logging is not configured.",
+            )
+            .await;
+            return;
+        };
+        let Some(data) = interaction.message_component_data() else {
+            return;
+        };
+
+        let trimmed = data
+            .custom_id
+            .strip_prefix(SETTINGS_LOG_PREFIX)
+            .unwrap_or(&data.custom_id);
+        let parts: Vec<&str> = trimmed.split(':').collect();
+        let action = parts.first().copied().unwrap_or("");
+
+        let mut cat = parse_category(parts.get(1).copied().unwrap_or(""));
+        let mut ev = parse_event_for_category(cat, parts.get(2).copied().unwrap_or(""));
+
+        match action {
+            "cat" => {
+                if let Some(raw) = data.values.first() {
+                    let cand_str = raw.trim().to_lowercase();
+                    if let Some(cand) = LogCategory::from_str_opt(&cand_str) {
+                        cat = cand;
+                    }
+                }
+                ev = first_event_for_category(cat);
+            }
+            "ev" => {
+                if let Some(raw) = data.values.first() {
+                    let cand_str = raw.trim().to_lowercase();
+                    if let Some(cand) = LogEventType::from_str_opt(&cand_str) {
+                        if cand.category() == cat {
+                            ev = cand;
+                        }
+                    }
+                }
+            }
+            "ch" => {
+                if let Some(ch_id) = data
+                    .values
+                    .first()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                {
+                    let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            "Failed to load logging settings.",
+                        )
+                        .await;
+                        return;
+                    };
+                    match settings.routing_mode {
+                        RoutingMode::PerEvent => {
+                            if logs
+                                .set_event_channel(&interaction.guild_id, ev, ch_id)
+                                .await
+                                .is_err()
+                            {
+                                reply_ephemeral(
+                                    client.as_ref(),
+                                    &interaction,
+                                    "Failed to update event log channel.",
+                                )
+                                .await;
+                                return;
+                            }
+                        }
+                        RoutingMode::PerCategory => {
+                            if logs
+                                .set_category_channel(&interaction.guild_id, cat, ch_id)
+                                .await
+                                .is_err()
+                            {
+                                reply_ephemeral(
+                                    client.as_ref(),
+                                    &interaction,
+                                    "Failed to update category log channel.",
+                                )
+                                .await;
+                                return;
+                            }
+                        }
+                        RoutingMode::Single => {
+                            if logs
+                                .set_single_channel(&interaction.guild_id, ch_id)
+                                .await
+                                .is_err()
+                            {
+                                reply_ephemeral(
+                                    client.as_ref(),
+                                    &interaction,
+                                    "Failed to update single log channel.",
+                                )
+                                .await;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            "cat_toggle" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                let next = !category_effective_enabled(&settings, cat);
+                if logs
+                    .set_category_enabled(&interaction.guild_id, cat, next)
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to toggle category logging.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "ev_toggle" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                let next = !settings.is_event_enabled(ev);
+                if logs
+                    .set_event_enabled(&interaction.guild_id, ev, next)
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to toggle event logging.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "mode" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                let next_mode = match settings.routing_mode {
+                    RoutingMode::Single => RoutingMode::PerCategory,
+                    RoutingMode::PerCategory => RoutingMode::PerEvent,
+                    RoutingMode::PerEvent => RoutingMode::Single,
+                };
+                if logs
+                    .set_routing_mode(&interaction.guild_id, next_mode)
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to switch routing mode.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "cat_fmt" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                let next = match settings.categories.get(&cat).and_then(|c| c.embed_override) {
+                    Some(cur) => !cur,
+                    None => !settings.global_embed,
+                };
+                if logs
+                    .set_category_embed(&interaction.guild_id, cat, Some(next))
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to toggle category format.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "global_fmt" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                if logs
+                    .set_global_embed(&interaction.guild_id, !settings.global_embed)
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to toggle global format.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "ev_fmt" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                let next = !settings.use_embed(ev);
+                if logs
+                    .set_event_embed(&interaction.guild_id, ev, Some(next))
+                    .await
+                    .is_err()
+                {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to toggle event format.",
+                    )
+                    .await;
+                    return;
+                }
+            }
+            "clear_ch" => {
+                let Ok(settings) = logs.get(&interaction.guild_id).await else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "Failed to load logging settings.",
+                    )
+                    .await;
+                    return;
+                };
+                match settings.routing_mode {
+                    RoutingMode::PerEvent => {
+                        if logs
+                            .set_event_channel(&interaction.guild_id, ev, "")
+                            .await
+                            .is_err()
+                        {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                "Failed to clear event log channel.",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    RoutingMode::PerCategory => {
+                        if logs
+                            .set_category_channel(&interaction.guild_id, cat, "")
+                            .await
+                            .is_err()
+                        {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                "Failed to clear category log channel.",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    RoutingMode::Single => {
+                        if logs
+                            .set_single_channel(&interaction.guild_id, "")
+                            .await
+                            .is_err()
+                        {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                "Failed to clear single log channel.",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                }
+            }
+            _ => {
+                reply_ephemeral(client.as_ref(), &interaction, "Unknown logging panel action.")
+                    .await;
+                return;
+            }
+        }
+
+        let Ok(updated) = logs.get(&interaction.guild_id).await else {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Updated setting, but failed to reload logging settings.",
+            )
+            .await;
+            return;
+        };
+        let guild_cfg = self
+            .load_guild_settings_best_effort(&interaction.guild_id)
+            .await;
+
+        let (embed, components) = build_log_panel(
+            client.as_ref(),
+            &interaction.guild_id,
+            &updated,
+            &guild_cfg,
+            cat,
+            ev,
+        );
+
+        if let Err(err) = client
+            .interaction_respond(
+                &interaction,
+                InteractionResponse {
+                    kind: InteractionResponseType::UpdateMessage,
+                    data: Some(InteractionResponseData {
+                        embeds: vec![embed],
+                        components,
+                        flags: EPHEMERAL_FLAG,
+                        ..Default::default()
+                    }),
+                },
+            )
+            .await
+        {
+            error!(
+                guild_id = %interaction.guild_id,
+                error = %err,
+                "failed to update logging panel"
+            );
+        }
+    }
+}
+
+fn build_log_panel(
+    client: &dyn DiscordClient,
+    guild_id: &str,
+    settings: &LogSettings,
+    guild_cfg: &GuildSettings,
+    cat: LogCategory,
+    ev: LogEventType,
+) -> (Embed, Vec<ActionRow>) {
+    let cat_enabled = category_effective_enabled(settings, cat);
+    let ev_enabled = settings.is_event_enabled(ev);
+
+    let cat_embed = category_effective_embed(settings, cat);
+    let cat_fmt_suffix = if settings
+        .categories
+        .get(&cat)
+        .and_then(|c| c.embed_override)
+        .is_some()
+    {
+        "override"
+    } else {
+        "inherited"
+    };
+
+    let ev_embed = settings.use_embed(ev);
+    let ev_fmt_suffix = if settings
+        .events
+        .get(&ev)
+        .and_then(|e| e.embed_override)
+        .is_some()
+    {
+        "override"
+    } else {
+        "inherited"
+    };
+
+    let routing_label = match settings.routing_mode {
+        RoutingMode::Single => "Single",
+        RoutingMode::PerCategory => "Per-Cat",
+        RoutingMode::PerEvent => "Per-Event",
+    };
+
+    let resolved_ch = settings.resolve_channel_for_event(ev, &guild_cfg.modlog_channel_id);
+    let ch_value = if resolved_ch.is_empty() {
+        "Not set".to_string()
+    } else {
+        let mut s = format!("<#{resolved_ch}>");
+        match settings.routing_mode {
+            RoutingMode::PerEvent => {
+                let ev_empty = settings
+                    .events
+                    .get(&ev)
+                    .map(|e| e.channel_id.is_empty())
+                    .unwrap_or(true);
+                if ev_empty {
+                    let cat_has_ch = settings
+                        .categories
+                        .get(&cat)
+                        .map(|c| !c.channel_id.is_empty())
+                        .unwrap_or(false);
+                    if cat_has_ch {
+                        s.push_str(" (category fallback)");
+                    } else if cat == LogCategory::Moderation
+                        && !guild_cfg.modlog_channel_id.is_empty()
+                    {
+                        s.push_str(" (modlog fallback)");
+                    }
+                }
+            }
+            RoutingMode::PerCategory => {
+                let cat_empty = settings
+                    .categories
+                    .get(&cat)
+                    .map(|c| c.channel_id.is_empty())
+                    .unwrap_or(true);
+                if cat_empty
+                    && cat == LogCategory::Moderation
+                    && !guild_cfg.modlog_channel_id.is_empty()
+                {
+                    s.push_str(" (modlog fallback)");
+                }
+            }
+            RoutingMode::Single => {
+                if settings.single_channel_id.is_empty()
+                    && cat == LogCategory::Moderation
+                    && !guild_cfg.modlog_channel_id.is_empty()
+                {
+                    s.push_str(" (modlog fallback)");
+                }
+            }
+        }
+        s
+    };
+
+    let cats = all_categories();
+    let mut status_lines = Vec::with_capacity(cats.len());
+    for &c in cats {
+        let state = if category_effective_enabled(settings, c) {
+            "ON"
+        } else {
+            "OFF"
+        };
+        let mut line = format!("• **{}**: {}", category_label(c), state);
+        if settings.routing_mode == RoutingMode::PerCategory
+            || settings.routing_mode == RoutingMode::PerEvent
+        {
+            let ch = settings.resolve_channel(c, &guild_cfg.modlog_channel_id);
+            if !ch.is_empty() {
+                line.push_str(&format!(" → <#{ch}>"));
+            }
+            if settings.routing_mode == RoutingMode::PerEvent {
+                let ev_ch_count = events_for_category(c)
+                    .iter()
+                    .filter(|cat_ev| {
+                        settings
+                            .events
+                            .get(cat_ev)
+                            .is_some_and(|e| !e.channel_id.is_empty())
+                    })
+                    .count();
+                if ev_ch_count > 0 {
+                    line.push_str(&format!(" (+{ev_ch_count} ev)"));
+                }
+            }
+        }
+        status_lines.push(line);
+    }
+
+    let guild_name = client.guild_name(guild_id);
+    let mut desc = "Configure event logging categories, individual events, destination channels, and embed/plain-text format.".to_string();
+    if !guild_name.is_empty() {
+        desc = format!("**Server:** {guild_name}\n{desc}");
+    }
+
+    let mut embed = Embed {
+        title: "Event Logging Configuration".to_string(),
+        description: desc,
+        fields: vec![
+            EmbedField {
+                name: "Routing Mode".to_string(),
+                value: format!("`{}`", settings.routing_mode),
+                inline: true,
+            },
+            EmbedField {
+                name: "Destination Channel".to_string(),
+                value: ch_value,
+                inline: true,
+            },
+            EmbedField {
+                name: "Global Format".to_string(),
+                value: format_mode_label(settings.global_embed).to_string(),
+                inline: true,
+            },
+            EmbedField {
+                name: "Selected Category".to_string(),
+                value: format!(
+                    "**{}** (`{}`)\nStatus: **{}** | Format: **{}** ({})",
+                    category_label(cat),
+                    cat,
+                    on_off_label(cat_enabled),
+                    format_mode_label(cat_embed),
+                    cat_fmt_suffix
+                ),
+                inline: false,
+            },
+            EmbedField {
+                name: "Selected Event".to_string(),
+                value: format!(
+                    "**{}** (`{}`)\nStatus: **{}** | Format: **{}** ({})",
+                    event_label(ev),
+                    ev,
+                    on_off_label(ev_enabled),
+                    format_mode_label(ev_embed),
+                    ev_fmt_suffix
+                ),
+                inline: false,
+            },
+            EmbedField {
+                name: "All Categories".to_string(),
+                value: status_lines.join("\n"),
+                inline: false,
+            },
+        ],
+        ..Default::default()
+    };
+    apply_guild_theme(
+        &mut embed,
+        &guild_cfg.embed_color,
+        &guild_cfg.embed_footer,
+        DEFAULT_EMBED_COLOR,
+    );
+    sanitize_embed_bounds(&mut embed);
+
+    // Row 1: Category StringSelectMenu
+    let cat_options: Vec<SelectOption> = cats
+        .iter()
+        .map(|&c| {
+            let state = if category_effective_enabled(settings, c) {
+                "ON"
+            } else {
+                "OFF"
+            };
+            SelectOption {
+                label: truncate_summary(category_label(c), 100),
+                value: truncate_summary(c.as_str(), 100),
+                description: truncate_summary(
+                    &format!(
+                        "Status: {} | Format: {}",
+                        state,
+                        format_mode_label(category_effective_embed(settings, c))
+                    ),
+                    100,
+                ),
+                default: c == cat,
+            }
+        })
+        .collect();
+
+    // Row 2: Event StringSelectMenu
+    let ev_options: Vec<SelectOption> = events_for_category(cat)
+        .iter()
+        .map(|&e| {
+            let ev_state = if settings.is_event_enabled(e) {
+                "ON"
+            } else {
+                "OFF"
+            };
+            SelectOption {
+                label: truncate_summary(event_label(e), 100),
+                value: truncate_summary(e.as_str(), 100),
+                description: truncate_summary(
+                    &format!(
+                        "{} — {} ({})",
+                        e,
+                        ev_state,
+                        format_mode_label(settings.use_embed(e))
+                    ),
+                    100,
+                ),
+                default: e == ev,
+            }
+        })
+        .collect();
+
+    // Row 3: ChannelSelectMenu placeholder
+    let ch_placeholder = match settings.routing_mode {
+        RoutingMode::PerEvent => {
+            truncate_summary(&format!("Set channel for {}", event_label(ev)), 100)
+        }
+        RoutingMode::PerCategory => {
+            truncate_summary(&format!("Set channel for {}", category_label(cat)), 100)
+        }
+        RoutingMode::Single => "Set single destination channel for all logs".to_string(),
+    };
+
+    let cat_btn_style = if cat_enabled {
+        ButtonStyle::Success
+    } else {
+        ButtonStyle::Secondary
+    };
+    let ev_btn_style = if ev_enabled {
+        ButtonStyle::Success
+    } else {
+        ButtonStyle::Secondary
+    };
+
+    let components = vec![
+        ActionRow {
+            components: vec![Component::SelectMenu {
+                kind: SelectMenuKind::String,
+                custom_id: format!("{SETTINGS_LOG_PREFIX}cat"),
+                placeholder: "Select log category".to_string(),
+                min_values: None,
+                max_values: None,
+                options: cat_options,
+                channel_types: Vec::new(),
+                disabled: false,
+            }],
+        },
+        ActionRow {
+            components: vec![Component::SelectMenu {
+                kind: SelectMenuKind::String,
+                custom_id: format!("{SETTINGS_LOG_PREFIX}ev:{cat}"),
+                placeholder: "Select event type".to_string(),
+                min_values: None,
+                max_values: None,
+                options: ev_options,
+                channel_types: Vec::new(),
+                disabled: false,
+            }],
+        },
+        ActionRow {
+            components: vec![Component::SelectMenu {
+                kind: SelectMenuKind::Channel,
+                custom_id: format!("{SETTINGS_LOG_PREFIX}ch:{cat}:{ev}"),
+                placeholder: ch_placeholder,
+                min_values: None,
+                max_values: None,
+                options: Vec::new(),
+                channel_types: vec![ChannelType::GuildText],
+                disabled: false,
+            }],
+        },
+        ActionRow {
+            components: vec![
+                Component::Button {
+                    label: format!("Category: {}", on_off_label(cat_enabled)),
+                    style: cat_btn_style,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}cat_toggle:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: format!("Event: {}", on_off_label(ev_enabled)),
+                    style: ev_btn_style,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}ev_toggle:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: format!("Routing: {routing_label}"),
+                    style: ButtonStyle::Primary,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}mode:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: format!("Cat Format: {}", short_format_label(cat_embed)),
+                    style: ButtonStyle::Primary,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}cat_fmt:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: format!(
+                        "Global Format: {}",
+                        short_format_label(settings.global_embed)
+                    ),
+                    style: ButtonStyle::Primary,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}global_fmt:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+            ],
+        },
+        ActionRow {
+            components: vec![
+                Component::Button {
+                    label: format!("Event Format: {}", short_format_label(ev_embed)),
+                    style: ButtonStyle::Primary,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}ev_fmt:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: "Clear Channel".to_string(),
+                    style: ButtonStyle::Danger,
+                    custom_id: format!("{SETTINGS_LOG_PREFIX}clear_ch:{cat}:{ev}"),
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    label: "Back to Settings".to_string(),
+                    style: ButtonStyle::Secondary,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
+                    disabled: false,
+                    url: None,
+                },
+            ],
+        },
+    ];
+
+    (embed, components)
+}
+
+fn category_effective_embed(settings: &LogSettings, cat: LogCategory) -> bool {
+    if let Some(c) = settings.categories.get(&cat) {
+        if let Some(ov) = c.embed_override {
+            return ov;
+        }
+    }
+    settings.global_embed
+}
+
+fn on_off_label(on: bool) -> &'static str {
+    if on {
+        "ON"
+    } else {
+        "OFF"
+    }
+}
+
+fn short_format_label(embed: bool) -> &'static str {
+    if embed {
+        "Embed"
+    } else {
+        "Text"
+    }
+}
+
+fn first_event_for_category(cat: LogCategory) -> LogEventType {
+    events_for_category(cat)
+        .first()
+        .copied()
+        .unwrap_or(LogEventType::ModBan)
+}
+
+fn parse_category(raw: &str) -> LogCategory {
+    LogCategory::from_str_opt(&raw.trim().to_lowercase()).unwrap_or(LogCategory::Moderation)
+}
+
+fn parse_event_for_category(cat: LogCategory, raw: &str) -> LogEventType {
+    if let Some(cand) = LogEventType::from_str_opt(&raw.trim().to_lowercase()) {
+        if cand.category() == cat {
+            return cand;
+        }
+    }
+    first_event_for_category(cat)
+}

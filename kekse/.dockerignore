@@ -5,6 +5,7 @@
 .gitignore
 .superpowers
 bin/
+target/
 *.db
 *.db-shm
 *.db-wal

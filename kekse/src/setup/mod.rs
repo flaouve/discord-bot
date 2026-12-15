@@ -1,0 +1,242 @@
+pub mod help;
+pub mod log_panel;
+pub mod service;
+pub mod settings_panel;
+pub mod wizard;
+
+pub use service::SetupService;
+
+use std::sync::Arc;
+
+use crate::bot::router::Router;
+use crate::bot::types::{
+    ChannelType, CommandChoice, CommandDef, CommandOptionDef, CommandOptionType, Permissions,
+};
+use crate::store::{GuildRepo, LogRepo};
+
+use self::log_panel::SETTINGS_LOG_PREFIX;
+use self::settings_panel::{SETTINGS_MODAL_PREFIX, SETTINGS_UI_PREFIX};
+use self::wizard::{SETUP_WIZ_MODAL_PREFIX, SETUP_WIZ_PREFIX};
+
+/// Registers /setup, /settings, /embed, /help, and interactive panel/wizard handlers on the router.
+pub fn register(
+    router: &Router,
+    guilds: Arc<GuildRepo>,
+    bot_name: impl Into<String>,
+) -> Arc<SetupService> {
+    register_with_logs(router, guilds, None, bot_name)
+}
+
+/// Registers /setup, /settings, /embed, /help, and settings_ui:, settings_log:, settings_modal:,
+/// setup_wiz:, and setup_wiz_modal: interactive handlers on the router.
+pub fn register_with_logs(
+    router: &Router,
+    guilds: Arc<GuildRepo>,
+    logs: Option<Arc<LogRepo>>,
+    bot_name: impl Into<String>,
+) -> Arc<SetupService> {
+    let svc = Arc::new(SetupService::new_with_logs(guilds, logs, bot_name));
+    let manage_guild_perm = Permissions::MANAGE_GUILD;
+
+    {
+        let s = svc.clone();
+        router.register_command(
+            CommandDef {
+                name: "setup".to_string(),
+                description: "Launch the interactive 4-step server setup wizard".to_string(),
+                default_member_permissions: Some(manage_guild_perm),
+                ..Default::default()
+            },
+            manage_guild_perm,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.setup(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_command(
+            CommandDef {
+                name: "settings".to_string(),
+                description: "Open the interactive server settings dashboard".to_string(),
+                default_member_permissions: Some(manage_guild_perm),
+                options: vec![CommandOptionDef {
+                    kind: CommandOptionType::String,
+                    name: "section".to_string(),
+                    description: "Settings section to open directly".to_string(),
+                    required: false,
+                    choices: vec![
+                        CommandChoice {
+                            name: "Overview".to_string(),
+                            value: "overview".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Moderation".to_string(),
+                            value: "moderation".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Onboarding".to_string(),
+                            value: "onboarding".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Appearance".to_string(),
+                            value: "appearance".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Bot Profile".to_string(),
+                            value: "profile".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Event Logging".to_string(),
+                            value: "logging".to_string(),
+                        },
+                    ],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            manage_guild_perm,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_settings(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_component_with_perm(
+            SETTINGS_UI_PREFIX,
+            manage_guild_perm,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_settings_component(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_component_with_perm(
+            SETTINGS_LOG_PREFIX,
+            manage_guild_perm,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_log_component(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_modal_with_perm(
+            SETTINGS_MODAL_PREFIX,
+            manage_guild_perm,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_settings_modal(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_component_with_perm(
+            SETUP_WIZ_PREFIX,
+            manage_guild_perm,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_wizard_component(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_modal_with_perm(
+            SETUP_WIZ_MODAL_PREFIX,
+            manage_guild_perm,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.handle_wizard_modal(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_command(
+            CommandDef {
+                name: "embed".to_string(),
+                description: "Send a custom announcement embed to a channel".to_string(),
+                default_member_permissions: Some(manage_guild_perm),
+                options: vec![
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "title".to_string(),
+                        description: "Embed title".to_string(),
+                        required: true,
+                        ..Default::default()
+                    },
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "description".to_string(),
+                        description: r"Embed body (use \n for new lines)".to_string(),
+                        required: true,
+                        ..Default::default()
+                    },
+                    CommandOptionDef {
+                        kind: CommandOptionType::Channel,
+                        name: "channel".to_string(),
+                        description: "Target channel (defaults to current channel)".to_string(),
+                        channel_types: vec![ChannelType::GuildText],
+                        ..Default::default()
+                    },
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "color".to_string(),
+                        description: "Hex color override (e.g. #FF5733; defaults to server embed color)".to_string(),
+                        ..Default::default()
+                    },
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "footer".to_string(),
+                        description: "Footer override (defaults to server embed footer)".to_string(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            manage_guild_perm,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.send_announcement_embed(client, interaction).await })
+            },
+        );
+    }
+
+    {
+        let s = svc.clone();
+        router.register_command(
+            CommandDef {
+                name: "help".to_string(),
+                description: format!("Show available {} commands and how to use them", svc.bot_name()),
+                ..Default::default()
+            },
+            0,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.help(client, interaction).await })
+            },
+        );
+    }
+
+    svc
+}

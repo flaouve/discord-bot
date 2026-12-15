@@ -1,17 +1,14 @@
-[tools]
-go = "1.26.11"
-
 [env]
 _.file = ".env"
 
 [tasks.run]
 description = "Botu baslat"
-run = "go run ./cmd/bot"
+run = "cargo run"
 
 [tasks.build]
 description = "Botu derle"
-run = "go build -o bin/kekse ./cmd/bot"
+run = "cargo build --release"
 
 [tasks.test]
 description = "Testleri calistir"
-run = "go test ./..."
+run = "cargo test --all-targets"

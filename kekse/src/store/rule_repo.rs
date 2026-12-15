@@ -1,0 +1,180 @@
+use chrono::{DateTime, Utc};
+use rusqlite::OptionalExtension;
+
+use super::{parse_sqlite_datetime, SqliteDb, StoreError};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub guild_id: String,
+    pub number: i64,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug)]
+pub struct RuleRepo {
+    db: SqliteDb,
+}
+
+impl RuleRepo {
+    pub fn new(db: SqliteDb) -> Self {
+        Self { db }
+    }
+
+    pub async fn add_auto(&self, guild_id: &str, text: &str) -> Result<Rule, StoreError> {
+        if guild_id.is_empty() || text.is_empty() {
+            return Err(StoreError::Validation(
+                "rule repo add: guild_id and text are required".to_string(),
+            ));
+        }
+
+        self.db.with_conn_mut(|conn| {
+            let tx = conn.transaction()?;
+            let next_num: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(rule_number), 0) + 1 FROM rules WHERE guild_id = ?1",
+                [guild_id],
+                |row| row.get(0),
+            )?;
+
+            const INSERT_QUERY: &str = r#"
+                INSERT INTO rules (guild_id, rule_number, text)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(guild_id, rule_number) DO UPDATE SET
+                    text = excluded.text
+            "#;
+            tx.execute(INSERT_QUERY, rusqlite::params![guild_id, next_num, text])?;
+
+            let (gid, number, rule_text, raw_dt): (String, i64, String, String) = tx.query_row(
+                "SELECT guild_id, rule_number, text, created_at FROM rules WHERE guild_id = ?1 AND rule_number = ?2",
+                rusqlite::params![guild_id, next_num],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+            let created_at = parse_sqlite_datetime(&raw_dt)?;
+            tx.commit()?;
+
+            Ok(Rule {
+                guild_id: gid,
+                number,
+                text: rule_text,
+                created_at,
+            })
+        })
+    }
+
+    pub async fn set(
+        &self,
+        guild_id: &str,
+        rule_number: i64,
+        text: &str,
+    ) -> Result<Rule, StoreError> {
+        if guild_id.is_empty() || rule_number < 1 || text.is_empty() {
+            return Err(StoreError::Validation(
+                "rule repo set: guild_id, rule_number >= 1, and text are required".to_string(),
+            ));
+        }
+
+        const QUERY: &str = r#"
+            INSERT INTO rules (guild_id, rule_number, text)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(guild_id, rule_number) DO UPDATE SET
+                text = excluded.text
+        "#;
+        self.db.with_conn(|conn| {
+            conn.execute(QUERY, rusqlite::params![guild_id, rule_number, text])?;
+            Ok(())
+        })?;
+
+        self.get(guild_id, rule_number).await
+    }
+
+    pub async fn get(&self, guild_id: &str, rule_number: i64) -> Result<Rule, StoreError> {
+        if guild_id.is_empty() || rule_number < 1 {
+            return Err(StoreError::Validation(
+                "rule repo get: guild_id and rule_number >= 1 are required".to_string(),
+            ));
+        }
+
+        const QUERY: &str = r#"
+            SELECT guild_id, rule_number, text, created_at
+            FROM rules
+            WHERE guild_id = ?1 AND rule_number = ?2
+        "#;
+
+        self.db.with_conn(|conn| {
+            let row = conn
+                .query_row(QUERY, rusqlite::params![guild_id, rule_number], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()?;
+
+            let Some((gid, number, text, raw_dt)) = row else {
+                return Err(StoreError::RuleNotFound);
+            };
+            let created_at = parse_sqlite_datetime(&raw_dt)?;
+            Ok(Rule {
+                guild_id: gid,
+                number,
+                text,
+                created_at,
+            })
+        })
+    }
+
+    pub async fn remove(&self, guild_id: &str, rule_number: i64) -> Result<(), StoreError> {
+        if guild_id.is_empty() || rule_number < 1 {
+            return Err(StoreError::Validation(
+                "rule repo remove: guild_id and rule_number >= 1 are required".to_string(),
+            ));
+        }
+
+        let affected = self.db.with_conn(|conn| {
+            let n = conn.execute(
+                "DELETE FROM rules WHERE guild_id = ?1 AND rule_number = ?2",
+                rusqlite::params![guild_id, rule_number],
+            )?;
+            Ok(n)
+        })?;
+
+        if affected == 0 {
+            return Err(StoreError::RuleNotFound);
+        }
+        Ok(())
+    }
+
+    pub async fn list(&self, guild_id: &str) -> Result<Vec<Rule>, StoreError> {
+        if guild_id.is_empty() {
+            return Err(StoreError::Validation(
+                "rule repo list: guild_id is required".to_string(),
+            ));
+        }
+
+        const QUERY: &str = r#"
+            SELECT guild_id, rule_number, text, created_at
+            FROM rules
+            WHERE guild_id = ?1
+            ORDER BY rule_number ASC
+        "#;
+
+        self.db.with_conn(|conn| {
+            let mut stmt = conn.prepare(QUERY)?;
+            let mut rows = stmt.query([guild_id])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                let raw_dt: String = row.get(3)?;
+                let created_at = parse_sqlite_datetime(&raw_dt)?;
+                out.push(Rule {
+                    guild_id: row.get(0)?,
+                    number: row.get(1)?,
+                    text: row.get(2)?,
+                    created_at,
+                });
+            }
+            Ok(out)
+        })
+    }
+}
