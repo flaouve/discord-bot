@@ -58,10 +58,8 @@ fn make_full_router() -> (
         let mut st = client.state.lock().unwrap();
         st.guild_names
             .insert("900000000000000001".to_string(), "Test Guild".to_string());
-        st.channel_guilds.insert(
-            "ch-1".to_string(),
-            Ok("900000000000000001".to_string()),
-        );
+        st.channel_guilds
+            .insert("ch-1".to_string(), Ok("900000000000000001".to_string()));
         st.guild_owners.insert(
             "900000000000000001".to_string(),
             "800000000000000001".to_string(),
@@ -270,12 +268,17 @@ async fn challenger_router_and_dm_safety() {
     let (router, _, _, _, client) = make_full_router();
     let ac_calls = Arc::new(AtomicUsize::new(0));
     let ac_clone = ac_calls.clone();
-    router.register_autocomplete_with_perm("settings", Permissions::MANAGE_GUILD, true, move |_, _| {
-        let ac = ac_clone.clone();
-        Box::pin(async move {
-            ac.fetch_add(1, Ordering::SeqCst);
-        })
-    });
+    router.register_autocomplete_with_perm(
+        "settings",
+        Permissions::MANAGE_GUILD,
+        true,
+        move |_, _| {
+            let ac = ac_clone.clone();
+            Box::pin(async move {
+                ac.fetch_add(1, Ordering::SeqCst);
+            })
+        },
+    );
 
     // 1. DM /help succeeds ephemerally even with empty guild_id and member=None
     router
@@ -327,7 +330,15 @@ async fn challenger_router_and_dm_safety() {
         )
         .await;
     assert_eq!(
-        client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+        client
+            .responses()
+            .last()
+            .unwrap()
+            .resp
+            .data
+            .as_ref()
+            .unwrap()
+            .content,
         "This command can only be used inside a server."
     );
 
@@ -348,7 +359,15 @@ async fn challenger_router_and_dm_safety() {
         )
         .await;
     assert_eq!(
-        client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+        client
+            .responses()
+            .last()
+            .unwrap()
+            .resp
+            .data
+            .as_ref()
+            .unwrap()
+            .content,
         "This command can only be used inside a server."
     );
 
@@ -380,7 +399,15 @@ async fn challenger_router_and_dm_safety() {
             )
             .await;
         assert_eq!(
-            client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+            client
+                .responses()
+                .last()
+                .unwrap()
+                .resp
+                .data
+                .as_ref()
+                .unwrap()
+                .content,
             "This interaction can only be used inside a server."
         );
     }
@@ -403,7 +430,15 @@ async fn challenger_router_and_dm_safety() {
             )
             .await;
         assert_eq!(
-            client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+            client
+                .responses()
+                .last()
+                .unwrap()
+                .resp
+                .data
+                .as_ref()
+                .unwrap()
+                .content,
             "This form can only be submitted inside a server."
         );
     }
@@ -457,7 +492,12 @@ async fn challenger_router_and_dm_safety() {
         .await;
     assert_eq!(client.responses().len(), before + 1);
     assert_eq!(
-        client.responses()[before].resp.data.as_ref().unwrap().content,
+        client.responses()[before]
+            .resp
+            .data
+            .as_ref()
+            .unwrap()
+            .content,
         "Unknown command."
     );
 
@@ -534,7 +574,15 @@ async fn challenger_router_and_dm_safety() {
             )
             .await;
         assert_eq!(
-            client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+            client
+                .responses()
+                .last()
+                .unwrap()
+                .resp
+                .data
+                .as_ref()
+                .unwrap()
+                .content,
             "You do not have permission to use this control."
         );
     }
@@ -567,7 +615,15 @@ async fn challenger_router_and_dm_safety() {
             )
             .await;
         assert_eq!(
-            client.responses().last().unwrap().resp.data.as_ref().unwrap().content,
+            client
+                .responses()
+                .last()
+                .unwrap()
+                .resp
+                .data
+                .as_ref()
+                .unwrap()
+                .content,
             "You do not have permission to submit this form."
         );
     }
@@ -833,7 +889,9 @@ async fn challenger_snowflake_and_role_safety() {
     }
 
     // 6. >25 roles in /rolemenu rejected; exactly 25 roles (even with duplicates) succeeds across 5 rows
-    let roles_26: Vec<String> = (1..=26).map(|n| format!("6000000000000000{n:02}")).collect();
+    let roles_26: Vec<String> = (1..=26)
+        .map(|n| format!("6000000000000000{n:02}"))
+        .collect();
     let complexes_before = client.complex_messages().len();
     router
         .handle_interaction(
@@ -916,26 +974,18 @@ async fn challenger_snowflake_and_role_safety() {
 #[tokio::test]
 async fn challenger_hex_color_embed_bounds_and_unicode() {
     // 1. parse_hex_color edge cases
-    assert_eq!(parse_hex_color("", DEFAULT_EMBED_COLOR), Ok(DEFAULT_EMBED_COLOR));
     assert_eq!(
-        parse_hex_color("  \t\n ", 0x112233),
-        Ok(0x112233)
+        parse_hex_color("", DEFAULT_EMBED_COLOR),
+        Ok(DEFAULT_EMBED_COLOR)
     );
+    assert_eq!(parse_hex_color("  \t\n ", 0x112233), Ok(0x112233));
     assert_eq!(parse_hex_color("#5865F2", 0), Ok(0x5865F2));
     assert_eq!(parse_hex_color("5865f2", 0), Ok(0x5865F2));
     assert_eq!(parse_hex_color("  #00ff0a  ", 0), Ok(0x00FF0A));
 
     for bad in [
-        "+5865F2",
-        "-5865F2",
-        "0x5865F2",
-        "#12345",
-        "#1234567",
-        "gggggg",
-        "##5865F2",
-        "#5865F+",
-        "#58 5F2",
-        "123",
+        "+5865F2", "-5865F2", "0x5865F2", "#12345", "#1234567", "gggggg", "##5865F2", "#5865F+",
+        "#58 5F2", "123",
     ] {
         assert!(
             parse_hex_color(bad, DEFAULT_EMBED_COLOR).is_err(),
@@ -998,7 +1048,10 @@ async fn challenger_hex_color_embed_bounds_and_unicode() {
 
     // Valid oversized Turkish + emoji with \n expansion and mention suppression
     let big_title = "BaşlıkŞğüİöç🚀 ".repeat(40);
-    let big_desc = format!(r"@everyone @here <@&123>\n{}", "AçıklamaŞğüİöç🎉 ".repeat(400));
+    let big_desc = format!(
+        r"@everyone @here <@&123>\n{}",
+        "AçıklamaŞğüİöç🎉 ".repeat(400)
+    );
     router
         .handle_interaction(
             client.clone(),
@@ -1081,7 +1134,11 @@ async fn challenger_rules_scale_and_embed_bounds() {
     // 1. /rules-manage at 25 rules (remove_select) vs 26 rules (remove_modal)
     for n in 1..=25 {
         rules_repo
-            .set(guild_id, n, &format!("Kural {n}: {}", "Şğüİöç🚀".repeat(30)))
+            .set(
+                guild_id,
+                n,
+                &format!("Kural {n}: {}", "Şğüİöç🚀".repeat(30)),
+            )
             .await
             .unwrap();
     }
@@ -1117,10 +1174,7 @@ async fn challenger_rules_scale_and_embed_bounds() {
     }
 
     // Add 26th rule -> switches to remove_modal button and omits remove_select
-    rules_repo
-        .set(guild_id, 26, "Rule 26 extra")
-        .await
-        .unwrap();
+    rules_repo.set(guild_id, 26, "Rule 26 extra").await.unwrap();
     router
         .handle_interaction(
             client.clone(),
@@ -1141,10 +1195,9 @@ async fn challenger_rules_scale_and_embed_bounds() {
     assert_strict_discord_response_bounds("/rules-manage 26 rules", r26);
     let r26_data = r26.data.as_ref().unwrap();
     assert_eq!(r26_data.components.len(), 1);
-    assert!(r26_data.components[0]
-        .components
-        .iter()
-        .any(|c| matches!(c, Component::Button { custom_id, .. } if custom_id == "rules_ui:remove_modal")));
+    assert!(r26_data.components[0].components.iter().any(
+        |c| matches!(c, Component::Button { custom_id, .. } if custom_id == "rules_ui:remove_modal")
+    ));
 
     // Check /rules view with oversized rules + oversized title + oversized footer
     router
@@ -1215,7 +1268,12 @@ async fn challenger_rules_scale_and_embed_bounds() {
     assert_eq!(r_after_del.data.as_ref().unwrap().components.len(), 2);
 
     // Malformed rule modal & select inputs must not panic
-    for (num, text) in [("", "   "), ("0", "Valid"), ("-5", "Valid"), ("abc", "Valid")] {
+    for (num, text) in [
+        ("", "   "),
+        ("0", "Valid"),
+        ("-5", "Valid"),
+        ("abc", "Valid"),
+    ] {
         router
             .handle_interaction(
                 client.clone(),
@@ -1491,7 +1549,9 @@ async fn challenger_setup_wizard_and_log_panel_scale_and_bounds() {
 
     // 3. settings_log: across all 12 categories & all 3 routing modes with 77 channels configured
     for &cat in all_categories() {
-        logs.set_category_enabled(guild_id, cat, true).await.unwrap();
+        logs.set_category_enabled(guild_id, cat, true)
+            .await
+            .unwrap();
         logs.set_category_channel(guild_id, cat, "18446744073709551615")
             .await
             .unwrap();
@@ -1568,11 +1628,15 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         Err(DiscordError::NilSession)
     );
     assert_eq!(
-        empty.interaction_response_edit(&Interaction::default(), "hi").await,
+        empty
+            .interaction_response_edit(&Interaction::default(), "hi")
+            .await,
         Err(DiscordError::NilSession)
     );
     assert_eq!(
-        empty.followup_message_create(&Interaction::default(), true, "hi").await,
+        empty
+            .followup_message_create(&Interaction::default(), true, "hi")
+            .await,
         Err(DiscordError::NilSession)
     );
     assert_eq!(
@@ -1580,7 +1644,9 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         Err(DiscordError::NilSession)
     );
     assert_eq!(
-        empty.channel_message_send_embed("123", Embed::default()).await,
+        empty
+            .channel_message_send_embed("123", Embed::default())
+            .await,
         Err(DiscordError::NilSession)
     );
     assert_eq!(
@@ -1590,7 +1656,9 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         Err(DiscordError::NilSession)
     );
     assert_eq!(
-        empty.guild_ban_create_with_reason("123", "456", "reason", 1).await,
+        empty
+            .guild_ban_create_with_reason("123", "456", "reason", 1)
+            .await,
         Err(DiscordError::NilSession)
     );
     assert_eq!(
@@ -1598,7 +1666,9 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         Err(DiscordError::NilSession)
     );
     assert_eq!(
-        empty.guild_member_delete_with_reason("123", "456", "reason").await,
+        empty
+            .guild_member_delete_with_reason("123", "456", "reason")
+            .await,
         Err(DiscordError::NilSession)
     );
     assert_eq!(
@@ -1701,12 +1771,15 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
 
     let cached_adapter = SerenityAdapter::from_cache(cache);
     assert_eq!(cached_adapter.guild_owner_id("42").await.unwrap(), "100");
-    assert_eq!(
-        cached_adapter.channel_guild_id("142").await.unwrap(),
-        "42"
-    );
-    assert!(cached_adapter.member_has_role("42", "200", "242").await.unwrap());
-    assert!(!cached_adapter.member_has_role("42", "200", "999").await.unwrap());
+    assert_eq!(cached_adapter.channel_guild_id("142").await.unwrap(), "42");
+    assert!(cached_adapter
+        .member_has_role("42", "200", "242")
+        .await
+        .unwrap());
+    assert!(!cached_adapter
+        .member_has_role("42", "200", "999")
+        .await
+        .unwrap());
     assert_eq!(
         cached_adapter
             .member_highest_role_position("42", "200")
@@ -1718,10 +1791,7 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         .guild_member_permissions("42", "200")
         .await
         .unwrap();
-    assert_eq!(
-        perms & Permissions::MANAGE_GUILD,
-        Permissions::MANAGE_GUILD
-    );
+    assert_eq!(perms & Permissions::MANAGE_GUILD, Permissions::MANAGE_GUILD);
     let ri = cached_adapter.role_info("42", "242").await.unwrap();
     assert_eq!(ri.name, "Mod");
     assert_eq!(ri.position, 5);
@@ -1749,9 +1819,7 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
             text: "Foot".to_string(),
             icon_url: String::new(),
         }),
-        thumbnail: Some(EmbedThumbnail {
-            url: String::new(),
-        }),
+        thumbnail: Some(EmbedThumbnail { url: String::new() }),
         timestamp: Some("not-a-timestamp".to_string()),
     });
     let _ = to_serenity_action_row(ActionRow {

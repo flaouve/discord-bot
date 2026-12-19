@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::bot::DiscordClient;
 use crate::store::LogEventType;
 
@@ -142,7 +140,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -178,7 +176,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -269,7 +267,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -305,7 +303,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -341,7 +339,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -372,7 +370,10 @@ impl LoggingService {
             ));
         }
         if old_snap.locked != new_snap.locked {
-            changes.push(format!("Locked: {} -> {}", old_snap.locked, new_snap.locked));
+            changes.push(format!(
+                "Locked: {} -> {}",
+                old_snap.locked, new_snap.locked
+            ));
         }
         if old_snap.auto_archive_duration != new_snap.auto_archive_duration {
             changes.push(format!(
@@ -424,7 +425,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -470,7 +471,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -533,7 +534,7 @@ impl LoggingService {
                 description: String::new(),
                 fields,
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -572,7 +573,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -582,7 +583,8 @@ impl LoggingService {
         if r.guild_id.is_empty() || r.role.id.is_empty() {
             return;
         }
-        self.cache.set_role(&r.guild_id, snapshot_from_role(&r.role));
+        self.cache
+            .set_role(&r.guild_id, snapshot_from_role(&r.role));
         self.dispatch(
             client,
             LogEntry {
@@ -608,7 +610,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -681,7 +683,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -727,17 +729,13 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
     }
 
-    pub async fn on_invite_create(
-        &self,
-        client: &Arc<dyn DiscordClient>,
-        inv: &InviteCreateEvent,
-    ) {
+    pub async fn on_invite_create(&self, client: &Arc<dyn DiscordClient>, inv: &InviteCreateEvent) {
         if inv.guild_id.is_empty() {
             return;
         }
@@ -796,17 +794,13 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
     }
 
-    pub async fn on_invite_delete(
-        &self,
-        client: &Arc<dyn DiscordClient>,
-        inv: &InviteDeleteEvent,
-    ) {
+    pub async fn on_invite_delete(&self, client: &Arc<dyn DiscordClient>, inv: &InviteDeleteEvent) {
         if inv.guild_id.is_empty() {
             return;
         }
@@ -830,7 +824,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -910,7 +904,7 @@ impl LoggingService {
                 description: String::new(),
                 fields,
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -999,7 +993,7 @@ impl LoggingService {
                 description: String::new(),
                 fields,
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1057,7 +1051,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1154,7 +1148,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1195,7 +1189,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1210,10 +1204,7 @@ impl LoggingService {
         {
             return;
         }
-        let event_label = match self
-            .cache
-            .get_scheduled_event(&ev.guild_scheduled_event_id)
-        {
+        let event_label = match self.cache.get_scheduled_event(&ev.guild_scheduled_event_id) {
             Some(snap) if !snap.name.is_empty() => {
                 format!("{} (`{}`)", snap.name, ev.guild_scheduled_event_id)
             }
@@ -1240,7 +1231,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1255,10 +1246,7 @@ impl LoggingService {
         {
             return;
         }
-        let event_label = match self
-            .cache
-            .get_scheduled_event(&ev.guild_scheduled_event_id)
-        {
+        let event_label = match self.cache.get_scheduled_event(&ev.guild_scheduled_event_id) {
             Some(snap) if !snap.name.is_empty() => {
                 format!("{} (`{}`)", snap.name, ev.guild_scheduled_event_id)
             }
@@ -1285,7 +1273,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1331,7 +1319,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1419,7 +1407,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1460,7 +1448,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1514,7 +1502,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1548,7 +1536,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1578,7 +1566,7 @@ impl LoggingService {
                     inline: true,
                 }],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1617,7 +1605,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1661,7 +1649,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1695,7 +1683,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1748,7 +1736,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1787,7 +1775,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;

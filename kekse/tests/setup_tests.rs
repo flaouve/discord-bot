@@ -24,8 +24,10 @@ fn make_fake_client() -> Arc<FakeClient> {
         let mut st = client.state.lock().unwrap();
         st.guild_names
             .insert("guild-1".to_string(), "Test Server".to_string());
-        st.member_positions
-            .insert(("guild-1".to_string(), "bot-1".to_string()), Ok((100, true)));
+        st.member_positions.insert(
+            ("guild-1".to_string(), "bot-1".to_string()),
+            Ok((100, true)),
+        );
     }
     Arc::new(client)
 }
@@ -342,7 +344,10 @@ async fn settings_moderation_and_onboarding_selects_and_clears() {
     let s = guilds.get("guild-1").await.unwrap();
     assert_eq!(s.modlog_channel_id, "ch-mod-99");
     let responses = client.responses();
-    assert_eq!(responses[0].resp.kind, InteractionResponseType::UpdateMessage);
+    assert_eq!(
+        responses[0].resp.kind,
+        InteractionResponseType::UpdateMessage
+    );
     let d0 = responses[0].resp.data.as_ref().unwrap();
     assert_eq!(d0.embeds[0].title, "Kekse Settings — Moderation");
     assert!(find_select_by_custom_id(&d0.components, "settings_ui:mod_ch").is_some());
@@ -997,7 +1002,11 @@ async fn settings_and_log_components_enforce_manage_guild_permission() {
     router
         .handle_interaction(
             client.clone(),
-            component_interaction(non_admin, "settings_log:cat_toggle:messages:message_edit", &[]),
+            component_interaction(
+                non_admin,
+                "settings_log:cat_toggle:messages:message_edit",
+                &[],
+            ),
         )
         .await;
     let responses = client.responses();
@@ -1324,10 +1333,7 @@ async fn settings_logs_panel_per_event_mode_and_bounds() {
                 )
                 .await;
             let responses = client.responses();
-            assert_panel_bounds(
-                &format!("{mode}/{cat}"),
-                &responses.last().unwrap().resp,
-            );
+            assert_panel_bounds(&format!("{mode}/{cat}"), &responses.last().unwrap().resp);
         }
     }
 }
@@ -1358,10 +1364,16 @@ async fn setup_nil_interaction_data_and_option_guards() {
         data: InteractionData::None,
     };
 
-    svc.setup(client.clone(), none_data_cmd(InteractionType::ApplicationCommand))
-        .await;
-    svc.handle_settings(client.clone(), none_data_cmd(InteractionType::ApplicationCommand))
-        .await;
+    svc.setup(
+        client.clone(),
+        none_data_cmd(InteractionType::ApplicationCommand),
+    )
+    .await;
+    svc.handle_settings(
+        client.clone(),
+        none_data_cmd(InteractionType::ApplicationCommand),
+    )
+    .await;
     svc.handle_settings(
         client.clone(),
         Interaction {
@@ -1376,16 +1388,28 @@ async fn setup_nil_interaction_data_and_option_guards() {
         },
     )
     .await;
-    svc.send_announcement_embed(client.clone(), none_data_cmd(InteractionType::ApplicationCommand))
-        .await;
-    svc.handle_log_component(client.clone(), none_data_cmd(InteractionType::MessageComponent))
-        .await;
-    svc.handle_settings_component(client.clone(), none_data_cmd(InteractionType::MessageComponent))
-        .await;
+    svc.send_announcement_embed(
+        client.clone(),
+        none_data_cmd(InteractionType::ApplicationCommand),
+    )
+    .await;
+    svc.handle_log_component(
+        client.clone(),
+        none_data_cmd(InteractionType::MessageComponent),
+    )
+    .await;
+    svc.handle_settings_component(
+        client.clone(),
+        none_data_cmd(InteractionType::MessageComponent),
+    )
+    .await;
     svc.handle_settings_modal(client.clone(), none_data_cmd(InteractionType::ModalSubmit))
         .await;
-    svc.handle_wizard_component(client.clone(), none_data_cmd(InteractionType::MessageComponent))
-        .await;
+    svc.handle_wizard_component(
+        client.clone(),
+        none_data_cmd(InteractionType::MessageComponent),
+    )
+    .await;
     svc.handle_wizard_modal(client.clone(), none_data_cmd(InteractionType::ModalSubmit))
         .await;
 
@@ -1396,7 +1420,11 @@ async fn setup_nil_interaction_data_and_option_guards() {
     .await;
     svc.handle_settings_modal(
         client.clone(),
-        modal_interaction(Permissions::MANAGE_GUILD, "settings_modal:unknown_modal", &[]),
+        modal_interaction(
+            Permissions::MANAGE_GUILD,
+            "settings_modal:unknown_modal",
+            &[],
+        ),
     )
     .await;
     svc.handle_wizard_component(
@@ -1406,7 +1434,11 @@ async fn setup_nil_interaction_data_and_option_guards() {
     .await;
     svc.handle_wizard_modal(
         client.clone(),
-        modal_interaction(Permissions::MANAGE_GUILD, "setup_wiz_modal:unknown_modal", &[]),
+        modal_interaction(
+            Permissions::MANAGE_GUILD,
+            "setup_wiz_modal:unknown_modal",
+            &[],
+        ),
     )
     .await;
 
@@ -1599,9 +1631,11 @@ async fn setup_wizard_modals_and_back_skip() {
         )
         .await;
     let responses = client.responses();
-    assert!(responses.last().unwrap().resp.data.as_ref().unwrap().embeds[0]
-        .title
-        .contains("[2/4]"));
+    assert!(
+        responses.last().unwrap().resp.data.as_ref().unwrap().embeds[0]
+            .title
+            .contains("[2/4]")
+    );
 
     // Appearance modal open & submit
     router
@@ -1789,10 +1823,7 @@ async fn help_command_accessible_to_all_members_and_themed() {
 
     // Regular member with zero permissions should be able to run /help.
     router
-        .handle_interaction(
-            client.clone(),
-            cmd_interaction_with_perm(0, "help", vec![]),
-        )
+        .handle_interaction(client.clone(), cmd_interaction_with_perm(0, "help", vec![]))
         .await;
 
     let responses = client.responses();

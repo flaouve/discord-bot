@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, DEFAULT_EMBED_COLOR};
+use crate::bot::embed::apply_guild_theme;
 use crate::bot::types::{
     Embed, EmbedField, Interaction, InteractionResponse, InteractionResponseData,
     InteractionResponseType, EPHEMERAL_FLAG,
@@ -49,6 +49,23 @@ impl SetupService {
                     value: "`/help`".to_string(),
                     inline: false,
                 },
+                EmbedField {
+                    name: "Security & Anti-Raid".to_string(),
+                    value: "`/security` `/bypass`".to_string(),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Anti-Nuke & Escalation".to_string(),
+                    value:
+                        "`/quarantine` `/unquarantine` `/jail` `/unjail` `/escalation` `/infract`"
+                            .to_string(),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Tickets, Snapshots & Templates".to_string(),
+                    value: "`/ticket` `/snapshot` `/template`".to_string(),
+                    inline: false,
+                },
             ],
             ..Default::default()
         };
@@ -56,7 +73,7 @@ impl SetupService {
             &mut embed,
             &theme.embed_color,
             &theme.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
 
         let _ = client

@@ -1,13 +1,15 @@
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use kekse_bot::bot::client::{DiscordClient, DiscordError};
 use kekse_bot::bot::types::{
-    Embed, Interaction, InteractionResponse, MessageSend, Permissions, RoleInfo,
+    snowflake_created_at, AuditLogEntryInfo, ChannelInfo, ChannelMessageInfo, CreateChannelSpec,
+    Embed, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, MessageSend,
+    PermissionOverwriteData, Permissions, RoleInfo, RolePositionUpdate, WebhookInfo,
 };
 use kekse_bot::store::SqliteDb;
 
@@ -55,6 +57,39 @@ pub struct RecordedComplexMessage {
 }
 
 #[derive(Debug, Clone)]
+pub struct RecordedAttachmentMessage {
+    pub channel_id: String,
+    pub data: MessageSend,
+    pub filename: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedMessageDelete {
+    pub channel_id: String,
+    pub message_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedBulkDelete {
+    pub channel_id: String,
+    pub message_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedOverwriteSet {
+    pub channel_id: String,
+    pub overwrite: PermissionOverwriteData,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedOverwriteDelete {
+    pub channel_id: String,
+    pub target_id: String,
+    pub kind: u8,
+}
+
+#[derive(Debug, Clone)]
 pub struct RecordedBan {
     pub guild_id: String,
     pub user_id: String,
@@ -99,6 +134,7 @@ pub struct RecordedNickname {
 #[derive(Debug, Default)]
 pub struct FakeClientState {
     pub bot_user_id: String,
+    pub next_id_seq: u64,
     pub guild_names: HashMap<String, String>,
     pub channel_names: HashMap<String, String>,
     pub role_names: HashMap<(String, String), String>,
@@ -109,6 +145,13 @@ pub struct FakeClientState {
     pub member_roles: HashMap<(String, String), HashSet<String>>,
     pub channel_guilds: HashMap<String, Result<String, DiscordError>>,
     pub user_channel_permissions: HashMap<(String, String), Result<u64, DiscordError>>,
+    pub user_created_at: HashMap<String, DateTime<Utc>>,
+
+    pub channels: HashMap<String, Vec<ChannelInfo>>,
+    pub guild_roles: HashMap<String, Vec<GuildRoleDetails>>,
+    pub channel_messages: HashMap<String, Vec<ChannelMessageInfo>>,
+    pub webhooks: HashMap<String, Vec<WebhookInfo>>,
+    pub audit_logs: HashMap<String, Vec<AuditLogEntryInfo>>,
 
     pub respond_error: Option<DiscordError>,
     pub ban_error: Option<DiscordError>,
@@ -121,6 +164,12 @@ pub struct FakeClientState {
     pub member_has_role_error: Option<DiscordError>,
     pub nickname_error: Option<DiscordError>,
     pub send_errors: HashMap<String, VecDeque<Result<(), DiscordError>>>,
+    pub message_delete_error: Option<DiscordError>,
+    pub bulk_delete_error: Option<DiscordError>,
+    pub channel_create_errors: VecDeque<Result<(), DiscordError>>,
+    pub fail_channel_create_kinds: HashSet<u8>,
+    pub overwrite_errors: VecDeque<Result<(), DiscordError>>,
+    pub role_create_errors: VecDeque<Result<(), DiscordError>>,
 
     pub responses: Vec<RecordedResponse>,
     pub edits: Vec<RecordedEdit>,
@@ -128,6 +177,18 @@ pub struct FakeClientState {
     pub messages: Vec<RecordedMessage>,
     pub embeds: Vec<RecordedEmbed>,
     pub complex_messages: Vec<RecordedComplexMessage>,
+    pub attachment_messages: Vec<RecordedAttachmentMessage>,
+    pub deleted_messages: Vec<RecordedMessageDelete>,
+    pub bulk_deleted_messages: Vec<RecordedBulkDelete>,
+    pub created_channels: Vec<ChannelInfo>,
+    pub deleted_channels: Vec<String>,
+    pub overwrite_sets: Vec<RecordedOverwriteSet>,
+    pub overwrite_deletes: Vec<RecordedOverwriteDelete>,
+    pub created_roles: Vec<(String, GuildRoleDetails)>,
+    pub edited_roles: Vec<(String, GuildRoleDetails)>,
+    pub role_reorders: Vec<(String, Vec<RolePositionUpdate>)>,
+    pub deleted_roles: Vec<(String, String)>,
+    pub deleted_webhooks: Vec<String>,
     pub bans: Vec<RecordedBan>,
     pub unbans: Vec<RecordedUnban>,
     pub kicks: Vec<RecordedKick>,
@@ -135,6 +196,13 @@ pub struct FakeClientState {
     pub role_adds: Vec<RecordedRoleChange>,
     pub role_removes: Vec<RecordedRoleChange>,
     pub nicknames: Vec<RecordedNickname>,
+}
+
+impl FakeClientState {
+    pub fn alloc_id(&mut self) -> String {
+        self.next_id_seq += 1;
+        format!("{}", 1_000_000_000_000_000_000u64 + self.next_id_seq)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -175,6 +243,38 @@ impl FakeClient {
 
     pub fn complex_messages(&self) -> Vec<RecordedComplexMessage> {
         self.state.lock().unwrap().complex_messages.clone()
+    }
+
+    pub fn attachment_messages(&self) -> Vec<RecordedAttachmentMessage> {
+        self.state.lock().unwrap().attachment_messages.clone()
+    }
+
+    pub fn deleted_messages(&self) -> Vec<RecordedMessageDelete> {
+        self.state.lock().unwrap().deleted_messages.clone()
+    }
+
+    pub fn bulk_deleted_messages(&self) -> Vec<RecordedBulkDelete> {
+        self.state.lock().unwrap().bulk_deleted_messages.clone()
+    }
+
+    pub fn created_channels(&self) -> Vec<ChannelInfo> {
+        self.state.lock().unwrap().created_channels.clone()
+    }
+
+    pub fn deleted_channels(&self) -> Vec<String> {
+        self.state.lock().unwrap().deleted_channels.clone()
+    }
+
+    pub fn overwrite_sets(&self) -> Vec<RecordedOverwriteSet> {
+        self.state.lock().unwrap().overwrite_sets.clone()
+    }
+
+    pub fn overwrite_deletes(&self) -> Vec<RecordedOverwriteDelete> {
+        self.state.lock().unwrap().overwrite_deletes.clone()
+    }
+
+    pub fn deleted_webhooks(&self) -> Vec<String> {
+        self.state.lock().unwrap().deleted_webhooks.clone()
     }
 
     pub fn bans(&self) -> Vec<RecordedBan> {
@@ -249,6 +349,22 @@ impl DiscordClient for FakeClient {
             .get(&(guild_id.to_string(), role_id.to_string()))
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn cached_guild_ids(&self) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let mut ids: BTreeSet<String> = st.guild_names.keys().cloned().collect();
+        ids.extend(st.channels.keys().cloned());
+        ids.extend(st.guild_roles.keys().cloned());
+        ids.into_iter().collect()
+    }
+
+    fn user_created_at(&self, user_id: &str) -> Option<DateTime<Utc>> {
+        let st = self.state.lock().unwrap();
+        if let Some(dt) = st.user_created_at.get(user_id) {
+            return Some(*dt);
+        }
+        snowflake_created_at(user_id)
     }
 
     async fn interaction_respond(
@@ -532,24 +648,40 @@ impl DiscordClient for FakeClient {
 
     async fn role_info(&self, guild_id: &str, role_id: &str) -> Result<RoleInfo, DiscordError> {
         let st = self.state.lock().unwrap();
-        match st.roles.get(&(guild_id.to_string(), role_id.to_string())) {
-            Some(res) => res.clone(),
-            None => Ok(RoleInfo {
-                id: role_id.to_string(),
-                name: "role".to_string(),
-                position: 1,
-                managed: false,
-                permissions: 0,
-            }),
+        if let Some(res) = st.roles.get(&(guild_id.to_string(), role_id.to_string())) {
+            return res.clone();
         }
+        if let Some(list) = st.guild_roles.get(guild_id) {
+            if let Some(r) = list.iter().find(|r| r.id == role_id) {
+                return Ok(RoleInfo {
+                    id: r.id.clone(),
+                    name: r.name.clone(),
+                    position: r.position,
+                    managed: r.managed,
+                    permissions: r.permissions,
+                });
+            }
+        }
+        Ok(RoleInfo {
+            id: role_id.to_string(),
+            name: "role".to_string(),
+            position: 1,
+            managed: false,
+            permissions: 0,
+        })
     }
 
     async fn channel_guild_id(&self, channel_id: &str) -> Result<String, DiscordError> {
         let st = self.state.lock().unwrap();
-        match st.channel_guilds.get(channel_id) {
-            Some(res) => res.clone(),
-            None => Ok("guild-1".to_string()),
+        if let Some(res) = st.channel_guilds.get(channel_id) {
+            return res.clone();
         }
+        for (gid, chs) in &st.channels {
+            if chs.iter().any(|c| c.id == channel_id) {
+                return Ok(gid.clone());
+            }
+        }
+        Ok("guild-1".to_string())
     }
 
     async fn user_channel_permissions(
@@ -565,5 +697,364 @@ impl DiscordClient for FakeClient {
             Some(res) => res.clone(),
             None => Ok(Permissions::ALL),
         }
+    }
+
+    async fn message_delete(&self, channel_id: &str, message_id: &str) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(err) = &st.message_delete_error {
+            return Err(err.clone());
+        }
+        st.deleted_messages.push(RecordedMessageDelete {
+            channel_id: channel_id.to_string(),
+            message_id: message_id.to_string(),
+        });
+        if let Some(msgs) = st.channel_messages.get_mut(channel_id) {
+            msgs.retain(|m| m.id != message_id);
+        }
+        Ok(())
+    }
+
+    async fn messages_bulk_delete(
+        &self,
+        channel_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), DiscordError> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let mut st = self.state.lock().unwrap();
+        if let Some(err) = &st.bulk_delete_error {
+            return Err(err.clone());
+        }
+        st.bulk_deleted_messages.push(RecordedBulkDelete {
+            channel_id: channel_id.to_string(),
+            message_ids: message_ids.to_vec(),
+        });
+        let id_set: HashSet<&str> = message_ids.iter().map(String::as_str).collect();
+        if let Some(msgs) = st.channel_messages.get_mut(channel_id) {
+            msgs.retain(|m| !id_set.contains(m.id.as_str()));
+        }
+        Ok(())
+    }
+
+    async fn channel_messages_list(
+        &self,
+        channel_id: &str,
+        limit: u16,
+    ) -> Result<Vec<ChannelMessageInfo>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        let max = usize::from(limit.clamp(1, 100));
+        Ok(st
+            .channel_messages
+            .get(channel_id)
+            .map(|list| list.iter().take(max).cloned().collect())
+            .unwrap_or_default())
+    }
+
+    async fn channel_message_send_with_attachment(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+        filename: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        pop_send_result(&mut st, channel_id)?;
+        st.attachment_messages.push(RecordedAttachmentMessage {
+            channel_id: channel_id.to_string(),
+            data,
+            filename: filename.to_string(),
+            bytes,
+        });
+        Ok(())
+    }
+
+    async fn guild_channels_list(&self, guild_id: &str) -> Result<Vec<ChannelInfo>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        Ok(st.channels.get(guild_id).cloned().unwrap_or_default())
+    }
+
+    async fn guild_channel_create(
+        &self,
+        guild_id: &str,
+        spec: CreateChannelSpec,
+    ) -> Result<ChannelInfo, DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(res) = st.channel_create_errors.pop_front() {
+            res?;
+        }
+        if st.fail_channel_create_kinds.contains(&(spec.kind as u8)) {
+            return Err(DiscordError::Api(format!(
+                "channel kind {:?} unsupported in non-community guild",
+                spec.kind
+            )));
+        }
+        let id = st.alloc_id();
+        let pos = spec.position.unwrap_or_else(|| {
+            st.channels
+                .get(guild_id)
+                .map(|c| c.len() as i64)
+                .unwrap_or(0)
+        });
+        let info = ChannelInfo {
+            id: id.clone(),
+            guild_id: guild_id.to_string(),
+            name: spec.name.clone(),
+            kind: spec.kind,
+            parent_id: spec.parent_id.clone(),
+            position: pos,
+            topic: spec.topic.unwrap_or_default(),
+            nsfw: spec.nsfw.unwrap_or(false),
+            rate_limit_per_user: spec.rate_limit_per_user.unwrap_or(0),
+            bitrate: spec.bitrate.unwrap_or(0),
+            user_limit: spec.user_limit.unwrap_or(0),
+            permission_overwrites: spec.permission_overwrites.clone(),
+        };
+        st.channel_names.insert(id.clone(), info.name.clone());
+        st.channel_guilds
+            .insert(id.clone(), Ok(guild_id.to_string()));
+        st.channels
+            .entry(guild_id.to_string())
+            .or_default()
+            .push(info.clone());
+        st.created_channels.push(info.clone());
+        Ok(info)
+    }
+
+    async fn guild_channel_delete(&self, channel_id: &str) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.deleted_channels.push(channel_id.to_string());
+        for chs in st.channels.values_mut() {
+            chs.retain(|c| c.id != channel_id);
+        }
+        Ok(())
+    }
+
+    async fn channel_permission_overwrite_set(
+        &self,
+        channel_id: &str,
+        overwrite: PermissionOverwriteData,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(res) = st.overwrite_errors.pop_front() {
+            res?;
+        }
+        st.overwrite_sets.push(RecordedOverwriteSet {
+            channel_id: channel_id.to_string(),
+            overwrite: overwrite.clone(),
+        });
+        for chs in st.channels.values_mut() {
+            if let Some(ch) = chs.iter_mut().find(|c| c.id == channel_id) {
+                if let Some(existing) = ch
+                    .permission_overwrites
+                    .iter_mut()
+                    .find(|ow| ow.id == overwrite.id && ow.kind == overwrite.kind)
+                {
+                    *existing = overwrite;
+                } else {
+                    ch.permission_overwrites.push(overwrite);
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn channel_permission_overwrite_delete(
+        &self,
+        channel_id: &str,
+        target_id: &str,
+        kind: u8,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(res) = st.overwrite_errors.pop_front() {
+            res?;
+        }
+        st.overwrite_deletes.push(RecordedOverwriteDelete {
+            channel_id: channel_id.to_string(),
+            target_id: target_id.to_string(),
+            kind,
+        });
+        for chs in st.channels.values_mut() {
+            if let Some(ch) = chs.iter_mut().find(|c| c.id == channel_id) {
+                ch.permission_overwrites
+                    .retain(|ow| !(ow.id == target_id && ow.kind == kind));
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn guild_roles_list(
+        &self,
+        guild_id: &str,
+    ) -> Result<Vec<GuildRoleDetails>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        Ok(st.guild_roles.get(guild_id).cloned().unwrap_or_default())
+    }
+
+    async fn guild_role_create(
+        &self,
+        guild_id: &str,
+        spec: GuildRoleSpec,
+    ) -> Result<GuildRoleDetails, DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(res) = st.role_create_errors.pop_front() {
+            res?;
+        }
+        let id = st.alloc_id();
+        let pos = st
+            .guild_roles
+            .get(guild_id)
+            .map(|r| r.len() as i64)
+            .unwrap_or(1);
+        let details = GuildRoleDetails {
+            id: id.clone(),
+            name: spec.name.clone(),
+            color: spec.color,
+            hoist: spec.hoist,
+            mentionable: spec.mentionable,
+            permissions: spec.permissions,
+            position: pos,
+            managed: false,
+        };
+        st.role_names
+            .insert((guild_id.to_string(), id.clone()), details.name.clone());
+        st.roles.insert(
+            (guild_id.to_string(), id),
+            Ok(RoleInfo {
+                id: details.id.clone(),
+                name: details.name.clone(),
+                position: details.position,
+                managed: details.managed,
+                permissions: details.permissions,
+            }),
+        );
+        st.guild_roles
+            .entry(guild_id.to_string())
+            .or_default()
+            .push(details.clone());
+        st.created_roles
+            .push((guild_id.to_string(), details.clone()));
+        Ok(details)
+    }
+
+    async fn guild_role_edit(
+        &self,
+        guild_id: &str,
+        role_id: &str,
+        spec: GuildRoleSpec,
+    ) -> Result<GuildRoleDetails, DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        let mut found = None;
+        if let Some(list) = st.guild_roles.get_mut(guild_id) {
+            if let Some(r) = list.iter_mut().find(|r| r.id == role_id) {
+                r.name = spec.name.clone();
+                r.color = spec.color;
+                r.hoist = spec.hoist;
+                r.mentionable = spec.mentionable;
+                r.permissions = spec.permissions;
+                found = Some(r.clone());
+            }
+        }
+        let details = found.unwrap_or(GuildRoleDetails {
+            id: role_id.to_string(),
+            name: spec.name,
+            color: spec.color,
+            hoist: spec.hoist,
+            mentionable: spec.mentionable,
+            permissions: spec.permissions,
+            position: 1,
+            managed: false,
+        });
+        st.role_names.insert(
+            (guild_id.to_string(), role_id.to_string()),
+            details.name.clone(),
+        );
+        st.edited_roles
+            .push((guild_id.to_string(), details.clone()));
+        Ok(details)
+    }
+
+    async fn guild_roles_reorder(
+        &self,
+        guild_id: &str,
+        positions: &[RolePositionUpdate],
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.role_reorders
+            .push((guild_id.to_string(), positions.to_vec()));
+        if let Some(list) = st.guild_roles.get_mut(guild_id) {
+            for upd in positions {
+                if let Some(r) = list.iter_mut().find(|r| r.id == upd.role_id) {
+                    r.position = upd.position;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn guild_role_delete(&self, guild_id: &str, role_id: &str) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.deleted_roles
+            .push((guild_id.to_string(), role_id.to_string()));
+        if let Some(list) = st.guild_roles.get_mut(guild_id) {
+            list.retain(|r| r.id != role_id);
+        }
+        st.roles
+            .remove(&(guild_id.to_string(), role_id.to_string()));
+        Ok(())
+    }
+
+    async fn guild_member_roles_list(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<String>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .member_roles
+            .get(&(guild_id.to_string(), user_id.to_string()))
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    async fn channel_webhooks_list(
+        &self,
+        channel_id: &str,
+    ) -> Result<Vec<WebhookInfo>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        Ok(st.webhooks.get(channel_id).cloned().unwrap_or_default())
+    }
+
+    async fn webhook_delete(&self, webhook_id: &str) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.deleted_webhooks.push(webhook_id.to_string());
+        for list in st.webhooks.values_mut() {
+            list.retain(|w| w.id != webhook_id);
+        }
+        Ok(())
+    }
+
+    async fn guild_audit_logs_list(
+        &self,
+        guild_id: &str,
+        action_type: Option<u8>,
+        limit: u8,
+    ) -> Result<Vec<AuditLogEntryInfo>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        let max = usize::from(limit.clamp(1, 100));
+        Ok(st
+            .audit_logs
+            .get(guild_id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|e| action_type.is_none_or(|a| e.action_type == a))
+                    .take(max)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 }

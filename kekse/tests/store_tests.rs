@@ -1,7 +1,7 @@
 use chrono::{TimeZone, Utc};
 use kekse_bot::store::{
-    parse_sqlite_datetime, GuildRepo, GuildSettings, LogCategory, LogEventType, LogRepo, RoutingMode,
-    RuleRepo, SqliteDb, StoreError, TimedBan, TimedBanRepo, WarningRepo,
+    parse_sqlite_datetime, GuildRepo, GuildSettings, LogCategory, LogEventType, LogRepo,
+    RoutingMode, RuleRepo, SqliteDb, StoreError, TimedBan, TimedBanRepo, WarningRepo,
 };
 use tempfile::TempDir;
 
@@ -146,7 +146,10 @@ async fn guild_repo_get_and_preserve_fields() {
     s3.autorole_id = "role-1".to_string();
     repo.upsert(s3).await.expect("upsert autorole");
 
-    let mut s4 = repo.get("guild-1").await.expect("get before autorole clear");
+    let mut s4 = repo
+        .get("guild-1")
+        .await
+        .expect("get before autorole clear");
     assert_eq!(s4.autorole_id, "role-1");
     assert_eq!(s4.modlog_channel_id, "modlog-ch-1");
     assert_eq!(s4.welcome_channel_id, "welcome-ch-1");
@@ -627,9 +630,7 @@ async fn timed_ban_repo_crud_and_list_expired() {
     let mut ban1_updated = ban1.clone();
     ban1_updated.reason = "updated reason".to_string();
     ban1_updated.moderator_id = "mod9".to_string();
-    repo.upsert(ban1_updated)
-        .await
-        .expect("upsert overwrite");
+    repo.upsert(ban1_updated).await.expect("upsert overwrite");
 
     let got = repo
         .get("g1", "u1")

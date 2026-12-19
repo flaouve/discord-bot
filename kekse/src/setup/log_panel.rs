@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, DEFAULT_EMBED_COLOR};
+use crate::bot::embed::apply_guild_theme;
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
     ActionRow, ButtonStyle, ChannelType, Component, Embed, EmbedField, Interaction,
@@ -63,6 +63,7 @@ impl SetupService {
             &guild_cfg,
             cat,
             ev,
+            self.default_embed_color,
         );
 
         if let Err(err) = client
@@ -429,8 +430,12 @@ impl SetupService {
                 }
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown logging panel action.")
-                    .await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    "Unknown logging panel action.",
+                )
+                .await;
                 return;
             }
         }
@@ -455,6 +460,7 @@ impl SetupService {
             &guild_cfg,
             cat,
             ev,
+            self.default_embed_color,
         );
 
         if let Err(err) = client
@@ -488,6 +494,7 @@ fn build_log_panel(
     guild_cfg: &GuildSettings,
     cat: LogCategory,
     ev: LogEventType,
+    default_embed_color: u32,
 ) -> (Embed, Vec<ActionRow>) {
     let cat_enabled = category_effective_enabled(settings, cat);
     let ev_enabled = settings.is_event_enabled(ev);
@@ -669,7 +676,7 @@ fn build_log_panel(
         &mut embed,
         &guild_cfg.embed_color,
         &guild_cfg.embed_footer,
-        DEFAULT_EMBED_COLOR,
+        default_embed_color,
     );
     sanitize_embed_bounds(&mut embed);
 

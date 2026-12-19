@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
@@ -8,31 +8,39 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
-use crate::bot::{DiscordClient, MessageSend, ModAuditEntry, ModAuditLogger};
-use crate::store::{GuildRepo, GuildSettings, LogCategory, LogEventType, LogRepo, TimedBanRepo};
+use crate::bot::{DiscordClient, MessageSend, ModAuditEntry, ModAuditLogger, DEFAULT_EMBED_COLOR};
+use crate::config::LoggingRuntimeConfig;
+use crate::store::{
+    GuildRepo, GuildSettings, LogCategory, LogEventType, LogRepo, SecurityRepo, TimedBanRepo,
+};
 
 use super::cache::{
     AutoModRuleSnapshot, CachedMessage, ChannelSnapshot, ClockFn, EmojiSnapshot, GuildSnapshot,
     MemberSnapshot, OverwriteSnapshot, PresenceSnapshot, RoleSnapshot, ScheduledEventSnapshot,
     StageSnapshot, StateCache, StickerSnapshot, VoiceSnapshot,
 };
-use super::formatter::{render_embed, render_plain_text};
+use super::formatter::{render_embed_with_color, render_plain_text};
 use super::types::{
-    AutoModRuleEvent, ChannelEvent, GuildBanEvent, GuildScheduledEvent, LogActivity, LogActivityType,
-    LogAttachment, LogClientStatus, LogEmoji, LogEntry, LogField, LogGuild, LogMember, LogMessage,
-    LogPresence, LogRole, LogSticker, LogUser, ServerTag, StageInstanceEvent,
-    VoiceStateSnapshotInput,
+    AutoModRuleEvent, ChannelEvent, GuildBanEvent, GuildScheduledEvent, LogActivity,
+    LogActivityType, LogAttachment, LogClientStatus, LogEmoji, LogEntry, LogField, LogGuild,
+    LogMember, LogMessage, LogPresence, LogRole, LogSticker, LogUser, ServerTag,
+    StageInstanceEvent, VoiceStateSnapshotInput,
 };
 
 const DISPATCHER_QUEUE_SIZE: usize = 256;
 const MOD_DISPATCHER_QUEUE_SIZE: usize = 128;
-const CHANNEL_BACKOFF_THRESHOLD: usize = 3;
+const CHANNEL_BACKOFF_THRESHOLD: u32 = 3;
 const CHANNEL_BACKOFF_DURATION_SECS: i64 = 30;
+const BACKOFF_PRUNE_THRESHOLD: usize = 64;
+const BACKOFF_STALE_TTL_SECS: i64 = 3600;
+const BACKOFF_HARD_CAP: usize = 1024;
+const BACKOFF_HARD_TTL_SECS: i64 = 300;
 
 #[derive(Debug, Clone, Default)]
 struct ChannelFailure {
-    count: usize,
+    count: u32,
     retry_after: Option<DateTime<Utc>>,
+    last_failure: Option<DateTime<Utc>>,
 }
 
 struct DispatchJob {
@@ -51,12 +59,34 @@ struct DispatcherState {
     mod_tx: Option<mpsc::Sender<DispatchJob>>,
 }
 
+struct DispatcherResetGuard {
+    svc: Arc<LoggingService>,
+}
+
+impl Drop for DispatcherResetGuard {
+    fn drop(&mut self) {
+        let mut guard = self.svc.disp.lock().unwrap_or_else(|e| e.into_inner());
+        guard.started = false;
+        guard.stopping = false;
+        guard.mod_tx = None;
+        guard.disp_tx = None;
+    }
+}
+
 pub struct LoggingService {
     pub(crate) logs: Arc<LogRepo>,
     pub(crate) guilds: Arc<GuildRepo>,
     pub(crate) timed_bans: Option<Arc<TimedBanRepo>>,
+    pub(crate) security: RwLock<Option<Arc<SecurityRepo>>>,
     pub(crate) cache: StateCache,
     pub(crate) clock: ClockFn,
+    pub(crate) max_bulk_delete_snippets: usize,
+    pub(crate) max_bulk_delete_snippet_chars: usize,
+    dispatcher_queue_size: usize,
+    mod_dispatcher_queue_size: usize,
+    channel_backoff_threshold: u32,
+    channel_backoff_duration: ChronoDuration,
+    default_embed_color: u32,
     backoff: Mutex<HashMap<String, ChannelFailure>>,
     disp: Mutex<DispatcherState>,
 }
@@ -82,15 +112,87 @@ impl LoggingService {
         timed_bans: Option<Arc<TimedBanRepo>>,
         clock: ClockFn,
     ) -> Self {
+        Self::with_config(
+            logs,
+            guilds,
+            timed_bans,
+            clock,
+            &LoggingRuntimeConfig::default(),
+            DEFAULT_EMBED_COLOR,
+        )
+    }
+
+    pub fn with_runtime_config(
+        logs: Arc<LogRepo>,
+        guilds: Arc<GuildRepo>,
+        timed_bans: Option<Arc<TimedBanRepo>>,
+        cfg: &LoggingRuntimeConfig,
+        default_embed_color: u32,
+    ) -> Self {
+        Self::with_config(
+            logs,
+            guilds,
+            timed_bans,
+            Arc::new(Utc::now),
+            cfg,
+            default_embed_color,
+        )
+    }
+
+    pub fn with_config(
+        logs: Arc<LogRepo>,
+        guilds: Arc<GuildRepo>,
+        timed_bans: Option<Arc<TimedBanRepo>>,
+        clock: ClockFn,
+        cfg: &LoggingRuntimeConfig,
+        default_embed_color: u32,
+    ) -> Self {
+        let backoff_duration = ChronoDuration::from_std(cfg.channel_backoff_duration)
+            .ok()
+            .filter(|d| *d > ChronoDuration::zero())
+            .unwrap_or_else(|| ChronoDuration::seconds(CHANNEL_BACKOFF_DURATION_SECS));
+        let dispatcher_queue_size = if cfg.dispatcher_queue_size == 0 {
+            DISPATCHER_QUEUE_SIZE
+        } else {
+            cfg.dispatcher_queue_size
+        };
+        let mod_dispatcher_queue_size = if cfg.mod_dispatcher_queue_size == 0 {
+            MOD_DISPATCHER_QUEUE_SIZE
+        } else {
+            cfg.mod_dispatcher_queue_size
+        };
+        let channel_backoff_threshold = if cfg.channel_backoff_threshold == 0 {
+            CHANNEL_BACKOFF_THRESHOLD
+        } else {
+            cfg.channel_backoff_threshold
+        };
         Self {
             logs,
             guilds,
             timed_bans,
-            cache: StateCache::with_clock(clock.clone()),
+            security: RwLock::new(None),
+            cache: StateCache::with_config(clock.clone(), cfg),
             clock,
+            max_bulk_delete_snippets: cfg.max_bulk_delete_snippets.max(1),
+            max_bulk_delete_snippet_chars: cfg.max_bulk_delete_snippet_chars.max(1),
+            dispatcher_queue_size,
+            mod_dispatcher_queue_size,
+            channel_backoff_threshold,
+            channel_backoff_duration: backoff_duration,
+            default_embed_color,
             backoff: Mutex::new(HashMap::new()),
             disp: Mutex::new(DispatcherState::default()),
         }
+    }
+
+    pub fn with_security_repo(self, security: Arc<SecurityRepo>) -> Self {
+        self.set_security_repo(security);
+        self
+    }
+
+    pub fn set_security_repo(&self, security: Arc<SecurityRepo>) {
+        let mut guard = self.security.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(security);
     }
 
     pub fn cache(&self) -> &StateCache {
@@ -101,11 +203,13 @@ impl LoggingService {
     /// When `cancel` is cancelled, all queued log entries are drained (moderation queue prioritized)
     /// before the returned `JoinHandle` completes.
     pub fn start_dispatcher(self: &Arc<Self>, cancel: CancellationToken) -> JoinHandle<()> {
-        let (mod_tx, mut mod_rx) = mpsc::channel::<DispatchJob>(MOD_DISPATCHER_QUEUE_SIZE);
-        let (disp_tx, mut disp_rx) = mpsc::channel::<DispatchJob>(DISPATCHER_QUEUE_SIZE);
+        let (mod_tx, mut mod_rx) =
+            mpsc::channel::<DispatchJob>(self.mod_dispatcher_queue_size.max(1));
+        let (disp_tx, mut disp_rx) =
+            mpsc::channel::<DispatchJob>(self.dispatcher_queue_size.max(1));
 
         {
-            let mut guard = self.disp.lock().unwrap();
+            let mut guard = self.disp.lock().unwrap_or_else(|e| e.into_inner());
             if guard.started {
                 return tokio::spawn(async {});
             }
@@ -117,6 +221,9 @@ impl LoggingService {
 
         let svc = Arc::clone(self);
         tokio::spawn(async move {
+            let _reset_guard = DispatcherResetGuard {
+                svc: Arc::clone(&svc),
+            };
             let mut cancelled = false;
             loop {
                 if !cancelled {
@@ -136,7 +243,7 @@ impl LoggingService {
                         }
                         _ = cancel.cancelled() => {
                             cancelled = true;
-                            let mut guard = svc.disp.lock().unwrap();
+                            let mut guard = svc.disp.lock().unwrap_or_else(|e| e.into_inner());
                             guard.stopping = true;
                             guard.mod_tx = None;
                             guard.disp_tx = None;
@@ -190,8 +297,8 @@ impl LoggingService {
             }
         };
 
-        let ch_id =
-            log_settings.resolve_channel_for_event(entry.event_type, &guild_settings.modlog_channel_id);
+        let ch_id = log_settings
+            .resolve_channel_for_event(entry.event_type, &guild_settings.modlog_channel_id);
         if ch_id.is_empty() {
             return;
         }
@@ -220,7 +327,7 @@ impl LoggingService {
         };
 
         let fallback_job = {
-            let guard = self.disp.lock().unwrap();
+            let guard = self.disp.lock().unwrap_or_else(|e| e.into_inner());
             if guard.started {
                 if guard.stopping {
                     return;
@@ -258,7 +365,8 @@ impl LoggingService {
         }
 
         let msg = if job.use_embed {
-            let embed = render_embed(&job.entry, &job.guild_settings);
+            let embed =
+                render_embed_with_color(&job.entry, &job.guild_settings, self.default_embed_color);
             MessageSend {
                 embeds: vec![embed],
                 suppress_mentions: true,
@@ -296,26 +404,40 @@ impl LoggingService {
 
     fn is_channel_backed_off(&self, channel_id: &str) -> bool {
         let now = (self.clock)();
-        let guard = self.backoff.lock().unwrap();
+        let guard = self.backoff.lock().unwrap_or_else(|e| e.into_inner());
         let Some(f) = guard.get(channel_id) else {
             return false;
         };
-        f.count >= CHANNEL_BACKOFF_THRESHOLD
-            && f.retry_after.is_some_and(|retry| now < retry)
+        f.count >= self.channel_backoff_threshold && f.retry_after.is_some_and(|retry| now < retry)
     }
 
     fn record_channel_failure(&self, channel_id: &str) {
         let now = (self.clock)();
-        let mut guard = self.backoff.lock().unwrap();
+        let mut guard = self.backoff.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= BACKOFF_PRUNE_THRESHOLD {
+            let stale_cutoff = now - ChronoDuration::seconds(BACKOFF_STALE_TTL_SECS);
+            guard.retain(|_, f| {
+                f.retry_after.is_some_and(|retry| retry > now)
+                    || f.last_failure.is_some_and(|t| t > stale_cutoff)
+            });
+            if guard.len() > BACKOFF_HARD_CAP {
+                let hard_cutoff = now - ChronoDuration::seconds(BACKOFF_HARD_TTL_SECS);
+                guard.retain(|_, f| {
+                    f.retry_after.is_some_and(|retry| retry > now)
+                        || f.last_failure.is_some_and(|t| t > hard_cutoff)
+                });
+            }
+        }
         let f = guard.entry(channel_id.to_string()).or_default();
-        f.count += 1;
-        if f.count >= CHANNEL_BACKOFF_THRESHOLD {
-            f.retry_after = Some(now + ChronoDuration::seconds(CHANNEL_BACKOFF_DURATION_SECS));
+        f.count = f.count.saturating_add(1);
+        f.last_failure = Some(now);
+        if f.count >= self.channel_backoff_threshold {
+            f.retry_after = Some(now + self.channel_backoff_duration);
         }
     }
 
     fn reset_channel_failure(&self, channel_id: &str) {
-        let mut guard = self.backoff.lock().unwrap();
+        let mut guard = self.backoff.lock().unwrap_or_else(|e| e.into_inner());
         guard.remove(channel_id);
     }
 
@@ -325,7 +447,10 @@ impl LoggingService {
         if b.guild_id.is_empty() || b.user.id.is_empty() {
             return;
         }
-        if self.cache.consume_mod_action(&b.guild_id, &b.user.id, "ban") {
+        if self
+            .cache
+            .consume_mod_action(&b.guild_id, &b.user.id, "ban")
+        {
             return;
         }
         self.log_moderation(
@@ -615,7 +740,7 @@ impl ModAuditLogger for LoggingService {
                 description: String::new(),
                 fields,
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -627,6 +752,177 @@ impl ModAuditLogger for LoggingService {
 
     fn clear_mod_action(&self, guild_id: &str, user_id: &str, action: &str) {
         self.cache.clear_mod_action(guild_id, user_id, action);
+    }
+
+    async fn log_bot_action(&self, client: Arc<dyn DiscordClient>, entry: ModAuditEntry) {
+        if entry.guild_id.is_empty() {
+            return;
+        }
+
+        let sec_repo = self
+            .security
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .cloned();
+
+        let mut ch_id = String::new();
+        if let Some(repo) = sec_repo {
+            if let Ok(sec) = repo.get_settings(&entry.guild_id).await {
+                if !sec.security_log_channel_id.is_empty() {
+                    ch_id = sec.security_log_channel_id;
+                }
+            }
+        }
+
+        let log_settings = match self.logs.get(&entry.guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                error!(guild_id = %entry.guild_id, event = %entry.event_type, error = %err, "failed to load log settings for bot action");
+                return;
+            }
+        };
+        let guild_settings = match self.guilds.get(&entry.guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                error!(guild_id = %entry.guild_id, event = %entry.event_type, error = %err, "failed to load guild settings for bot action");
+                return;
+            }
+        };
+
+        if ch_id.is_empty() {
+            ch_id = log_settings.resolve_channel_for_event(
+                LogEventType::ModWarn,
+                &guild_settings.modlog_channel_id,
+            );
+        }
+        if ch_id.is_empty() {
+            return;
+        }
+
+        let action = if entry.action.trim().is_empty() {
+            bot_event_label(&entry.event_type).to_string()
+        } else {
+            entry.action.trim().to_string()
+        };
+
+        let actor_val = if entry.moderator_id.is_empty() {
+            "system".to_string()
+        } else if entry.moderator_id == "Unknown (Discord UI)"
+            || entry.moderator_id == "system"
+            || entry.moderator_id == "auto"
+        {
+            entry.moderator_id.clone()
+        } else {
+            format!("<@{}> ({})", entry.moderator_id, entry.moderator_id)
+        };
+
+        let target_val = if entry.target_id.is_empty() {
+            "-".to_string()
+        } else {
+            format!("<@{}> ({})", entry.target_id, entry.target_id)
+        };
+
+        let mut fields = vec![
+            LogField {
+                name: "Action".to_string(),
+                value: action.clone(),
+                inline: true,
+            },
+            LogField {
+                name: "Event".to_string(),
+                value: if entry.event_type.trim().is_empty() {
+                    "-".to_string()
+                } else {
+                    entry.event_type.clone()
+                },
+                inline: true,
+            },
+            LogField {
+                name: "Target".to_string(),
+                value: target_val,
+                inline: true,
+            },
+            LogField {
+                name: "Actor".to_string(),
+                value: actor_val,
+                inline: true,
+            },
+            LogField {
+                name: "Reason".to_string(),
+                value: entry.reason,
+                inline: false,
+            },
+        ];
+        if !entry.details.trim().is_empty() {
+            fields.push(LogField {
+                name: "Details".to_string(),
+                value: entry.details,
+                inline: false,
+            });
+        }
+
+        let job = DispatchJob {
+            client: Arc::clone(&client),
+            channel_id: ch_id,
+            use_embed: log_settings.use_embed(LogEventType::ModWarn),
+            guild_settings,
+            entry: LogEntry {
+                guild_id: entry.guild_id,
+                event_type: LogEventType::ModWarn,
+                title: format!("Bot Action: {action}"),
+                description: String::new(),
+                fields,
+                thumbnail_url: String::new(),
+                timestamp: Some((self.clock)()),
+            },
+        };
+
+        let fallback_job = {
+            let guard = self.disp.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.started {
+                if guard.stopping {
+                    return;
+                }
+                let target_tx = guard.mod_tx.as_ref().or(guard.disp_tx.as_ref());
+                if let Some(tx) = target_tx {
+                    if let Err(err) = tx.try_send(job) {
+                        warn!(
+                            guild_id = %err.into_inner().entry.guild_id,
+                            "logging dispatcher queue full; dropping bot action event"
+                        );
+                    }
+                }
+                None
+            } else {
+                Some(job)
+            }
+        };
+
+        if let Some(job) = fallback_job {
+            self.deliver(job).await;
+        }
+    }
+}
+
+fn bot_event_label(event_type: &str) -> &str {
+    match event_type {
+        "bot_honeypot" => "Honeypot",
+        "bot_link_filter" => "Link Filter",
+        "bot_file_filter" => "File Filter",
+        "bot_antiraid" => "Anti-Raid",
+        "bot_antinuke" => "Anti-Nuke",
+        "bot_webhook_delete" => "Webhook Protection",
+        "bot_quarantine" => "Quarantine",
+        "bot_jail" => "Jail",
+        "bot_escalation" => "Escalation",
+        "bot_snapshot" => "Snapshot",
+        "bot_template" => "Template",
+        "bot_ticket" => "Ticket",
+        "bot_hierarchy_error" => "Hierarchy Error",
+        "bot_permission_error" => "Permission Error",
+        "" => "Bot Action",
+        other => other,
     }
 }
 
@@ -1105,7 +1401,10 @@ pub(crate) fn user_avatar_url(user_id: &str, avatar_hash: &str) -> String {
     }
     if avatar_hash.is_empty() {
         let idx = user_id.parse::<u64>().unwrap_or(0);
-        return format!("https://cdn.discordapp.com/embed/avatars/{}.png", (idx >> 22) % 6);
+        return format!(
+            "https://cdn.discordapp.com/embed/avatars/{}.png",
+            (idx >> 22) % 6
+        );
     }
     let ext = if avatar_hash.starts_with("a_") {
         "gif"

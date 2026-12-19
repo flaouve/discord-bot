@@ -20,4 +20,8 @@ pub trait ModAuditLogger: Send + Sync {
     async fn log_moderation(&self, client: Arc<dyn DiscordClient>, entry: ModAuditEntry);
     fn mark_mod_action(&self, guild_id: &str, user_id: &str, action: &str);
     fn clear_mod_action(&self, guild_id: &str, user_id: &str, action: &str);
+
+    async fn log_bot_action(&self, client: Arc<dyn DiscordClient>, entry: ModAuditEntry) {
+        self.log_moderation(client, entry).await;
+    }
 }

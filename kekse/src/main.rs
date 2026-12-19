@@ -11,7 +11,7 @@ fn init_logger(filter: LevelFilter) {
 
 #[tokio::main]
 async fn main() {
-    let cfg = match kekse_bot::config::load() {
+    let cfg = match kekse_bot::config::load_async().await {
         Ok(cfg) => cfg,
         Err(err) => {
             init_logger(LevelFilter::INFO);

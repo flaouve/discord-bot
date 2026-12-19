@@ -3,7 +3,8 @@ pub mod service;
 
 pub use duration::{format_duration, parse_duration, DurationError};
 pub use service::{
-    resolve_rule_reason_with_repo, validate_moderation_target, ModerationError, ModerationService,
+    resolve_rule_reason_with_repo, validate_moderation_target,
+    validate_moderation_target_with_options, ModerationError, ModerationService,
 };
 
 use std::sync::Arc;
@@ -11,7 +12,9 @@ use std::sync::Arc;
 use crate::bot::{
     defer_ephemeral, invoker_id, reply_or_edit, CommandDef, CommandOptionDef, CommandOptionType,
     DiscordClient, Interaction, InteractionContextType, ModAuditLogger, Permissions, Router,
+    DEFAULT_EMBED_COLOR,
 };
+use crate::config::ModerationConfig;
 use crate::store::{GuildRepo, RuleRepo, TimedBanRepo, WarningRepo};
 
 pub fn register(
@@ -31,12 +34,37 @@ pub fn register_with_deps(
     timed_bans: Option<Arc<TimedBanRepo>>,
     audit: Option<Arc<dyn ModAuditLogger>>,
 ) -> Arc<ModerationService> {
-    let svc = Arc::new(ModerationService::with_deps(
+    register_with_config(
+        router,
+        guilds,
+        warnings,
+        rules,
+        timed_bans,
+        audit,
+        &ModerationConfig::default(),
+        DEFAULT_EMBED_COLOR,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn register_with_config(
+    router: &Router,
+    guilds: Arc<GuildRepo>,
+    warnings: Arc<WarningRepo>,
+    rules: Arc<RuleRepo>,
+    timed_bans: Option<Arc<TimedBanRepo>>,
+    audit: Option<Arc<dyn ModAuditLogger>>,
+    cfg: &ModerationConfig,
+    default_embed_color: u32,
+) -> Arc<ModerationService> {
+    let svc = Arc::new(ModerationService::with_config(
         Some(guilds),
         Some(warnings),
         Some(rules),
         timed_bans,
         audit,
+        cfg,
+        default_embed_color,
     ));
 
     let guild_ctx = Some(vec![InteractionContextType::Guild]);

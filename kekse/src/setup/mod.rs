@@ -8,6 +8,7 @@ pub use service::SetupService;
 
 use std::sync::Arc;
 
+use crate::bot::embed::DEFAULT_EMBED_COLOR;
 use crate::bot::router::Router;
 use crate::bot::types::{
     ChannelType, CommandChoice, CommandDef, CommandOptionDef, CommandOptionType, Permissions,
@@ -35,7 +36,22 @@ pub fn register_with_logs(
     logs: Option<Arc<LogRepo>>,
     bot_name: impl Into<String>,
 ) -> Arc<SetupService> {
-    let svc = Arc::new(SetupService::new_with_logs(guilds, logs, bot_name));
+    register_with_config(router, guilds, logs, bot_name, DEFAULT_EMBED_COLOR)
+}
+
+pub fn register_with_config(
+    router: &Router,
+    guilds: Arc<GuildRepo>,
+    logs: Option<Arc<LogRepo>>,
+    bot_name: impl Into<String>,
+    default_embed_color: u32,
+) -> Arc<SetupService> {
+    let svc = Arc::new(SetupService::new_with_config(
+        guilds,
+        logs,
+        bot_name,
+        default_embed_color,
+    ));
     let manage_guild_perm = Permissions::MANAGE_GUILD;
 
     {
@@ -202,13 +218,16 @@ pub fn register_with_logs(
                     CommandOptionDef {
                         kind: CommandOptionType::String,
                         name: "color".to_string(),
-                        description: "Hex color override (e.g. #FF5733; defaults to server embed color)".to_string(),
+                        description:
+                            "Hex color override (e.g. #FF5733; defaults to server embed color)"
+                                .to_string(),
                         ..Default::default()
                     },
                     CommandOptionDef {
                         kind: CommandOptionType::String,
                         name: "footer".to_string(),
-                        description: "Footer override (defaults to server embed footer)".to_string(),
+                        description: "Footer override (defaults to server embed footer)"
+                            .to_string(),
                         ..Default::default()
                     },
                 ],
@@ -227,7 +246,10 @@ pub fn register_with_logs(
         router.register_command(
             CommandDef {
                 name: "help".to_string(),
-                description: format!("Show available {} commands and how to use them", svc.bot_name()),
+                description: format!(
+                    "Show available {} commands and how to use them",
+                    svc.bot_name()
+                ),
                 ..Default::default()
             },
             0,

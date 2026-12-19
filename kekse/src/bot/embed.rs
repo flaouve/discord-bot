@@ -36,12 +36,7 @@ pub fn parse_hex_color(raw: &str, fallback: u32) -> Result<u32, InvalidHexColorE
     u32::from_str_radix(s, 16).map_err(|_| InvalidHexColorError)
 }
 
-pub fn apply_guild_theme(
-    embed: &mut Embed,
-    color_hex: &str,
-    footer: &str,
-    fallback_color: u32,
-) {
+pub fn apply_guild_theme(embed: &mut Embed, color_hex: &str, footer: &str, fallback_color: u32) {
     let color = parse_hex_color(color_hex, fallback_color).unwrap_or(fallback_color);
     embed.color = Some(color);
     let trimmed_footer = footer.trim();

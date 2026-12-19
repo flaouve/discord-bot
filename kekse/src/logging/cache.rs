@@ -3,7 +3,11 @@ use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
-use super::types::{LogAutoModTriggerType, LogScheduledEventEntityType, LogScheduledEventStatus, ServerTag};
+use crate::config::LoggingRuntimeConfig;
+
+use super::types::{
+    LogAutoModTriggerType, LogScheduledEventEntityType, LogScheduledEventStatus, ServerTag,
+};
 
 pub const MAX_CACHED_MESSAGES_PER_GUILD: usize = 500;
 pub const MOD_ACTION_DEDUP_TTL: ChronoDuration = ChronoDuration::seconds(15);
@@ -208,6 +212,8 @@ struct CacheInner {
 pub struct StateCache {
     inner: RwLock<CacheInner>,
     clock: ClockFn,
+    max_cached_messages_per_guild: usize,
+    mod_action_dedup_ttl: ChronoDuration,
 }
 
 impl std::fmt::Debug for StateCache {
@@ -227,10 +233,24 @@ impl StateCache {
         Self::with_clock(Arc::new(Utc::now))
     }
 
+    pub fn with_runtime_config(cfg: &LoggingRuntimeConfig) -> Self {
+        Self::with_config(Arc::new(Utc::now), cfg)
+    }
+
     pub fn with_clock(clock: ClockFn) -> Self {
+        Self::with_config(clock, &LoggingRuntimeConfig::default())
+    }
+
+    pub fn with_config(clock: ClockFn, cfg: &LoggingRuntimeConfig) -> Self {
+        let dedup_ttl = ChronoDuration::from_std(cfg.mod_action_dedup_ttl)
+            .ok()
+            .filter(|d| *d > ChronoDuration::zero())
+            .unwrap_or(MOD_ACTION_DEDUP_TTL);
         Self {
             inner: RwLock::new(CacheInner::default()),
             clock,
+            max_cached_messages_per_guild: cfg.max_cached_messages_per_guild.max(1),
+            mod_action_dedup_ttl: dedup_ttl,
         }
     }
 
@@ -242,7 +262,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.messages.remove(guild_id);
         if let Some(users) = guard.members.remove(guild_id) {
             for uid in users.keys() {
@@ -266,7 +286,9 @@ impl StateCache {
 
         guard.channels.retain(|_, ch| ch.guild_id != guild_id);
         guard.stages.retain(|_, st| st.guild_id != guild_id);
-        guard.scheduled_events.retain(|_, ev| ev.guild_id != guild_id);
+        guard
+            .scheduled_events
+            .retain(|_, ev| ev.guild_id != guild_id);
         guard.auto_mod_rules.retain(|_, r| r.guild_id != guild_id);
         guard.mod_actions.retain(|k, _| k.guild_id != guild_id);
     }
@@ -275,7 +297,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let remove_guild = if let Some(gm) = guard.presences.get_mut(guild_id) {
             gm.remove(user_id);
             gm.is_empty()
@@ -287,19 +309,20 @@ impl StateCache {
         }
     }
 
-    // --- Message cache (max 500 per guild, FIFO eviction) ---
+    // --- Message cache (configurable max per guild, FIFO eviction) ---
 
     pub fn set_message(&self, msg: CachedMessage) {
         if msg.guild_id.is_empty() || msg.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let max_msgs = self.max_cached_messages_per_guild.max(1);
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let gc = guard.messages.entry(msg.guild_id.clone()).or_default();
         if gc.messages.contains_key(&msg.id) {
             gc.messages.insert(msg.id.clone(), msg);
             return;
         }
-        while gc.order.len() >= MAX_CACHED_MESSAGES_PER_GUILD {
+        while gc.order.len() >= max_msgs {
             if let Some(oldest_id) = gc.order.pop_front() {
                 gc.messages.remove(&oldest_id);
             }
@@ -312,7 +335,7 @@ impl StateCache {
         if guild_id.is_empty() || message_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .messages
             .get(guild_id)
@@ -324,11 +347,17 @@ impl StateCache {
         if guild_id.is_empty() || message_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
-        let gc = guard.messages.get_mut(guild_id)?;
-        let msg = gc.messages.remove(message_id)?;
-        if let Some(pos) = gc.order.iter().position(|id| id == message_id) {
-            gc.order.remove(pos);
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let (msg, remove_guild) = {
+            let gc = guard.messages.get_mut(guild_id)?;
+            let msg = gc.messages.remove(message_id)?;
+            if let Some(pos) = gc.order.iter().position(|id| id == message_id) {
+                gc.order.remove(pos);
+            }
+            (msg, gc.messages.is_empty())
+        };
+        if remove_guild {
+            guard.messages.remove(guild_id);
         }
         Some(msg)
     }
@@ -337,20 +366,26 @@ impl StateCache {
         if guild_id.is_empty() || message_ids.is_empty() {
             return Vec::new();
         }
-        let mut guard = self.inner.write().unwrap();
-        let Some(gc) = guard.messages.get_mut(guild_id) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        let mut removed = HashMap::with_capacity(message_ids.len());
-        for id in message_ids {
-            if let Some(msg) = gc.messages.remove(id) {
-                out.push(msg);
-                removed.insert(id.clone(), ());
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let (out, remove_guild) = {
+            let Some(gc) = guard.messages.get_mut(guild_id) else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            let mut removed = HashMap::with_capacity(message_ids.len());
+            for id in message_ids {
+                if let Some(msg) = gc.messages.remove(id) {
+                    out.push(msg);
+                    removed.insert(id.clone(), ());
+                }
             }
-        }
-        if !removed.is_empty() {
-            gc.order.retain(|id| !removed.contains_key(id));
+            if !removed.is_empty() {
+                gc.order.retain(|id| !removed.contains_key(id));
+            }
+            (out, gc.messages.is_empty())
+        };
+        if remove_guild {
+            guard.messages.remove(guild_id);
         }
         out
     }
@@ -364,7 +399,7 @@ impl StateCache {
         snap.guild_id = guild_id.to_string();
         let user_id = snap.user_id.clone();
 
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard
             .members
             .entry(guild_id.to_string())
@@ -381,7 +416,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .members
             .get(guild_id)
@@ -393,8 +428,15 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
-        let snap = guard.members.get_mut(guild_id)?.remove(user_id)?;
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let (snap, remove_guild) = {
+            let gm = guard.members.get_mut(guild_id)?;
+            let snap = gm.remove(user_id)?;
+            (snap, gm.is_empty())
+        };
+        if remove_guild {
+            guard.members.remove(guild_id);
+        }
         let remove_user = if let Some(ug) = guard.user_guilds.get_mut(user_id) {
             ug.remove(guild_id);
             ug.is_empty()
@@ -411,7 +453,7 @@ impl StateCache {
         if user_id.is_empty() {
             return Vec::new();
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .user_guilds
             .get(user_id)
@@ -425,7 +467,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard
             .presences
             .entry(guild_id.to_string())
@@ -437,7 +479,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .presences
             .get(guild_id)
@@ -451,7 +493,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard
             .voice
             .entry(guild_id.to_string())
@@ -463,7 +505,7 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .voice
             .get(guild_id)
@@ -475,9 +517,15 @@ impl StateCache {
         if guild_id.is_empty() || user_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
-        if let Some(gv) = guard.voice.get_mut(guild_id) {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let remove_guild = if let Some(gv) = guard.voice.get_mut(guild_id) {
             gv.remove(user_id);
+            gv.is_empty()
+        } else {
+            false
+        };
+        if remove_guild {
+            guard.voice.remove(guild_id);
         }
     }
 
@@ -487,7 +535,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.guilds.insert(guild_id.to_string(), snap);
     }
 
@@ -495,7 +543,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.guilds.get(guild_id).cloned()
     }
 
@@ -505,7 +553,7 @@ impl StateCache {
         if snap.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.channels.insert(snap.id.clone(), snap);
     }
 
@@ -513,7 +561,7 @@ impl StateCache {
         if channel_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.channels.get(channel_id).cloned()
     }
 
@@ -521,7 +569,7 @@ impl StateCache {
         if channel_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.channels.remove(channel_id)
     }
 
@@ -531,7 +579,7 @@ impl StateCache {
         if guild_id.is_empty() || snap.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard
             .roles
             .entry(guild_id.to_string())
@@ -543,7 +591,7 @@ impl StateCache {
         if guild_id.is_empty() || role_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard
             .roles
             .get(guild_id)
@@ -555,8 +603,16 @@ impl StateCache {
         if guild_id.is_empty() || role_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
-        guard.roles.get_mut(guild_id)?.remove(role_id)
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let (snap, remove_guild) = {
+            let gr = guard.roles.get_mut(guild_id)?;
+            let snap = gr.remove(role_id)?;
+            (snap, gr.is_empty())
+        };
+        if remove_guild {
+            guard.roles.remove(guild_id);
+        }
+        Some(snap)
     }
 
     // --- Emoji snapshots ---
@@ -565,7 +621,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.emojis.insert(guild_id.to_string(), emojis);
     }
 
@@ -573,7 +629,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.emojis.get(guild_id).cloned()
     }
 
@@ -583,7 +639,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.stickers.insert(guild_id.to_string(), stickers);
     }
 
@@ -591,7 +647,7 @@ impl StateCache {
         if guild_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.stickers.get(guild_id).cloned()
     }
 
@@ -601,7 +657,7 @@ impl StateCache {
         if snap.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.stages.insert(snap.id.clone(), snap);
     }
 
@@ -609,7 +665,7 @@ impl StateCache {
         if stage_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.stages.get(stage_id).cloned()
     }
 
@@ -617,7 +673,7 @@ impl StateCache {
         if stage_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.stages.remove(stage_id)
     }
 
@@ -627,7 +683,7 @@ impl StateCache {
         if snap.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.scheduled_events.insert(snap.id.clone(), snap);
     }
 
@@ -635,7 +691,7 @@ impl StateCache {
         if event_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.scheduled_events.get(event_id).cloned()
     }
 
@@ -643,7 +699,7 @@ impl StateCache {
         if event_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.scheduled_events.remove(event_id)
     }
 
@@ -653,7 +709,7 @@ impl StateCache {
         if snap.id.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.auto_mod_rules.insert(snap.id.clone(), snap);
     }
 
@@ -661,7 +717,7 @@ impl StateCache {
         if rule_id.is_empty() {
             return None;
         }
-        let guard = self.inner.read().unwrap();
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
         guard.auto_mod_rules.get(rule_id).cloned()
     }
 
@@ -669,11 +725,11 @@ impl StateCache {
         if rule_id.is_empty() {
             return None;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.auto_mod_rules.remove(rule_id)
     }
 
-    // --- Bot moderation action dedup (15s TTL) ---
+    // --- Bot moderation action dedup (configurable TTL) ---
 
     fn normalize_mod_action(action: &str) -> String {
         action.trim().to_ascii_lowercase()
@@ -688,7 +744,7 @@ impl StateCache {
             return;
         }
         let now = (self.clock)();
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.mod_actions.retain(|_, exp| now < *exp);
         guard.mod_actions.insert(
             ModActionKey {
@@ -696,7 +752,7 @@ impl StateCache {
                 user_id: user_id.to_string(),
                 action: norm,
             },
-            now + MOD_ACTION_DEDUP_TTL,
+            now + self.mod_action_dedup_ttl,
         );
     }
 
@@ -708,7 +764,7 @@ impl StateCache {
         if norm.is_empty() {
             return;
         }
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.mod_actions.remove(&ModActionKey {
             guild_id: guild_id.to_string(),
             user_id: user_id.to_string(),
@@ -730,7 +786,7 @@ impl StateCache {
             user_id: user_id.to_string(),
             action: norm,
         };
-        let mut guard = self.inner.write().unwrap();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         guard.mod_actions.retain(|_, exp| now < *exp);
         match guard.mod_actions.remove(&key) {
             Some(exp) => now < exp,

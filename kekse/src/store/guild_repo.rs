@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use rusqlite::OptionalExtension;
@@ -24,6 +25,7 @@ pub struct GuildSettings {
 pub struct GuildRepo {
     db: SqliteDb,
     cache: RwLock<HashMap<String, GuildSettings>>,
+    write_gen: AtomicU64,
 }
 
 impl GuildRepo {
@@ -31,6 +33,7 @@ impl GuildRepo {
         Self {
             db,
             cache: RwLock::new(HashMap::new()),
+            write_gen: AtomicU64::new(0),
         }
     }
 
@@ -41,7 +44,8 @@ impl GuildRepo {
             ));
         }
 
-        if let Ok(guard) = self.cache.read() {
+        {
+            let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.get(guild_id) {
                 return Ok(cached.clone());
             }
@@ -54,34 +58,42 @@ impl GuildRepo {
             WHERE guild_id = ?1
         "#;
 
+        let gen_before = self.write_gen.load(Ordering::Acquire);
         let gid = guild_id.to_string();
-        let settings = self.db.with_conn(|conn| {
-            let row = conn
-                .query_row(QUERY, [&gid], |row| {
-                    Ok(GuildSettings {
-                        guild_id: row.get(0)?,
-                        modlog_channel_id: row.get(1)?,
-                        welcome_channel_id: row.get(2)?,
-                        welcome_message: row.get(3)?,
-                        autorole_id: row.get(4)?,
-                        bot_nickname: row.get(5)?,
-                        embed_color: row.get(6)?,
-                        embed_footer: row.get(7)?,
-                        welcome_title: row.get(8)?,
-                        rules_title: row.get(9)?,
-                        modlog_title: row.get(10)?,
+        let settings = self
+            .db
+            .call(move |conn| {
+                let row = conn
+                    .query_row(QUERY, [&gid], |row| {
+                        Ok(GuildSettings {
+                            guild_id: row.get(0)?,
+                            modlog_channel_id: row.get(1)?,
+                            welcome_channel_id: row.get(2)?,
+                            welcome_message: row.get(3)?,
+                            autorole_id: row.get(4)?,
+                            bot_nickname: row.get(5)?,
+                            embed_color: row.get(6)?,
+                            embed_footer: row.get(7)?,
+                            welcome_title: row.get(8)?,
+                            rules_title: row.get(9)?,
+                            modlog_title: row.get(10)?,
+                        })
                     })
-                })
-                .optional()?;
+                    .optional()?;
 
-            Ok(row.unwrap_or_else(|| GuildSettings {
-                guild_id: gid.clone(),
-                ..Default::default()
-            }))
-        })?;
+                Ok(row.unwrap_or_else(|| GuildSettings {
+                    guild_id: gid,
+                    ..Default::default()
+                }))
+            })
+            .await?;
 
-        if let Ok(mut guard) = self.cache.write() {
-            guard.insert(guild_id.to_string(), settings.clone());
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            if self.write_gen.load(Ordering::Acquire) == gen_before && !guard.contains_key(guild_id)
+            {
+                guard.insert(guild_id.to_string(), settings.clone());
+            }
         }
 
         Ok(settings)
@@ -121,27 +133,32 @@ impl GuildRepo {
                 modlog_title = excluded.modlog_title
         "#;
 
-        self.db.with_conn(|conn| {
-            conn.execute(
-                QUERY,
-                rusqlite::params![
-                    settings.guild_id,
-                    settings.modlog_channel_id,
-                    settings.welcome_channel_id,
-                    settings.welcome_message,
-                    settings.autorole_id,
-                    settings.bot_nickname,
-                    settings.embed_color,
-                    settings.embed_footer,
-                    settings.welcome_title,
-                    settings.rules_title,
-                    settings.modlog_title,
-                ],
-            )?;
-            Ok(())
-        })?;
+        let db_settings = settings.clone();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    QUERY,
+                    rusqlite::params![
+                        db_settings.guild_id,
+                        db_settings.modlog_channel_id,
+                        db_settings.welcome_channel_id,
+                        db_settings.welcome_message,
+                        db_settings.autorole_id,
+                        db_settings.bot_nickname,
+                        db_settings.embed_color,
+                        db_settings.embed_footer,
+                        db_settings.welcome_title,
+                        db_settings.rules_title,
+                        db_settings.modlog_title,
+                    ],
+                )?;
+                Ok(())
+            })
+            .await?;
 
-        if let Ok(mut guard) = self.cache.write() {
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            self.write_gen.fetch_add(1, Ordering::Release);
             guard.insert(settings.guild_id.clone(), settings);
         }
 

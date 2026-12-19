@@ -1,3 +1,6 @@
+use chrono::{DateTime, TimeZone, Utc};
+use serde::{Deserialize, Serialize};
+
 pub const EPHEMERAL_FLAG: u64 = 1 << 6;
 
 pub struct Permissions;
@@ -8,9 +11,13 @@ impl Permissions {
     pub const ADMINISTRATOR: u64 = 1 << 3;
     pub const MANAGE_CHANNELS: u64 = 1 << 4;
     pub const MANAGE_GUILD: u64 = 1 << 5;
+    pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
+    pub const MANAGE_MESSAGES: u64 = 1 << 13;
     pub const EMBED_LINKS: u64 = 1 << 14;
+    pub const ATTACH_FILES: u64 = 1 << 15;
+    pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
     pub const MENTION_EVERYONE: u64 = 1 << 17;
     pub const MANAGE_ROLES: u64 = 1 << 28;
     pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
@@ -30,9 +37,10 @@ pub enum CommandOptionType {
     Channel = 7,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum ChannelType {
+    #[default]
     GuildText = 0,
     GuildVoice = 2,
     GuildCategory = 4,
@@ -426,4 +434,186 @@ pub struct RoleInfo {
     pub position: i64,
     pub managed: bool,
     pub permissions: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub filename: String,
+    pub url: String,
+    pub content_type: Option<String>,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildMessageEvent {
+    pub id: String,
+    pub guild_id: String,
+    pub channel_id: String,
+    pub author_id: String,
+    pub author_username: String,
+    pub author_bot: bool,
+    pub webhook_id: Option<String>,
+    pub member_roles: Vec<String>,
+    pub content: String,
+    pub attachments: Vec<AttachmentInfo>,
+    pub mention_everyone: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildMessageUpdateEvent {
+    pub id: String,
+    pub guild_id: String,
+    pub channel_id: String,
+    pub author_id: String,
+    pub author_bot: bool,
+    pub webhook_id: Option<String>,
+    pub member_roles: Vec<String>,
+    pub content: Option<String>,
+    pub attachments: Option<Vec<AttachmentInfo>>,
+    pub mention_everyone: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebhookUpdateEvent {
+    pub guild_id: String,
+    pub channel_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildBanAddEvent {
+    pub guild_id: String,
+    pub user: User,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildMemberRemoveEvent {
+    pub guild_id: String,
+    pub user: User,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelCreateEvent {
+    pub guild_id: String,
+    pub channel_id: String,
+    pub kind: ChannelType,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelDeleteEvent {
+    pub guild_id: String,
+    pub channel_id: String,
+    pub kind: ChannelType,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleDeleteEvent {
+    pub guild_id: String,
+    pub role_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionOverwriteData {
+    pub id: String,
+    /// `0 = role`, `1 = member`
+    pub kind: u8,
+    pub allow: u64,
+    pub deny: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelInfo {
+    pub id: String,
+    pub guild_id: String,
+    pub name: String,
+    pub kind: ChannelType,
+    pub parent_id: Option<String>,
+    pub position: i64,
+    pub topic: String,
+    pub nsfw: bool,
+    pub rate_limit_per_user: u16,
+    pub bitrate: u32,
+    pub user_limit: u16,
+    pub permission_overwrites: Vec<PermissionOverwriteData>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateChannelSpec {
+    pub name: String,
+    pub kind: ChannelType,
+    pub parent_id: Option<String>,
+    pub position: Option<i64>,
+    pub topic: Option<String>,
+    pub nsfw: Option<bool>,
+    pub rate_limit_per_user: Option<u16>,
+    pub bitrate: Option<u32>,
+    pub user_limit: Option<u16>,
+    pub permission_overwrites: Vec<PermissionOverwriteData>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildRoleSpec {
+    pub name: String,
+    pub color: u32,
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub permissions: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildRoleDetails {
+    pub id: String,
+    pub name: String,
+    pub color: u32,
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub permissions: u64,
+    pub position: i64,
+    pub managed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolePositionUpdate {
+    pub role_id: String,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebhookInfo {
+    pub id: String,
+    pub guild_id: String,
+    pub channel_id: String,
+    pub name: String,
+    pub user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditLogEntryInfo {
+    pub id: String,
+    pub guild_id: String,
+    pub action_type: u8,
+    pub user_id: String,
+    pub target_id: String,
+    pub reason: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChannelMessageInfo {
+    pub id: String,
+    pub channel_id: String,
+    pub author_id: String,
+    pub author_username: String,
+    pub content: String,
+    pub attachment_urls: Vec<String>,
+    pub timestamp: DateTime<Utc>,
+}
+
+pub fn snowflake_created_at(id: &str) -> Option<DateTime<Utc>> {
+    let val = id.parse::<u64>().ok().filter(|&v| v > 0)?;
+    let ms = i64::try_from((val >> 22).saturating_add(1_420_070_400_000)).ok()?;
+    Utc.timestamp_millis_opt(ms).single()
 }

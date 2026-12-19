@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
-use chrono::Utc;
-
 use crate::bot::{
     ApplicationCommandData, CommandOption, CommandOptionValue, DiscordClient, Interaction,
     InteractionType,
 };
 use crate::store::LogEventType;
 
-use super::formatter::format_bulk_delete_snippets;
+use super::formatter::format_bulk_delete_snippets_with_limits;
 use super::service::{
     attachment_urls, cached_message_from_dto, format_cached_author, format_channel_ref,
     format_message_content, format_user_ref, value_or_none, LoggingService,
@@ -75,7 +73,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -143,7 +141,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -214,17 +212,13 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
     }
 
-    pub async fn on_message_delete(
-        &self,
-        client: &Arc<dyn DiscordClient>,
-        m: &MessageDeleteEvent,
-    ) {
+    pub async fn on_message_delete(&self, client: &Arc<dyn DiscordClient>, m: &MessageDeleteEvent) {
         if m.guild_id.is_empty() || m.id.is_empty() {
             return;
         }
@@ -279,7 +273,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -315,12 +309,17 @@ impl LoggingService {
                     },
                     LogField {
                         name: "Preview".to_string(),
-                        value: format_bulk_delete_snippets(&popped, total),
+                        value: format_bulk_delete_snippets_with_limits(
+                            &popped,
+                            total,
+                            self.max_bulk_delete_snippets,
+                            self.max_bulk_delete_snippet_chars,
+                        ),
                         inline: false,
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -374,7 +373,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -423,7 +422,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -457,7 +456,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -496,7 +495,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -545,7 +544,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -594,7 +593,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -628,17 +627,13 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
     }
 
-    pub async fn on_interaction_create(
-        &self,
-        client: &Arc<dyn DiscordClient>,
-        i: &Interaction,
-    ) {
+    pub async fn on_interaction_create(&self, client: &Arc<dyn DiscordClient>, i: &Interaction) {
         if i.kind != InteractionType::ApplicationCommand || i.guild_id.is_empty() {
             return;
         }
@@ -694,7 +689,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;

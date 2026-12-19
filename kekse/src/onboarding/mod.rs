@@ -2,9 +2,11 @@ pub mod service;
 
 use std::sync::Arc;
 
+use crate::bot::embed::DEFAULT_EMBED_COLOR;
 use crate::bot::permissions::invoker_id;
 use crate::bot::router::{reply_ephemeral, Router};
 use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
+use crate::config::ModerationConfig;
 use crate::store::GuildRepo;
 
 pub use service::{OnboardingService, ROLE_TOGGLE_PREFIX};
@@ -13,7 +15,25 @@ pub use service::{OnboardingService, ROLE_TOGGLE_PREFIX};
 /// and the `member_add` hook on `router`.
 /// Never registers `/welcome` or `/autorole`.
 pub fn register(router: &Router, guilds: Arc<GuildRepo>) {
-    let svc = Arc::new(OnboardingService::new(guilds));
+    register_with_config(
+        router,
+        guilds,
+        &ModerationConfig::default(),
+        DEFAULT_EMBED_COLOR,
+    );
+}
+
+pub fn register_with_config(
+    router: &Router,
+    guilds: Arc<GuildRepo>,
+    cfg: &ModerationConfig,
+    default_embed_color: u32,
+) {
+    let svc = Arc::new(OnboardingService::with_config(
+        guilds,
+        cfg,
+        default_embed_color,
+    ));
 
     let cmd = CommandDef {
         name: "rolemenu".to_string(),
@@ -40,31 +60,35 @@ pub fn register(router: &Router, guilds: Arc<GuildRepo>) {
     };
 
     let svc_cmd = svc.clone();
-    router.register_command(cmd, Permissions::MANAGE_ROLES, move |client, interaction| {
-        let svc = svc_cmd.clone();
-        Box::pin(async move {
-            let Some(data) = interaction.application_command_data() else {
-                return;
-            };
-            let title = data.get_string("title").unwrap_or("");
-            let roles = data.get_string("roles").unwrap_or("");
-            let invoker = invoker_id(&interaction);
-            let res = svc
-                .create_role_menu_for_guild_with_invoker(
-                    client.as_ref(),
-                    &interaction.guild_id,
-                    &invoker,
-                    &interaction.channel_id,
-                    title,
-                    roles,
-                )
-                .await;
-            let text = match res {
-                Ok(msg) | Err(msg) => msg,
-            };
-            reply_ephemeral(client.as_ref(), &interaction, &text).await;
-        })
-    });
+    router.register_command(
+        cmd,
+        Permissions::MANAGE_ROLES,
+        move |client, interaction| {
+            let svc = svc_cmd.clone();
+            Box::pin(async move {
+                let Some(data) = interaction.application_command_data() else {
+                    return;
+                };
+                let title = data.get_string("title").unwrap_or("");
+                let roles = data.get_string("roles").unwrap_or("");
+                let invoker = invoker_id(&interaction);
+                let res = svc
+                    .create_role_menu_for_guild_with_invoker(
+                        client.as_ref(),
+                        &interaction.guild_id,
+                        &invoker,
+                        &interaction.channel_id,
+                        title,
+                        roles,
+                    )
+                    .await;
+                let text = match res {
+                    Ok(msg) | Err(msg) => msg,
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &text).await;
+            })
+        },
+    );
 
     let svc_comp = svc.clone();
     router.register_component_with_perm(ROLE_TOGGLE_PREFIX, 0, true, move |client, interaction| {

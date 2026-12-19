@@ -4,7 +4,7 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, parse_hex_color, DEFAULT_EMBED_COLOR};
+use crate::bot::embed::{apply_guild_theme, parse_hex_color};
 use crate::bot::permissions::{invoker_id, validate_assignable_role};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
@@ -23,11 +23,7 @@ pub const SETTINGS_MODAL_PREFIX: &str = "settings_modal:";
 
 impl SetupService {
     /// Opens the interactive /settings dashboard at the requested section (default: overview).
-    pub async fn handle_settings(
-        &self,
-        client: Arc<dyn DiscordClient>,
-        interaction: Interaction,
-    ) {
+    pub async fn handle_settings(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         if interaction.guild_id.is_empty() {
             return;
         }
@@ -495,7 +491,7 @@ impl SetupService {
                         custom_id: "color".to_string(),
                         label: "Embed Color (Hex, e.g. #FF5733)".to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "#5865F2".to_string(),
+                        placeholder: format!("#{:06X}", self.default_embed_color),
                         value: cfg.embed_color,
                         required: false,
                         min_length: None,
@@ -613,7 +609,7 @@ impl SetupService {
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
         if !color.is_empty() {
-            if let Err(err) = parse_hex_color(&color, DEFAULT_EMBED_COLOR) {
+            if let Err(err) = parse_hex_color(&color, self.default_embed_color) {
                 reply_ephemeral(client, interaction, &err.to_string()).await;
                 return false;
             }
@@ -686,6 +682,8 @@ impl SetupService {
     where
         F: FnOnce(&mut GuildSettings),
     {
+        let guild_mutex = self.guild_lock(&interaction.guild_id);
+        let _guard = guild_mutex.lock().await;
         let Ok(mut cfg) = self.guilds.get(&interaction.guild_id).await else {
             reply_ephemeral(client, interaction, "Failed to load server settings.").await;
             return false;
@@ -770,7 +768,7 @@ impl SetupService {
             &mut embed,
             &cfg.embed_color,
             &cfg.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
         sanitize_embed_bounds(&mut embed);
 
@@ -837,7 +835,7 @@ impl SetupService {
         };
 
         let color_status = if cfg.embed_color.is_empty() {
-            "⚪ Default (`#5865F2`)".to_string()
+            format!("⚪ Default (`#{:06X}`)", self.default_embed_color)
         } else {
             format!("🟢 `{}`", cfg.embed_color)
         };
@@ -1134,7 +1132,10 @@ impl SetupService {
             fields: vec![
                 EmbedField {
                     name: "Embed Color".to_string(),
-                    value: val(&cfg.embed_color, "#5865F2 (default)"),
+                    value: val(
+                        &cfg.embed_color,
+                        &format!("#{:06X} (default)", self.default_embed_color),
+                    ),
                     inline: true,
                 },
                 EmbedField {
@@ -1199,7 +1200,10 @@ impl SetupService {
 
         let embed = Embed {
             title: format!("{} Settings — Bot Profile", self.bot_name),
-            description: format!("Customize how **{}** appears in this server.", self.bot_name),
+            description: format!(
+                "Customize how **{}** appears in this server.",
+                self.bot_name
+            ),
             fields: vec![EmbedField {
                 name: "Server Nickname".to_string(),
                 value: nick_status,

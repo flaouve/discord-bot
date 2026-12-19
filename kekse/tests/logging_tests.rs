@@ -7,9 +7,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, TimeZone, Utc};
 use kekse_bot::bot::{
-    ApplicationCommandData, CommandOption, CommandOptionValue, DiscordClient, DiscordError,
-    Embed, Interaction, InteractionData, InteractionType, Member, ModAuditEntry, ModAuditLogger,
-    User,
+    ApplicationCommandData, CommandOption, CommandOptionValue, DiscordClient, DiscordError, Embed,
+    Interaction, InteractionData, InteractionType, Member, ModAuditEntry, ModAuditLogger, User,
 };
 use kekse_bot::logging::{
     embed_total_chars, extract_guild_create_server_tags, extract_guild_members_chunk_server_tags,
@@ -21,11 +20,11 @@ use kekse_bot::logging::{
     GuildMemberRemoveEvent, GuildMemberUpdateEvent, GuildMembersChunkEvent, GuildRoleDeleteEvent,
     GuildRoleEvent, GuildScheduledEvent, GuildScheduledEventUserEvent, GuildStickersUpdateEvent,
     GuildUpdateEvent, IntegrationDeleteEvent, IntegrationEvent, InviteCreateEvent,
-    InviteDeleteEvent, LogActivity, LogActivityType, LogAutoModActionType,
-    LogAutoModTriggerType, LogClientStatus, LogEmoji, LogEntry, LogField, LogGuild, LogMember,
-    LogMessage, LogPresence, LogRole, LogScheduledEventEntityType, LogScheduledEventStatus,
-    LogStagePrivacyLevel, LogSticker, LogUser, LoggingService, MessageCreateEvent,
-    MessageDeleteBulkEvent, MessageDeleteEvent, MessagePollVoteEvent, MessageReactionAddEvent,
+    InviteDeleteEvent, LogActivity, LogActivityType, LogAutoModActionType, LogAutoModTriggerType,
+    LogClientStatus, LogEmoji, LogEntry, LogField, LogGuild, LogMember, LogMessage, LogPresence,
+    LogRole, LogScheduledEventEntityType, LogScheduledEventStatus, LogStagePrivacyLevel,
+    LogSticker, LogUser, LoggingService, MessageCreateEvent, MessageDeleteBulkEvent,
+    MessageDeleteEvent, MessagePollVoteEvent, MessageReactionAddEvent,
     MessageReactionRemoveAllEvent, MessageReactionRemoveEvent, MessageUpdateEvent,
     PresenceUpdateEvent, ReactionRemoveEmojiEvent, ServerTag, StageInstanceEvent, StateCache,
     ThreadListSyncEvent, ThreadMemberUpdateEvent, ThreadMembersUpdateEvent, ThreadUpdateEvent,
@@ -923,7 +922,10 @@ async fn member_events_three_json_shapes_user_update_and_cache_miss_guard() {
     assert_eq!(embeds.len(), 1);
     assert_eq!(embeds[0].1.title, "Member Left");
     assert!(embeds[0].1.fields[2].value.contains("Member"));
-    assert_eq!(env.svc.cache().guilds_for_user("u1"), vec!["g2".to_string()]);
+    assert_eq!(
+        env.svc.cache().guilds_for_user("u1"),
+        vec!["g2".to_string()]
+    );
 }
 
 #[tokio::test]
@@ -3633,7 +3635,10 @@ async fn all_77_events_77_channels_per_event_routing_and_mode_switch() {
         .unwrap();
 
     for (i, &cat) in all_cats.iter().enumerate() {
-        env.logs.set_category_enabled("g1", cat, true).await.unwrap();
+        env.logs
+            .set_category_enabled("g1", cat, true)
+            .await
+            .unwrap();
         env.logs
             .set_category_channel("g1", cat, &format!("cat-{i:02}"))
             .await
@@ -3771,7 +3776,12 @@ async fn channel_backoff_triggers_after_three_failures_and_recovers() {
     let db = open_memory_db();
     let logs = Arc::new(LogRepo::new(db.clone()));
     let guilds = Arc::new(GuildRepo::new(db));
-    let svc = Arc::new(LoggingService::with_clock(logs.clone(), guilds, None, clock));
+    let svc = Arc::new(LoggingService::with_clock(
+        logs.clone(),
+        guilds,
+        None,
+        clock,
+    ));
     logs.set_single_channel("g1", "bad-ch").await.unwrap();
 
     let client = Arc::new(FakeClient::new("bot-1"));

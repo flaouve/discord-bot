@@ -2,6 +2,9 @@ pub mod guild_repo;
 pub mod log_repo;
 pub mod log_types;
 pub mod rule_repo;
+pub mod security_repo;
+pub mod snapshot_repo;
+pub mod ticket_repo;
 pub mod timed_ban_repo;
 pub mod warning_repo;
 
@@ -13,6 +16,17 @@ pub use log_types::{
     is_valid_routing_mode, LogCategory, LogEventType, RoutingMode,
 };
 pub use rule_repo::{Rule, RuleRepo};
+pub use security_repo::{
+    compute_decayed_points, BypassScope, BypassTargetKind, ConfirmationRepo, EscalationRepo,
+    EscalationTier, LockdownChannelState, PendingConfirmation, RestrictedKind, RestrictedMember,
+    RuleEscalationPoints, SecurityRepo, SecuritySettings, WhitelistEntry,
+    DEFAULT_ALLOWED_EXTENSIONS,
+};
+pub use snapshot_repo::{
+    NewSnapshot, SnapshotPeriod, SnapshotQuota, SnapshotRecord, SnapshotRepo, SnapshotSummary,
+    GLOBAL_SNAPSHOT_LIMIT,
+};
+pub use ticket_repo::{NewTicketCategory, TicketCategory, TicketRecord, TicketRepo};
 pub use timed_ban_repo::{TimedBan, TimedBanRepo};
 pub use warning_repo::{Warning, WarningRepo};
 
@@ -34,6 +48,8 @@ pub enum StoreError {
     InvalidDateTime(String, String),
     #[error("database mutex poisoned")]
     Poisoned,
+    #[error("database task failed: {0}")]
+    TaskJoin(String),
 }
 
 #[derive(Clone)]
@@ -49,13 +65,29 @@ impl std::fmt::Debug for SqliteDb {
 
 pub fn is_memory_dsn(dsn: &str) -> bool {
     let trimmed = dsn.trim();
-    trimmed == ":memory:"
-        || trimmed.starts_with("file::memory:")
-        || trimmed.contains("mode=memory")
+    trimmed == ":memory:" || trimmed.starts_with("file::memory:") || trimmed.contains("mode=memory")
 }
 
 impl SqliteDb {
     pub fn open(dsn: &str) -> Result<Self, StoreError> {
+        Self::open_with_config(dsn, 5000, "NORMAL")
+    }
+
+    pub fn open_with_config(
+        dsn: &str,
+        busy_timeout_ms: u64,
+        synchronous_mode: &str,
+    ) -> Result<Self, StoreError> {
+        let sync_upper = synchronous_mode.trim().to_ascii_uppercase();
+        match sync_upper.as_str() {
+            "OFF" | "NORMAL" | "FULL" | "EXTRA" => {}
+            _ => {
+                return Err(StoreError::Validation(format!(
+                    "invalid sqlite synchronous mode {synchronous_mode:?}: must be OFF, NORMAL, FULL, or EXTRA"
+                )));
+            }
+        }
+
         let trimmed = dsn.trim();
         let conn = if trimmed == ":memory:" {
             Connection::open_in_memory()?
@@ -70,9 +102,13 @@ impl SqliteDb {
             Connection::open(trimmed)?
         };
 
-        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
+        conn.execute_batch(&format!(
+            "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = {busy_timeout_ms};"
+        ))?;
         if !is_memory_dsn(trimmed) {
-            conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
+            conn.execute_batch(&format!(
+                "PRAGMA journal_mode = WAL; PRAGMA synchronous = {sync_upper};"
+            ))?;
         }
 
         Ok(Self {
@@ -96,6 +132,34 @@ impl SqliteDb {
         f(&mut guard)
     }
 
+    pub async fn call<F, T>(&self, f: F) -> Result<T, StoreError>
+    where
+        F: FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let conn = Arc::clone(&self.conn);
+        tokio::task::spawn_blocking(move || {
+            let guard = conn.lock().map_err(|_| StoreError::Poisoned)?;
+            f(&guard)
+        })
+        .await
+        .map_err(|e| StoreError::TaskJoin(e.to_string()))?
+    }
+
+    pub async fn call_mut<F, T>(&self, f: F) -> Result<T, StoreError>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, StoreError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let conn = Arc::clone(&self.conn);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = conn.lock().map_err(|_| StoreError::Poisoned)?;
+            f(&mut guard)
+        })
+        .await
+        .map_err(|e| StoreError::TaskJoin(e.to_string()))?
+    }
+
     pub fn migrate(&self) -> Result<(), StoreError> {
         self.with_conn_mut(|conn| {
             let tx = conn.transaction()?;
@@ -116,7 +180,12 @@ impl SqliteDb {
                 ensure_column(&tx, "guild_settings", col, "TEXT NOT NULL DEFAULT ''")?;
             }
 
-            ensure_column(&tx, "guild_log_events", "channel_id", "TEXT NOT NULL DEFAULT ''")?;
+            ensure_column(
+                &tx,
+                "guild_log_events",
+                "channel_id",
+                "TEXT NOT NULL DEFAULT ''",
+            )?;
 
             tx.commit()?;
             Ok(())
@@ -186,6 +255,163 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     );"#,
     "CREATE INDEX IF NOT EXISTS idx_timed_bans_expires_at ON timed_bans(expires_at_ms);",
     "CREATE INDEX IF NOT EXISTS idx_warnings_guild_user_id ON warnings(guild_id, user_id, id DESC);",
+    r#"CREATE TABLE IF NOT EXISTS security_settings (
+        guild_id TEXT PRIMARY KEY,
+        security_log_channel_id TEXT NOT NULL DEFAULT '',
+        honeypot_enabled INTEGER NOT NULL DEFAULT 0,
+        honeypot_channel_id TEXT NOT NULL DEFAULT '',
+        honeypot_action TEXT NOT NULL DEFAULT 'quarantine',
+        honeypot_rule_number INTEGER,
+        honeypot_delete_days INTEGER NOT NULL DEFAULT 1,
+        link_filter_enabled INTEGER NOT NULL DEFAULT 0,
+        phishing_block_enabled INTEGER NOT NULL DEFAULT 1,
+        masked_link_block_enabled INTEGER NOT NULL DEFAULT 1,
+        malicious_url_ext_block_enabled INTEGER NOT NULL DEFAULT 1,
+        link_action TEXT NOT NULL DEFAULT 'delete_warn',
+        custom_blocked_domains_json TEXT NOT NULL DEFAULT '[]',
+        custom_allowed_domains_json TEXT NOT NULL DEFAULT '[]',
+        file_filter_enabled INTEGER NOT NULL DEFAULT 0,
+        allowed_extensions_json TEXT NOT NULL DEFAULT '[".png",".jpg",".jpeg",".webp",".gif"]',
+        file_action TEXT NOT NULL DEFAULT 'delete_warn',
+        anti_raid_enabled INTEGER NOT NULL DEFAULT 0,
+        min_account_age_days INTEGER NOT NULL DEFAULT 14,
+        join_rate_limit INTEGER NOT NULL DEFAULT 10,
+        join_rate_window_secs INTEGER NOT NULL DEFAULT 60,
+        anti_raid_action TEXT NOT NULL DEFAULT 'quarantine',
+        anti_raid_timeout_secs INTEGER NOT NULL DEFAULT 3600,
+        lockdown_active INTEGER NOT NULL DEFAULT 0,
+        lockdown_channel_states_json TEXT NOT NULL DEFAULT '[]',
+        anti_nuke_enabled INTEGER NOT NULL DEFAULT 0,
+        webhook_protection_enabled INTEGER NOT NULL DEFAULT 1,
+        webhook_spam_mention_limit INTEGER NOT NULL DEFAULT 3,
+        webhook_spam_msg_limit INTEGER NOT NULL DEFAULT 5,
+        webhook_spam_window_secs INTEGER NOT NULL DEFAULT 10,
+        channel_delete_limit INTEGER NOT NULL DEFAULT 3,
+        channel_delete_window_secs INTEGER NOT NULL DEFAULT 10,
+        role_delete_limit INTEGER NOT NULL DEFAULT 3,
+        role_delete_window_secs INTEGER NOT NULL DEFAULT 10,
+        ban_limit INTEGER NOT NULL DEFAULT 5,
+        ban_window_secs INTEGER NOT NULL DEFAULT 10,
+        kick_limit INTEGER NOT NULL DEFAULT 5,
+        kick_window_secs INTEGER NOT NULL DEFAULT 10,
+        anti_nuke_auto_restore INTEGER NOT NULL DEFAULT 1,
+        quarantine_role_id TEXT NOT NULL DEFAULT '',
+        quarantine_channel_ids_json TEXT NOT NULL DEFAULT '[]',
+        jail_role_id TEXT NOT NULL DEFAULT '',
+        jail_channel_ids_json TEXT NOT NULL DEFAULT '[]',
+        escalation_enabled INTEGER NOT NULL DEFAULT 0,
+        escalation_decay_per_day INTEGER NOT NULL DEFAULT 0,
+        default_filter_rule_number INTEGER
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS whitelist_entries (
+        guild_id TEXT NOT NULL,
+        target_kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        added_by TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, target_kind, target_id, scope)
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_whitelist_guild ON whitelist_entries(guild_id);",
+    r#"CREATE TABLE IF NOT EXISTS restricted_members (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        saved_roles_json TEXT NOT NULL DEFAULT '[]',
+        overwritten_channel_ids_json TEXT NOT NULL DEFAULT '[]',
+        moderator_id TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id, kind)
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS rule_escalation_points (
+        guild_id TEXT NOT NULL,
+        rule_number INTEGER NOT NULL,
+        points INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, rule_number)
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS escalation_tiers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        threshold_points INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        duration_secs INTEGER NOT NULL DEFAULT 0,
+        rule_number INTEGER
+    );"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_escalation_tier_unique ON escalation_tiers(guild_id, threshold_points);",
+    r#"CREATE TABLE IF NOT EXISTS user_escalation_points (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        points INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id)
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS pending_confirmations (
+        token_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        action_kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        expires_at_ms INTEGER NOT NULL,
+        consumed INTEGER NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_pending_conf_expires ON pending_confirmations(expires_at_ms);",
+    r#"CREATE TABLE IF NOT EXISTS snapshot_quotas (
+        guild_id TEXT PRIMARY KEY,
+        hourly_quota INTEGER NOT NULL DEFAULT 10,
+        daily_quota INTEGER NOT NULL DEFAULT 3,
+        weekly_quota INTEGER NOT NULL DEFAULT 2,
+        yearly_quota INTEGER NOT NULL DEFAULT 2
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        period TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        data_json TEXT NOT NULL,
+        role_count INTEGER NOT NULL DEFAULT 0,
+        channel_count INTEGER NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_snapshots_guild_period_created ON snapshots(guild_id, period, created_at_ms DESC, id DESC);",
+    "CREATE INDEX IF NOT EXISTS idx_snapshots_guild_created ON snapshots(guild_id, created_at_ms ASC, id ASC);",
+    r#"CREATE TABLE IF NOT EXISTS ticket_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        staff_role_ids_json TEXT NOT NULL DEFAULT '[]',
+        log_channel_id TEXT NOT NULL DEFAULT '',
+        parent_category_id TEXT NOT NULL DEFAULT '',
+        questions_json TEXT NOT NULL DEFAULT '[]',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_categories_slug ON ticket_categories(guild_id, slug);",
+    r#"CREATE TABLE IF NOT EXISTS ticket_counters (
+        guild_id TEXT PRIMARY KEY,
+        last_number INTEGER NOT NULL DEFAULT 0
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS tickets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        ticket_number INTEGER NOT NULL,
+        category_id INTEGER NOT NULL,
+        channel_id TEXT NOT NULL,
+        opener_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        form_answers_json TEXT NOT NULL DEFAULT '[]',
+        claimed_by TEXT NOT NULL DEFAULT '',
+        closed_by TEXT NOT NULL DEFAULT '',
+        transcript TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL,
+        closed_at_ms INTEGER
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_tickets_guild_status ON tickets(guild_id, status);",
+    "CREATE INDEX IF NOT EXISTS idx_tickets_channel ON tickets(channel_id);",
 ];
 
 fn ensure_column(
@@ -229,4 +455,41 @@ pub fn parse_sqlite_datetime(raw: &str) -> Result<DateTime<Utc>, StoreError> {
         raw.to_string(),
         "expected SQLite DATETIME or RFC3339".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn open_with_config_validates_sync_and_runs_async_calls() {
+        let invalid = SqliteDb::open_with_config(":memory:", 5000, "BOGUS");
+        assert!(matches!(invalid, Err(StoreError::Validation(_))));
+
+        let db = SqliteDb::open_with_config(":memory:", 2500, "full").expect("open_with_config");
+        db.migrate().expect("migrate");
+
+        db.call_mut(|conn| {
+            conn.execute(
+                "INSERT INTO guild_settings (guild_id) VALUES ('g-async')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("call_mut insert");
+
+        let count: i64 = db
+            .call(|conn| {
+                let c: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM guild_settings WHERE guild_id = 'g-async'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                Ok(c)
+            })
+            .await
+            .expect("call select");
+        assert_eq!(count, 1);
+    }
 }

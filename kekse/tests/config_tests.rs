@@ -138,10 +138,22 @@ fn load_optional_runtime_config_and_validation() {
 
     let invalid_cases = [
         ("invalid_log_level", "LOG_LEVEL", "verbose"),
-        ("invalid_ban_expiry_duration", "BAN_EXPIRY_INTERVAL", "not-a-duration"),
+        (
+            "invalid_ban_expiry_duration",
+            "BAN_EXPIRY_INTERVAL",
+            "not-a-duration",
+        ),
         ("non_positive_ban_expiry", "BAN_EXPIRY_INTERVAL", "0s"),
-        ("invalid_session_max_messages", "SESSION_MAX_MESSAGES", "abc"),
-        ("non_positive_session_max_messages", "SESSION_MAX_MESSAGES", "0"),
+        (
+            "invalid_session_max_messages",
+            "SESSION_MAX_MESSAGES",
+            "abc",
+        ),
+        (
+            "non_positive_session_max_messages",
+            "SESSION_MAX_MESSAGES",
+            "0",
+        ),
     ];
 
     for (name, key, val) in invalid_cases {

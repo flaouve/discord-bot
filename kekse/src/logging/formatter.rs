@@ -86,6 +86,15 @@ pub fn embed_total_chars(embed: &Embed) -> usize {
 
 /// Converts `entry` into a themed `Embed` obeying all Discord field and total character limits.
 pub fn render_embed(entry: &LogEntry, guild_settings: &GuildSettings) -> Embed {
+    render_embed_with_color(entry, guild_settings, DEFAULT_EMBED_COLOR)
+}
+
+/// Converts `entry` into a themed `Embed` with an explicit fallback color when the guild has none set.
+pub fn render_embed_with_color(
+    entry: &LogEntry,
+    guild_settings: &GuildSettings,
+    default_embed_color: u32,
+) -> Embed {
     let raw_title = entry.title.trim();
     let title = if raw_title.is_empty() {
         entry.event_type.label()
@@ -124,7 +133,7 @@ pub fn render_embed(entry: &LogEntry, guild_settings: &GuildSettings) -> Embed {
         &mut embed,
         &guild_settings.embed_color,
         &guild_settings.embed_footer,
-        DEFAULT_EMBED_COLOR,
+        default_embed_color,
     );
     if let Some(footer) = &mut embed.footer {
         if footer.text.len() > MAX_EMBED_FOOTER_CHARS {
@@ -263,14 +272,33 @@ pub fn sanitize_plain_mentions(s: &str) -> String {
 /// Formats up to 10 cached message previews (max 120 bytes each)
 /// bounded to at most 1024 bytes total for embed safety.
 pub fn format_bulk_delete_snippets(msgs: &[CachedMessage], total: usize) -> String {
+    format_bulk_delete_snippets_with_limits(
+        msgs,
+        total,
+        MAX_BULK_DELETE_SNIPPETS,
+        MAX_BULK_DELETE_SNIPPET_CHAR,
+    )
+}
+
+/// Formats up to `max_snippets` cached message previews (at most `max_snippet_bytes` each)
+/// bounded to at most 1024 bytes total for embed safety.
+pub fn format_bulk_delete_snippets_with_limits(
+    msgs: &[CachedMessage],
+    total: usize,
+    max_snippets: usize,
+    max_snippet_bytes: usize,
+) -> String {
     if msgs.is_empty() {
         return format!("No cached message content available ({total} deleted).");
     }
 
+    let snippet_limit = max_snippets.max(1);
+    let snippet_byte_limit = max_snippet_bytes.max(1);
+
     let mut out = String::new();
     let mut count = 0;
     for m in msgs {
-        if count >= MAX_BULK_DELETE_SNIPPETS {
+        if count >= snippet_limit {
             break;
         }
         let mut preview = m.content.trim().replace('\n', " ");
@@ -280,7 +308,7 @@ pub fn format_bulk_delete_snippets(msgs: &[CachedMessage], total: usize) -> Stri
         if preview.is_empty() {
             preview = "(empty)".to_string();
         }
-        let preview = truncate_text(&preview, MAX_BULK_DELETE_SNIPPET_CHAR);
+        let preview = truncate_text(&preview, snippet_byte_limit);
 
         let author = if !m.author_tag.is_empty() {
             m.author_tag.clone()

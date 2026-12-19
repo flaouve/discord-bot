@@ -447,3 +447,44 @@ async fn rules_view_includes_rule_count_and_preserves_custom_footer() {
     assert!(footer_text.contains("2 rules"));
     assert!(footer_text.contains("Custom Footer"));
 }
+
+#[tokio::test]
+async fn rules_view_has_no_manage_shortcut_button() {
+    let (router, repo, _, client) = setup_test_env();
+
+    // Empty rules with MANAGE_GUILD permission -> no Manage Rules button
+    router
+        .handle_interaction(
+            client.clone(),
+            rules_interaction(Permissions::MANAGE_GUILD, "view", vec![]),
+        )
+        .await;
+    // Empty rules with no permissions -> no Manage Rules button
+    router
+        .handle_interaction(client.clone(), rules_interaction(0, "view", vec![]))
+        .await;
+
+    repo.set("guild-1", 1, "Be kind").await.unwrap();
+
+    // Non-empty rules with MANAGE_GUILD permission -> no Manage Rules button
+    router
+        .handle_interaction(
+            client.clone(),
+            rules_interaction(Permissions::MANAGE_GUILD, "view", vec![]),
+        )
+        .await;
+    // Non-empty rules with no permissions -> no Manage Rules button
+    router
+        .handle_interaction(client.clone(), rules_interaction(0, "view", vec![]))
+        .await;
+
+    let responses = client.responses();
+    assert_eq!(responses.len(), 4);
+    for (idx, r) in responses.iter().enumerate() {
+        let data = r.resp.data.as_ref().unwrap();
+        assert!(
+            data.components.is_empty(),
+            "expected no components in /rules view response #{idx}"
+        );
+    }
+}

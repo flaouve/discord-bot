@@ -2,6 +2,7 @@ pub mod service;
 
 use std::sync::Arc;
 
+use crate::bot::embed::DEFAULT_EMBED_COLOR;
 use crate::bot::router::Router;
 use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
 use crate::store::{GuildRepo, RuleRepo};
@@ -11,7 +12,20 @@ pub use service::{RulesService, RULES_MODAL_PREFIX, RULES_UI_PREFIX};
 /// Registers `/rules` (public view), `/rules-manage` (Manage Server / Admin),
 /// the `rules_ui:` component handler, and the `rules_modal:` modal handler on `router`.
 pub fn register(router: &Router, rules: Arc<RuleRepo>, guilds: Arc<GuildRepo>) {
-    let svc = Arc::new(RulesService::new(rules, guilds));
+    register_with_color(router, rules, guilds, DEFAULT_EMBED_COLOR);
+}
+
+pub fn register_with_color(
+    router: &Router,
+    rules: Arc<RuleRepo>,
+    guilds: Arc<GuildRepo>,
+    default_embed_color: u32,
+) {
+    let svc = Arc::new(RulesService::with_embed_color(
+        rules,
+        guilds,
+        default_embed_color,
+    ));
 
     let rules_cmd = CommandDef {
         name: "rules".to_string(),
@@ -32,8 +46,9 @@ pub fn register(router: &Router, rules: Arc<RuleRepo>, guilds: Arc<GuildRepo>) {
                 CommandOptionDef {
                     kind: CommandOptionType::Boolean,
                     name: "public".to_string(),
-                    description: "Show publicly in the channel (default: false, only visible to you)"
-                        .to_string(),
+                    description:
+                        "Show publicly in the channel (default: false, only visible to you)"
+                            .to_string(),
                     ..Default::default()
                 },
             ],

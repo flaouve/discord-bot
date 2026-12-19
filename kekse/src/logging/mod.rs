@@ -13,8 +13,9 @@ pub use cache::{
     MOD_ACTION_DEDUP_TTL,
 };
 pub use formatter::{
-    embed_total_chars, format_bulk_delete_snippets, render_embed, render_plain_text,
-    sanitize_plain_mentions, slice_utf8, truncate_text,
+    embed_total_chars, format_bulk_delete_snippets, format_bulk_delete_snippets_with_limits,
+    render_embed, render_embed_with_color, render_plain_text, sanitize_plain_mentions, slice_utf8,
+    truncate_text,
 };
 pub use service::LoggingService;
 pub use types::{
@@ -48,8 +49,8 @@ pub mod serenity_bridge {
     use serenity::all::{
         Action as SAutoModAction, ActionExecution, ActivityType, AuditLogEntry,
         ChannelPinsUpdateEvent as SChannelPinsUpdateEvent, CommandPermissions, Emoji, Guild,
-        GuildChannel, GuildMembersChunkEvent as SGuildMembersChunkEvent,
-        GuildMemberUpdateEvent as SGuildMemberUpdateEvent, GuildScheduledEventUserAddEvent,
+        GuildChannel, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
+        GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
         GuildScheduledEventUserRemoveEvent, Integration, InviteCreateEvent as SInviteCreateEvent,
         InviteDeleteEvent as SInviteDeleteEvent, Member, Message,
         MessagePollVoteAddEvent as SMessagePollVoteAddEvent,
@@ -197,11 +198,7 @@ pub mod serenity_bridge {
 
     pub fn from_reaction_type(r: &ReactionType) -> LogEmoji {
         match r {
-            ReactionType::Custom {
-                animated,
-                id,
-                name,
-            } => LogEmoji {
+            ReactionType::Custom { animated, id, name } => LogEmoji {
                 id: id.get().to_string(),
                 name: name.clone().unwrap_or_default(),
                 animated: *animated,
@@ -241,10 +238,7 @@ pub mod serenity_bridge {
         }
     }
 
-    pub fn from_voice_state(
-        vs: &VoiceState,
-        before: Option<&VoiceState>,
-    ) -> VoiceStateUpdateEvent {
+    pub fn from_voice_state(vs: &VoiceState, before: Option<&VoiceState>) -> VoiceStateUpdateEvent {
         VoiceStateUpdateEvent {
             guild_id: vs.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
             user_id: vs.user_id.get().to_string(),
@@ -412,12 +406,18 @@ pub mod serenity_bridge {
         let mut tags = HashMap::new();
         for m in g.members.values() {
             if let Some(pg) = &m.user.primary_guild {
-                tags.insert(m.user.id.get().to_string(), server_tag_from_primary_guild(pg));
+                tags.insert(
+                    m.user.id.get().to_string(),
+                    server_tag_from_primary_guild(pg),
+                );
             }
         }
         for p in g.presences.values() {
             if let Some(pg) = &p.user.primary_guild {
-                tags.insert(p.user.id.get().to_string(), server_tag_from_primary_guild(pg));
+                tags.insert(
+                    p.user.id.get().to_string(),
+                    server_tag_from_primary_guild(pg),
+                );
             }
         }
 
@@ -560,7 +560,11 @@ pub mod serenity_bridge {
             event_type: u8::from(r.event_type),
             trigger_type,
             enabled: r.enabled,
-            exempt_roles: r.exempt_roles.iter().map(|id| id.get().to_string()).collect(),
+            exempt_roles: r
+                .exempt_roles
+                .iter()
+                .map(|id| id.get().to_string())
+                .collect(),
             exempt_channels: r
                 .exempt_channels
                 .iter()
@@ -640,7 +644,10 @@ pub mod serenity_bridge {
         let mut tags = HashMap::new();
         for m in chunk.members.values() {
             if let Some(pg) = &m.user.primary_guild {
-                tags.insert(m.user.id.get().to_string(), server_tag_from_primary_guild(pg));
+                tags.insert(
+                    m.user.id.get().to_string(),
+                    server_tag_from_primary_guild(pg),
+                );
             }
         }
         let presences: Vec<LogPresence> = chunk
@@ -649,7 +656,10 @@ pub mod serenity_bridge {
             .map(|ps| {
                 for p in ps {
                     if let Some(pg) = &p.user.primary_guild {
-                        tags.insert(p.user.id.get().to_string(), server_tag_from_primary_guild(pg));
+                        tags.insert(
+                            p.user.id.get().to_string(),
+                            server_tag_from_primary_guild(pg),
+                        );
                     }
                 }
                 ps.iter().map(|p| from_presence(p).0.presence).collect()
@@ -831,10 +841,7 @@ pub mod serenity_bridge {
         .await;
     }
 
-    pub async fn dispatch_thread_list_sync(
-        svc: &LoggingService,
-        ev: &SThreadListSyncEvent,
-    ) {
+    pub async fn dispatch_thread_list_sync(svc: &LoggingService, ev: &SThreadListSyncEvent) {
         svc.on_thread_list_sync(&ThreadListSyncEvent {
             guild_id: ev.guild_id.get().to_string(),
             threads: ev.threads.iter().map(from_guild_channel).collect(),

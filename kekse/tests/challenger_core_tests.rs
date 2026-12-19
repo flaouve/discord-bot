@@ -18,10 +18,9 @@ use kekse_bot::logging::formatter::{
     MAX_EMBED_TOTAL_CHARS, MAX_PLAIN_TEXT_CHARS,
 };
 use kekse_bot::logging::{
-    embed_total_chars, format_bulk_delete_snippets, render_embed, render_plain_text,
-    truncate_text, CachedMessage, GuildCreateEvent, LogEntry, LogField, LogGuild, LogMember,
-    LogMessage, LogUser, LoggingService, MessageCreateEvent, StateCache,
-    MAX_CACHED_MESSAGES_PER_GUILD,
+    embed_total_chars, format_bulk_delete_snippets, render_embed, render_plain_text, truncate_text,
+    CachedMessage, GuildCreateEvent, LogEntry, LogField, LogGuild, LogMember, LogMessage, LogUser,
+    LoggingService, MessageCreateEvent, StateCache, MAX_CACHED_MESSAGES_PER_GUILD,
 };
 use kekse_bot::moderation::{format_duration, parse_duration, ModerationService};
 use kekse_bot::store::{
@@ -380,7 +379,10 @@ async fn probe_sqlite_concurrent_async_reads_writes_no_deadlock_and_cache_cohere
                     .add(&gid, &uid, "mod-1", &format!("warn-{iter}"))
                     .await
                     .expect("warn add");
-                let _ = warnings.list_recent(&gid, &uid, 5).await.expect("warn list");
+                let _ = warnings
+                    .list_recent(&gid, &uid, 5)
+                    .await
+                    .expect("warn list");
 
                 let now = Utc::now();
                 bans.upsert(TimedBan {
@@ -573,20 +575,34 @@ async fn probe_timed_ban_db_upsert_failure_rollback_and_double_failure() {
     {
         let mut st = client.state.lock().unwrap();
         st.guild_owners.insert("g1".into(), "owner-1".into());
-        st.member_positions.insert(("g1".into(), "bot-1".into()), Ok((100, true)));
-        st.member_positions.insert(("g1".into(), "mod-1".into()), Ok((50, false)));
-        st.member_positions.insert(("g1".into(), "u-1".into()), Ok((1, false)));
+        st.member_positions
+            .insert(("g1".into(), "bot-1".into()), Ok((100, true)));
+        st.member_positions
+            .insert(("g1".into(), "mod-1".into()), Ok((50, false)));
+        st.member_positions
+            .insert(("g1".into(), "u-1".into()), Ok((1, false)));
     }
     let err = svc
         .ban(client.clone(), "g1", "mod-1", "u-1", 1, "test", 0, "1h")
         .await
         .expect_err("expected rollback error");
-    assert!(err.to_string().contains("ban was rolled back"), "got: {err}");
+    assert!(
+        err.to_string().contains("ban was rolled back"),
+        "got: {err}"
+    );
     assert_eq!(client.bans().len(), 1);
     assert_eq!(client.unbans().len(), 1);
     assert!(audit.entries.lock().unwrap().is_empty());
-    assert!(audit.cleared.lock().unwrap().contains(&"g1:u-1:ban".to_string()));
-    assert!(audit.marked.lock().unwrap().contains(&"g1:u-1:unban".to_string()));
+    assert!(audit
+        .cleared
+        .lock()
+        .unwrap()
+        .contains(&"g1:u-1:ban".to_string()));
+    assert!(audit
+        .marked
+        .lock()
+        .unwrap()
+        .contains(&"g1:u-1:unban".to_string()));
 
     // Case B: DB upsert fails AND Discord rollback ALSO fails
     let audit_b = Arc::new(TrackingAudit::default());
@@ -601,9 +617,12 @@ async fn probe_timed_ban_db_upsert_failure_rollback_and_double_failure() {
     {
         let mut st = client_b.state.lock().unwrap();
         st.guild_owners.insert("g1".into(), "owner-1".into());
-        st.member_positions.insert(("g1".into(), "bot-1".into()), Ok((100, true)));
-        st.member_positions.insert(("g1".into(), "mod-1".into()), Ok((50, false)));
-        st.member_positions.insert(("g1".into(), "u-1".into()), Ok((1, false)));
+        st.member_positions
+            .insert(("g1".into(), "bot-1".into()), Ok((100, true)));
+        st.member_positions
+            .insert(("g1".into(), "mod-1".into()), Ok((50, false)));
+        st.member_positions
+            .insert(("g1".into(), "u-1".into()), Ok((1, false)));
         st.default_unban_error = Some(DiscordError::Api("503 service unavailable".into()));
     }
     let err_b = svc_b
@@ -611,13 +630,21 @@ async fn probe_timed_ban_db_upsert_failure_rollback_and_double_failure() {
         .await
         .expect_err("expected double failure error");
     assert!(
-        err_b.to_string().contains("failed to save timed ban expiry"),
+        err_b
+            .to_string()
+            .contains("failed to save timed ban expiry"),
         "got: {err_b}"
     );
-    assert!(audit_b.cleared.lock().unwrap().contains(&"g1:u-1:unban".to_string()));
+    assert!(audit_b
+        .cleared
+        .lock()
+        .unwrap()
+        .contains(&"g1:u-1:unban".to_string()));
     let entries_b = audit_b.entries.lock().unwrap();
     assert_eq!(entries_b.len(), 1);
-    assert!(entries_b[0].details.contains("timed ban save & rollback failed"));
+    assert!(entries_b[0]
+        .details
+        .contains("timed ban save & rollback failed"));
 }
 
 #[tokio::test]
@@ -661,10 +688,7 @@ async fn probe_expired_ban_transient_vs_unknown_ban_10026_and_404() {
         );
         st.unban_results.insert(
             ("g1".into(), "u-transient".into()),
-            VecDeque::from([
-                Err(DiscordError::Api("429 rate limited".into())),
-                Ok(()),
-            ]),
+            VecDeque::from([Err(DiscordError::Api("429 rate limited".into())), Ok(())]),
         );
     }
 
@@ -818,7 +842,10 @@ async fn probe_dispatcher_high_volume_burst_cancel_drain_and_30s_backoff() {
         logs.clone(),
         guilds.clone(),
         None,
-        Arc::new(move || Utc.timestamp_opt(clock_clone.load(Ordering::SeqCst), 0).unwrap()),
+        Arc::new(move || {
+            Utc.timestamp_opt(clock_clone.load(Ordering::SeqCst), 0)
+                .unwrap()
+        }),
     ));
 
     logs.set_routing_mode("g1", RoutingMode::PerEvent)
@@ -1031,7 +1058,10 @@ async fn probe_dispatcher_high_volume_burst_cancel_drain_and_30s_backoff() {
     assert!(svc.cache().get_message("g2", "fifo-100").is_some());
     assert!(svc
         .cache()
-        .get_message("g2", &format!("fifo-{}", MAX_CACHED_MESSAGES_PER_GUILD + 99))
+        .get_message(
+            "g2",
+            &format!("fifo-{}", MAX_CACHED_MESSAGES_PER_GUILD + 99)
+        )
         .is_some());
 }
 
@@ -1184,11 +1214,8 @@ async fn probe_concurrent_expired_bans_and_worker_cancel() {
 
     let client = Arc::new(FakeClient::new("bot-1"));
     let cancel = CancellationToken::new();
-    let worker = svc.start_ban_expiry_worker(
-        cancel.clone(),
-        client.clone(),
-        StdDuration::from_millis(5),
-    );
+    let worker =
+        svc.start_ban_expiry_worker(cancel.clone(), client.clone(), StdDuration::from_millis(5));
     tokio::time::sleep(StdDuration::from_millis(50)).await;
     cancel.cancel();
     tokio::time::timeout(StdDuration::from_secs(5), worker)
@@ -1199,4 +1226,3 @@ async fn probe_concurrent_expired_bans_and_worker_cancel() {
     assert!(timed_bans.list_expired(now).await.unwrap().is_empty());
     assert_eq!(audit.entries.lock().unwrap().len(), 20);
 }
-

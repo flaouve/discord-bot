@@ -461,10 +461,7 @@ async fn router_dispatches_modal_submit_by_prefix() {
         })
     });
     router
-        .handle_interaction(
-            client,
-            new_modal_submit_interaction("settings_modal:theme"),
-        )
+        .handle_interaction(client, new_modal_submit_interaction("settings_modal:theme"))
         .await;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(replaced_calls.load(Ordering::SeqCst), 1);

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
 use rusqlite::{OptionalExtension, ToSql};
@@ -115,6 +116,7 @@ impl LogSettings {
 pub struct LogRepo {
     db: SqliteDb,
     cache: RwLock<HashMap<String, LogSettings>>,
+    write_gen: AtomicU64,
 }
 
 impl LogRepo {
@@ -122,6 +124,7 @@ impl LogRepo {
         Self {
             db,
             cache: RwLock::new(HashMap::new()),
+            write_gen: AtomicU64::new(0),
         }
     }
 
@@ -129,9 +132,9 @@ impl LogRepo {
         if guild_id.is_empty() {
             return;
         }
-        if let Ok(mut guard) = self.cache.write() {
-            guard.remove(guild_id);
-        }
+        let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+        self.write_gen.fetch_add(1, Ordering::Release);
+        guard.remove(guild_id);
     }
 
     pub async fn get(&self, guild_id: &str) -> Result<LogSettings, StoreError> {
@@ -141,91 +144,102 @@ impl LogRepo {
             ));
         }
 
-        if let Ok(guard) = self.cache.read() {
+        {
+            let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = guard.get(guild_id) {
                 return Ok(cached.clone());
             }
         }
 
-        let settings = self.db.with_conn(|conn| {
-            let mut settings = LogSettings {
-                guild_id: guild_id.to_string(),
-                routing_mode: RoutingMode::Single,
-                single_channel_id: String::new(),
-                global_embed: true,
-                categories: HashMap::new(),
-                events: HashMap::new(),
-            };
+        let gen_before = self.write_gen.load(Ordering::Acquire);
+        let gid = guild_id.to_string();
+        let settings = self
+            .db
+            .call(move |conn| {
+                let mut settings = LogSettings {
+                    guild_id: gid.clone(),
+                    routing_mode: RoutingMode::Single,
+                    single_channel_id: String::new(),
+                    global_embed: true,
+                    categories: HashMap::new(),
+                    events: HashMap::new(),
+                };
 
-            const CFG_QUERY: &str = r#"
-                SELECT routing_mode, single_channel_id, global_embed
-                FROM guild_log_config
-                WHERE guild_id = ?1
-            "#;
-            let cfg_row: Option<(String, String, i64)> = conn
-                .query_row(CFG_QUERY, [guild_id], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .optional()?;
-            if let Some((mode, single_ch, global_embed)) = cfg_row {
-                settings.routing_mode = RoutingMode::from_str_opt(&mode).unwrap_or(RoutingMode::Single);
-                settings.single_channel_id = single_ch;
-                settings.global_embed = global_embed != 0;
-            }
-
-            const CAT_QUERY: &str = r#"
-                SELECT category, enabled, channel_id, embed_override
-                FROM guild_log_categories
-                WHERE guild_id = ?1
-            "#;
-            let mut cat_stmt = conn.prepare(CAT_QUERY)?;
-            let mut cat_rows = cat_stmt.query([guild_id])?;
-            while let Some(row) = cat_rows.next()? {
-                let cat_name: String = row.get(0)?;
-                let enabled: Option<i64> = row.get(1)?;
-                let channel_id: String = row.get(2)?;
-                let embed_override: Option<i64> = row.get(3)?;
-                if let Some(cat) = LogCategory::from_str_opt(&cat_name) {
-                    settings.categories.insert(
-                        cat,
-                        CategoryConfig {
-                            enabled: enabled.map(|v| v != 0),
-                            channel_id,
-                            embed_override: embed_override.map(|v| v != 0),
-                        },
-                    );
+                const CFG_QUERY: &str = r#"
+                    SELECT routing_mode, single_channel_id, global_embed
+                    FROM guild_log_config
+                    WHERE guild_id = ?1
+                "#;
+                let cfg_row: Option<(String, String, i64)> = conn
+                    .query_row(CFG_QUERY, [&gid], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .optional()?;
+                if let Some((mode, single_ch, global_embed)) = cfg_row {
+                    settings.routing_mode =
+                        RoutingMode::from_str_opt(&mode).unwrap_or(RoutingMode::Single);
+                    settings.single_channel_id = single_ch;
+                    settings.global_embed = global_embed != 0;
                 }
-            }
 
-            const EV_QUERY: &str = r#"
-                SELECT event_type, enabled, channel_id, embed_override
-                FROM guild_log_events
-                WHERE guild_id = ?1
-            "#;
-            let mut ev_stmt = conn.prepare(EV_QUERY)?;
-            let mut ev_rows = ev_stmt.query([guild_id])?;
-            while let Some(row) = ev_rows.next()? {
-                let ev_name: String = row.get(0)?;
-                let enabled: Option<i64> = row.get(1)?;
-                let channel_id: String = row.get(2)?;
-                let embed_override: Option<i64> = row.get(3)?;
-                if let Some(ev) = LogEventType::from_str_opt(&ev_name) {
-                    settings.events.insert(
-                        ev,
-                        EventConfig {
-                            enabled: enabled.map(|v| v != 0),
-                            channel_id,
-                            embed_override: embed_override.map(|v| v != 0),
-                        },
-                    );
+                const CAT_QUERY: &str = r#"
+                    SELECT category, enabled, channel_id, embed_override
+                    FROM guild_log_categories
+                    WHERE guild_id = ?1
+                "#;
+                let mut cat_stmt = conn.prepare(CAT_QUERY)?;
+                let mut cat_rows = cat_stmt.query([&gid])?;
+                while let Some(row) = cat_rows.next()? {
+                    let cat_name: String = row.get(0)?;
+                    let enabled: Option<i64> = row.get(1)?;
+                    let channel_id: String = row.get(2)?;
+                    let embed_override: Option<i64> = row.get(3)?;
+                    if let Some(cat) = LogCategory::from_str_opt(&cat_name) {
+                        settings.categories.insert(
+                            cat,
+                            CategoryConfig {
+                                enabled: enabled.map(|v| v != 0),
+                                channel_id,
+                                embed_override: embed_override.map(|v| v != 0),
+                            },
+                        );
+                    }
                 }
+
+                const EV_QUERY: &str = r#"
+                    SELECT event_type, enabled, channel_id, embed_override
+                    FROM guild_log_events
+                    WHERE guild_id = ?1
+                "#;
+                let mut ev_stmt = conn.prepare(EV_QUERY)?;
+                let mut ev_rows = ev_stmt.query([&gid])?;
+                while let Some(row) = ev_rows.next()? {
+                    let ev_name: String = row.get(0)?;
+                    let enabled: Option<i64> = row.get(1)?;
+                    let channel_id: String = row.get(2)?;
+                    let embed_override: Option<i64> = row.get(3)?;
+                    if let Some(ev) = LogEventType::from_str_opt(&ev_name) {
+                        settings.events.insert(
+                            ev,
+                            EventConfig {
+                                enabled: enabled.map(|v| v != 0),
+                                channel_id,
+                                embed_override: embed_override.map(|v| v != 0),
+                            },
+                        );
+                    }
+                }
+
+                Ok(settings)
+            })
+            .await?;
+
+        {
+            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+            if self.write_gen.load(Ordering::Acquire) == gen_before && !guard.contains_key(guild_id)
+            {
+                guard.insert(guild_id.to_string(), settings.clone());
             }
-
-            Ok(settings)
-        })?;
-
-        if let Ok(mut guard) = self.cache.write() {
-            guard.insert(guild_id.to_string(), settings.clone());
         }
 
         Ok(settings)
@@ -243,40 +257,42 @@ impl LogRepo {
             ));
         }
 
-        self.db.with_conn_mut(|conn| {
-            let tx = conn.transaction()?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                let tx = conn.transaction()?;
 
-            const UPSERT_CAT: &str = r#"
-                INSERT INTO guild_log_categories (guild_id, category, enabled)
-                VALUES (?1, ?2, ?3)
-                ON CONFLICT(guild_id, category) DO UPDATE SET
-                    enabled = excluded.enabled
-            "#;
-            tx.execute(
-                UPSERT_CAT,
-                rusqlite::params![guild_id, cat.as_str(), bool_to_int(enabled)],
-            )?;
+                const UPSERT_CAT: &str = r#"
+                    INSERT INTO guild_log_categories (guild_id, category, enabled)
+                    VALUES (?1, ?2, ?3)
+                    ON CONFLICT(guild_id, category) DO UPDATE SET
+                        enabled = excluded.enabled
+                "#;
+                tx.execute(
+                    UPSERT_CAT,
+                    rusqlite::params![gid, cat.as_str(), bool_to_int(enabled)],
+                )?;
 
-            let events = cat.events();
-            if !events.is_empty() {
-                let placeholders: Vec<&str> = events.iter().map(|_| "?").collect();
-                let clear_query = format!(
-                    "UPDATE guild_log_events SET enabled = NULL WHERE guild_id = ? AND event_type IN ({})",
-                    placeholders.join(", ")
-                );
-                let mut params: Vec<&dyn ToSql> = Vec::with_capacity(1 + events.len());
-                let gid = guild_id.to_string();
-                params.push(&gid);
-                let ev_strs: Vec<&'static str> = events.iter().map(|e| e.as_str()).collect();
-                for s in &ev_strs {
-                    params.push(s);
+                let events = cat.events();
+                if !events.is_empty() {
+                    let placeholders: Vec<&str> = events.iter().map(|_| "?").collect();
+                    let clear_query = format!(
+                        "UPDATE guild_log_events SET enabled = NULL WHERE guild_id = ? AND event_type IN ({})",
+                        placeholders.join(", ")
+                    );
+                    let mut params: Vec<&dyn ToSql> = Vec::with_capacity(1 + events.len());
+                    params.push(&gid);
+                    let ev_strs: Vec<&'static str> = events.iter().map(|e| e.as_str()).collect();
+                    for s in &ev_strs {
+                        params.push(s);
+                    }
+                    tx.execute(&clear_query, params.as_slice())?;
                 }
-                tx.execute(&clear_query, params.as_slice())?;
-            }
 
-            tx.commit()?;
-            Ok(())
-        })?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await?;
 
         self.invalidate(guild_id);
         Ok(())
@@ -300,13 +316,16 @@ impl LogRepo {
             ON CONFLICT(guild_id, event_type) DO UPDATE SET
                 enabled = excluded.enabled
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(
-                QUERY,
-                rusqlite::params![guild_id, ev.as_str(), bool_to_int(enabled)],
-            )?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    QUERY,
+                    rusqlite::params![gid, ev.as_str(), bool_to_int(enabled)],
+                )?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -328,10 +347,13 @@ impl LogRepo {
             ON CONFLICT(guild_id) DO UPDATE SET
                 routing_mode = excluded.routing_mode
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, mode.as_str()])?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, mode.as_str()])?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -353,10 +375,14 @@ impl LogRepo {
             ON CONFLICT(guild_id) DO UPDATE SET
                 single_channel_id = excluded.single_channel_id
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, channel_id])?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        let ch = channel_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, ch])?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -379,10 +405,14 @@ impl LogRepo {
             ON CONFLICT(guild_id, category) DO UPDATE SET
                 channel_id = excluded.channel_id
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, cat.as_str(), channel_id])?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        let ch = channel_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, cat.as_str(), ch])?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -405,10 +435,14 @@ impl LogRepo {
             ON CONFLICT(guild_id, event_type) DO UPDATE SET
                 channel_id = excluded.channel_id
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, ev.as_str(), channel_id])?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        let ch = channel_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, ev.as_str(), ch])?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -426,10 +460,13 @@ impl LogRepo {
             ON CONFLICT(guild_id) DO UPDATE SET
                 global_embed = excluded.global_embed
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, bool_to_int(embed)])?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, bool_to_int(embed)])?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -452,13 +489,16 @@ impl LogRepo {
             ON CONFLICT(guild_id, category) DO UPDATE SET
                 embed_override = excluded.embed_override
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(
-                QUERY,
-                rusqlite::params![guild_id, cat.as_str(), embed.map(bool_to_int)],
-            )?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    QUERY,
+                    rusqlite::params![gid, cat.as_str(), embed.map(bool_to_int)],
+                )?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }
@@ -481,13 +521,16 @@ impl LogRepo {
             ON CONFLICT(guild_id, event_type) DO UPDATE SET
                 embed_override = excluded.embed_override
         "#;
-        self.db.with_conn(|conn| {
-            conn.execute(
-                QUERY,
-                rusqlite::params![guild_id, ev.as_str(), embed.map(bool_to_int)],
-            )?;
-            Ok(())
-        })?;
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    QUERY,
+                    rusqlite::params![gid, ev.as_str(), embed.map(bool_to_int)],
+                )?;
+                Ok(())
+            })
+            .await?;
         self.invalidate(guild_id);
         Ok(())
     }

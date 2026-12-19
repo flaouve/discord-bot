@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, DEFAULT_EMBED_COLOR};
+use crate::bot::embed::apply_guild_theme;
 use crate::bot::permissions::{invoker_id, validate_assignable_role};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
@@ -295,8 +295,7 @@ impl SetupService {
                 .await;
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown setup wizard modal.")
-                    .await;
+                reply_ephemeral(client.as_ref(), &interaction, "Unknown setup wizard modal.").await;
             }
         }
     }
@@ -335,7 +334,7 @@ impl SetupService {
             &mut embed,
             &cfg.embed_color,
             &cfg.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
         sanitize_embed_bounds(&mut embed);
 
@@ -389,7 +388,7 @@ impl SetupService {
             &mut embed,
             &cfg.embed_color,
             &cfg.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
         sanitize_embed_bounds(&mut embed);
 
@@ -583,7 +582,7 @@ impl SetupService {
 
     fn build_wizard_step3(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
         let color_status = if cfg.embed_color.is_empty() {
-            "⚪ Default (`#5865F2`)".to_string()
+            format!("⚪ Default (`#{:06X}`)", self.default_embed_color)
         } else {
             format!("🟢 `{}`", cfg.embed_color)
         };
@@ -788,7 +787,10 @@ impl SetupService {
                 name: "Appearance".to_string(),
                 value: format!(
                     "Color: {}\nFooter: {}",
-                    text(&cfg.embed_color, "#5865F2 (default)"),
+                    text(
+                        &cfg.embed_color,
+                        &format!("#{:06X} (default)", self.default_embed_color)
+                    ),
                     text(&truncate_summary(&cfg.embed_footer, 60), "Not set")
                 ),
                 inline: true,

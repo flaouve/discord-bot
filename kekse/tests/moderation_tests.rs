@@ -77,8 +77,10 @@ fn new_mod_fake_client() -> Arc<FakeClient> {
             .insert("guild-1".to_string(), "Test Guild".to_string());
         st.guild_owners
             .insert("guild-1".to_string(), "owner-1".to_string());
-        st.member_positions
-            .insert(("guild-1".to_string(), "bot-1".to_string()), Ok((100, true)));
+        st.member_positions.insert(
+            ("guild-1".to_string(), "bot-1".to_string()),
+            Ok((100, true)),
+        );
         for uid in [
             "target-1",
             "target-2",
@@ -227,7 +229,9 @@ fn assert_ephemeral_response(client: &FakeClient, idx: usize, substr: &str) {
         InteractionResponseType::DeferredChannelMessageWithSource => {
             let deferred_rank = responses[..=idx]
                 .iter()
-                .filter(|r| r.resp.kind == InteractionResponseType::DeferredChannelMessageWithSource)
+                .filter(|r| {
+                    r.resp.kind == InteractionResponseType::DeferredChannelMessageWithSource
+                })
                 .count()
                 - 1;
             let edits = client.edits();
@@ -501,7 +505,10 @@ async fn moderation_rejects_missing_or_unknown_rule() {
         )
         .await;
     assert_ephemeral_response(&client, 1, "rule_number is required");
-    let saved = warnings.list_recent("guild-1", "target-1", 10).await.unwrap();
+    let saved = warnings
+        .list_recent("guild-1", "target-1", 10)
+        .await
+        .unwrap();
     assert_eq!(saved.len(), 0);
 }
 
@@ -516,10 +523,7 @@ fn parse_and_format_duration() {
         ("2h15m", Duration::hours(2) + Duration::minutes(15), "2h15m"),
         (
             " 1W2D3H4M5S ",
-            Duration::days(9)
-                + Duration::hours(3)
-                + Duration::minutes(4)
-                + Duration::seconds(5),
+            Duration::days(9) + Duration::hours(3) + Duration::minutes(4) + Duration::seconds(5),
             "1w2d3h4m5s",
         ),
     ];
@@ -528,11 +532,7 @@ fn parse_and_format_duration() {
         let got = parse_duration(raw)
             .unwrap_or_else(|e| panic!("parse_duration({raw:?}) returned error: {e}"));
         assert_eq!(got, want, "parse_duration({raw:?})");
-        assert_eq!(
-            format_duration(got),
-            want_fmt,
-            "format_duration({got:?})"
-        );
+        assert_eq!(format_duration(got), want_fmt, "format_duration({got:?})");
     }
 
     assert_eq!(format_duration(Duration::zero()), "0s");
@@ -1040,7 +1040,10 @@ async fn no_mute_command_registered() {
     fn check_router(name: &str, router: &Router) {
         let seen: std::collections::HashSet<String> =
             router.commands().into_iter().map(|c| c.name).collect();
-        assert!(!seen.contains("mute"), "{name}: /mute MUST NOT be registered");
+        assert!(
+            !seen.contains("mute"),
+            "{name}: /mute MUST NOT be registered"
+        );
         assert!(
             !seen.contains("modlog"),
             "{name}: /modlog MUST NOT be registered"
@@ -1089,10 +1092,7 @@ async fn timeout_and_untimeout_mark_and_clear_mod_action() {
 
     assert_eq!(
         audit.marked(),
-        vec![
-            "guild-1:target-1:timeout",
-            "guild-1:target-1:untimeout",
-        ]
+        vec!["guild-1:target-1:timeout", "guild-1:target-1:untimeout",]
     );
     assert!(audit.cleared().is_empty());
 
@@ -1116,10 +1116,7 @@ async fn timeout_and_untimeout_mark_and_clear_mod_action() {
 
     assert_eq!(
         audit.cleared(),
-        vec![
-            "guild-1:target-1:timeout",
-            "guild-1:target-1:untimeout",
-        ]
+        vec!["guild-1:target-1:timeout", "guild-1:target-1:untimeout",]
     );
 }
 

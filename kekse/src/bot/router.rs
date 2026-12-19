@@ -7,9 +7,11 @@ use tracing::{error, warn};
 
 use super::client::DiscordClient;
 use super::types::{
-    CommandDef, GuildMemberAdd, Interaction, InteractionContextType, InteractionData,
-    InteractionResponse, InteractionResponseData, InteractionResponseType, InteractionType,
-    Member, Permissions, EPHEMERAL_FLAG,
+    AuditLogEntryInfo, ChannelCreateEvent, ChannelDeleteEvent, CommandDef, GuildBanAddEvent,
+    GuildMemberAdd, GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent,
+    Interaction, InteractionContextType, InteractionData, InteractionResponse,
+    InteractionResponseData, InteractionResponseType, InteractionType, Member, Permissions,
+    RoleDeleteEvent, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -24,6 +26,26 @@ pub type ModalHandler =
     Arc<dyn Fn(Arc<dyn DiscordClient>, Interaction) -> BoxFuture<'static, ()> + Send + Sync>;
 pub type MemberAddHandler =
     Arc<dyn Fn(Arc<dyn DiscordClient>, GuildMemberAdd) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type MessageCreateHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, GuildMessageEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type MessageUpdateHandler = Arc<
+    dyn Fn(Arc<dyn DiscordClient>, GuildMessageUpdateEvent) -> BoxFuture<'static, ()> + Send + Sync,
+>;
+pub type WebhookUpdateHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, WebhookUpdateEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type ChannelCreateHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, ChannelCreateEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type ChannelDeleteHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, ChannelDeleteEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type RoleDeleteHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, RoleDeleteEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type GuildBanAddHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, GuildBanAddEvent) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type MemberRemoveHandler = Arc<
+    dyn Fn(Arc<dyn DiscordClient>, GuildMemberRemoveEvent) -> BoxFuture<'static, ()> + Send + Sync,
+>;
+pub type AuditLogEntryHandler =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, AuditLogEntryInfo) -> BoxFuture<'static, ()> + Send + Sync>;
 
 #[derive(Clone)]
 struct CommandEntry {
@@ -63,6 +85,15 @@ struct RouterState {
     modals: Vec<ModalEntry>,
     autocompletes: HashMap<String, AutocompleteEntry>,
     member_add: Vec<MemberAddHandler>,
+    message_create: Vec<MessageCreateHandler>,
+    message_update: Vec<MessageUpdateHandler>,
+    webhook_update: Vec<WebhookUpdateHandler>,
+    channel_create: Vec<ChannelCreateHandler>,
+    channel_delete: Vec<ChannelDeleteHandler>,
+    role_delete: Vec<RoleDeleteHandler>,
+    guild_ban_add: Vec<GuildBanAddHandler>,
+    member_remove: Vec<MemberRemoveHandler>,
+    audit_log_entry: Vec<AuditLogEntryHandler>,
 }
 
 pub struct Router {
@@ -80,6 +111,14 @@ impl Router {
         Self {
             state: RwLock::new(RouterState::default()),
         }
+    }
+
+    fn read_state(&self) -> std::sync::RwLockReadGuard<'_, RouterState> {
+        self.state.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_state(&self) -> std::sync::RwLockWriteGuard<'_, RouterState> {
+        self.state.write().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn register_command<F>(&self, mut def: CommandDef, required_perm: u64, handler: F)
@@ -103,7 +142,7 @@ impl Router {
             }
         }
 
-        let mut st = self.state.write().unwrap();
+        let mut st = self.write_state();
         if !st.commands.contains_key(&def.name) {
             st.command_defs.push(def.clone());
         } else if let Some(existing) = st.command_defs.iter_mut().find(|c| c.name == def.name) {
@@ -146,7 +185,7 @@ impl Router {
             return;
         }
         let handler: ComponentHandler = Arc::new(handler);
-        let mut st = self.state.write().unwrap();
+        let mut st = self.write_state();
         if let Some(existing) = st.components.iter_mut().find(|c| c.prefix == prefix) {
             existing.required_perm = required_perm;
             existing.guild_only = guild_only;
@@ -186,7 +225,7 @@ impl Router {
         if command_name.is_empty() {
             return;
         }
-        let mut st = self.state.write().unwrap();
+        let mut st = self.write_state();
         st.autocompletes.insert(
             command_name.to_string(),
             AutocompleteEntry {
@@ -223,7 +262,7 @@ impl Router {
             return;
         }
         let handler: ModalHandler = Arc::new(handler);
-        let mut st = self.state.write().unwrap();
+        let mut st = self.write_state();
         if let Some(existing) = st.modals.iter_mut().find(|m| m.prefix == prefix) {
             existing.required_perm = required_perm;
             existing.guild_only = guild_only;
@@ -245,12 +284,111 @@ impl Router {
             + Sync
             + 'static,
     {
-        let mut st = self.state.write().unwrap();
+        let mut st = self.write_state();
         st.member_add.push(Arc::new(handler));
     }
 
+    pub fn register_message_create<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, GuildMessageEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.message_create.push(Arc::new(handler));
+    }
+
+    pub fn register_message_update<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, GuildMessageUpdateEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.message_update.push(Arc::new(handler));
+    }
+
+    pub fn register_webhook_update<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, WebhookUpdateEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.webhook_update.push(Arc::new(handler));
+    }
+
+    pub fn register_channel_create<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, ChannelCreateEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.channel_create.push(Arc::new(handler));
+    }
+
+    pub fn register_channel_delete<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, ChannelDeleteEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.channel_delete.push(Arc::new(handler));
+    }
+
+    pub fn register_role_delete<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, RoleDeleteEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.role_delete.push(Arc::new(handler));
+    }
+
+    pub fn register_guild_ban_add<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, GuildBanAddEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.guild_ban_add.push(Arc::new(handler));
+    }
+
+    pub fn register_member_remove<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, GuildMemberRemoveEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.member_remove.push(Arc::new(handler));
+    }
+
+    pub fn register_audit_log_entry<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, AuditLogEntryInfo) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.audit_log_entry.push(Arc::new(handler));
+    }
+
     pub fn commands(&self) -> Vec<CommandDef> {
-        self.state.read().unwrap().command_defs.clone()
+        self.read_state().command_defs.clone()
     }
 
     pub async fn handle_interaction(
@@ -264,7 +402,7 @@ impl Router {
                     return;
                 };
                 let cmd_name = data.name.clone();
-                let entry = { self.state.read().unwrap().commands.get(&cmd_name).cloned() };
+                let entry = { self.read_state().commands.get(&cmd_name).cloned() };
                 let Some(entry) = entry else {
                     warn!(command = %cmd_name, "unknown application command");
                     reply_ephemeral(client.as_ref(), &interaction, "Unknown command.").await;
@@ -298,7 +436,12 @@ impl Router {
 
                 let guild_id = interaction.guild_id.clone();
                 let handler = entry.handler;
-                run_isolated(move || handler(client, interaction), "interaction", &guild_id).await;
+                run_isolated(
+                    move || handler(client, interaction),
+                    "interaction",
+                    &guild_id,
+                )
+                .await;
             }
             InteractionType::MessageComponent => {
                 let InteractionData::MessageComponent(ref data) = interaction.data else {
@@ -306,9 +449,7 @@ impl Router {
                 };
                 let custom_id = data.custom_id.clone();
                 let matched = {
-                    self.state
-                        .read()
-                        .unwrap()
+                    self.read_state()
                         .components
                         .iter()
                         .find(|c| custom_id.starts_with(&c.prefix))
@@ -346,20 +487,18 @@ impl Router {
 
                 let guild_id = interaction.guild_id.clone();
                 let handler = matched.handler;
-                run_isolated(move || handler(client, interaction), "interaction", &guild_id).await;
+                run_isolated(
+                    move || handler(client, interaction),
+                    "interaction",
+                    &guild_id,
+                )
+                .await;
             }
             InteractionType::Autocomplete => {
                 let InteractionData::Autocomplete(ref data) = interaction.data else {
                     return;
                 };
-                let entry = {
-                    self.state
-                        .read()
-                        .unwrap()
-                        .autocompletes
-                        .get(&data.name)
-                        .cloned()
-                };
+                let entry = { self.read_state().autocompletes.get(&data.name).cloned() };
                 let Some(entry) = entry else {
                     return;
                 };
@@ -376,7 +515,12 @@ impl Router {
 
                 let guild_id = interaction.guild_id.clone();
                 let handler = entry.handler;
-                run_isolated(move || handler(client, interaction), "autocomplete", &guild_id).await;
+                run_isolated(
+                    move || handler(client, interaction),
+                    "autocomplete",
+                    &guild_id,
+                )
+                .await;
             }
             InteractionType::ModalSubmit => {
                 let InteractionData::ModalSubmit(ref data) = interaction.data else {
@@ -384,9 +528,7 @@ impl Router {
                 };
                 let custom_id = data.custom_id.clone();
                 let matched = {
-                    self.state
-                        .read()
-                        .unwrap()
+                    self.read_state()
                         .modals
                         .iter()
                         .find(|m| custom_id.starts_with(&m.prefix))
@@ -430,17 +572,135 @@ impl Router {
         }
     }
 
-    pub async fn handle_member_add(
-        &self,
-        client: Arc<dyn DiscordClient>,
-        event: GuildMemberAdd,
-    ) {
-        let handlers = { self.state.read().unwrap().member_add.clone() };
+    pub async fn handle_member_add(&self, client: Arc<dyn DiscordClient>, event: GuildMemberAdd) {
+        let handlers = { self.read_state().member_add.clone() };
         for h in handlers {
             let client_c = client.clone();
             let ev_c = event.clone();
             let guild_id = ev_c.guild_id.clone();
             run_isolated(move || h(client_c, ev_c), "member_add", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_message_create(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: GuildMessageEvent,
+    ) {
+        let handlers = { self.read_state().message_create.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "message_create", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_message_update(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: GuildMessageUpdateEvent,
+    ) {
+        let handlers = { self.read_state().message_update.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "message_update", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_webhook_update(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: WebhookUpdateEvent,
+    ) {
+        let handlers = { self.read_state().webhook_update.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "webhook_update", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_channel_create(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: ChannelCreateEvent,
+    ) {
+        let handlers = { self.read_state().channel_create.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "channel_create", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_channel_delete(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: ChannelDeleteEvent,
+    ) {
+        let handlers = { self.read_state().channel_delete.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "channel_delete", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_role_delete(&self, client: Arc<dyn DiscordClient>, event: RoleDeleteEvent) {
+        let handlers = { self.read_state().role_delete.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "role_delete", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_guild_ban_add(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: GuildBanAddEvent,
+    ) {
+        let handlers = { self.read_state().guild_ban_add.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "guild_ban_add", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_member_remove(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: GuildMemberRemoveEvent,
+    ) {
+        let handlers = { self.read_state().member_remove.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "member_remove", &guild_id).await;
+        }
+    }
+
+    pub async fn handle_audit_log_entry(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: AuditLogEntryInfo,
+    ) {
+        let handlers = { self.read_state().audit_log_entry.clone() };
+        for h in handlers {
+            let client_c = client.clone();
+            let ev_c = event.clone();
+            let guild_id = ev_c.guild_id.clone();
+            run_isolated(move || h(client_c, ev_c), "audit_log_entry", &guild_id).await;
         }
     }
 }
@@ -462,11 +722,7 @@ where
     }
 }
 
-pub async fn reply_ephemeral(
-    client: &dyn DiscordClient,
-    interaction: &Interaction,
-    content: &str,
-) {
+pub async fn reply_ephemeral(client: &dyn DiscordClient, interaction: &Interaction, content: &str) {
     let resp = InteractionResponse {
         kind: InteractionResponseType::ChannelMessageWithSource,
         data: Some(InteractionResponseData {

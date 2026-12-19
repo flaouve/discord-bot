@@ -16,16 +16,33 @@ use crate::store::{GuildRepo, GuildSettings, Rule, RuleRepo, StoreError};
 pub const RULES_UI_PREFIX: &str = "rules_ui:";
 pub const RULES_MODAL_PREFIX: &str = "rules_modal:";
 const MAX_SELECT_OPTIONS: usize = 25;
+const MAX_EMBED_TITLE_CHARS: usize = 256;
+const MAX_EMBED_DESCRIPTION_CHARS: usize = 4096;
+const MAX_EMBED_FOOTER_CHARS: usize = 2048;
+const MAX_EMBED_TOTAL_CHARS: usize = 6000;
 
 #[derive(Clone, Debug)]
 pub struct RulesService {
     rules: Arc<RuleRepo>,
     guilds: Arc<GuildRepo>,
+    default_embed_color: u32,
 }
 
 impl RulesService {
     pub fn new(rules: Arc<RuleRepo>, guilds: Arc<GuildRepo>) -> Self {
-        Self { rules, guilds }
+        Self::with_embed_color(rules, guilds, DEFAULT_EMBED_COLOR)
+    }
+
+    pub fn with_embed_color(
+        rules: Arc<RuleRepo>,
+        guilds: Arc<GuildRepo>,
+        default_embed_color: u32,
+    ) -> Self {
+        Self {
+            rules,
+            guilds,
+            default_embed_color,
+        }
     }
 
     pub async fn handle_rules(&self, client: &dyn DiscordClient, interaction: &Interaction) {
@@ -45,11 +62,7 @@ impl RulesService {
         }
     }
 
-    pub async fn handle_rules_manage(
-        &self,
-        client: &dyn DiscordClient,
-        interaction: &Interaction,
-    ) {
+    pub async fn handle_rules_manage(&self, client: &dyn DiscordClient, interaction: &Interaction) {
         if interaction.guild_id.is_empty() {
             return;
         }
@@ -92,8 +105,9 @@ impl RulesService {
                         &mut embed,
                         &theme.embed_color,
                         &theme.embed_footer,
-                        DEFAULT_EMBED_COLOR,
+                        self.default_embed_color,
                     );
+                    enforce_rules_embed_bounds(&mut embed);
                     reply_embed_with_components(client, interaction, embed, Vec::new(), flags)
                         .await;
                 }
@@ -128,14 +142,11 @@ impl RulesService {
                 &mut embed,
                 &theme.embed_color,
                 &theme.embed_footer,
-                DEFAULT_EMBED_COLOR,
+                self.default_embed_color,
             );
-            let comps = if has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
-                manage_shortcut_row()
-            } else {
-                Vec::new()
-            };
-            reply_embed_with_components(client, interaction, embed, comps, EPHEMERAL_FLAG).await;
+            enforce_rules_embed_bounds(&mut embed);
+            reply_embed_with_components(client, interaction, embed, Vec::new(), EPHEMERAL_FLAG)
+                .await;
             return;
         }
 
@@ -145,26 +156,20 @@ impl RulesService {
         }
 
         let mut embed = Embed {
-            title: truncate_runes(&title, 256),
-            description: truncate_runes(body.trim(), 4096),
+            title: truncate_runes(&title, MAX_EMBED_TITLE_CHARS),
+            description: truncate_runes(body.trim(), MAX_EMBED_DESCRIPTION_CHARS),
             ..Default::default()
         };
         apply_guild_theme(
             &mut embed,
             &theme.embed_color,
             &theme.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
         apply_rule_count_footer(&mut embed, list.len());
+        enforce_rules_embed_bounds(&mut embed);
 
-        let comps =
-            if !is_public && has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD)
-            {
-                manage_shortcut_row()
-            } else {
-                Vec::new()
-            };
-        reply_embed_with_components(client, interaction, embed, comps, flags).await;
+        reply_embed_with_components(client, interaction, embed, Vec::new(), flags).await;
     }
 
     pub async fn handle_rules_component(
@@ -406,7 +411,7 @@ impl RulesService {
             }
         };
         let theme = self.load_theme(&interaction.guild_id).await;
-        let (embed, comps) = build_manage_panel(&theme, &list, notice);
+        let (embed, comps) = build_manage_panel(&theme, &list, notice, self.default_embed_color);
         if update {
             update_embed_with_components(client, interaction, embed, comps).await;
             return;
@@ -435,8 +440,9 @@ impl RulesService {
                 &mut e,
                 &theme.embed_color,
                 &theme.embed_footer,
-                DEFAULT_EMBED_COLOR,
+                self.default_embed_color,
             );
+            enforce_rules_embed_bounds(&mut e);
             e
         } else {
             let mut body = String::new();
@@ -444,17 +450,18 @@ impl RulesService {
                 body.push_str(&format!("**{}.** {}\n", r.number, r.text));
             }
             let mut e = Embed {
-                title: truncate_runes(&title, 256),
-                description: truncate_runes(body.trim(), 4096),
+                title: truncate_runes(&title, MAX_EMBED_TITLE_CHARS),
+                description: truncate_runes(body.trim(), MAX_EMBED_DESCRIPTION_CHARS),
                 ..Default::default()
             };
             apply_guild_theme(
                 &mut e,
                 &theme.embed_color,
                 &theme.embed_footer,
-                DEFAULT_EMBED_COLOR,
+                self.default_embed_color,
             );
             apply_rule_count_footer(&mut e, list.len());
+            enforce_rules_embed_bounds(&mut e);
             e
         };
 
@@ -516,6 +523,7 @@ fn build_manage_panel(
     theme: &GuildSettings,
     list: &[Rule],
     notice: &str,
+    default_embed_color: u32,
 ) -> (Embed, Vec<ActionRow>) {
     let status_line = if list.is_empty() {
         "⚪ No rules configured yet.".to_string()
@@ -539,23 +547,27 @@ fn build_manage_panel(
 
     let title = rules_title(theme);
     let mut embed = Embed {
-        title: truncate_runes(&format!("{title} — Manager"), 256),
-        description: truncate_runes(body.trim(), 4096),
+        title: truncate_runes(&format!("{title} — Manager"), MAX_EMBED_TITLE_CHARS),
+        description: truncate_runes(body.trim(), MAX_EMBED_DESCRIPTION_CHARS),
         ..Default::default()
     };
     apply_guild_theme(
         &mut embed,
         &theme.embed_color,
         &theme.embed_footer,
-        DEFAULT_EMBED_COLOR,
+        default_embed_color,
     );
+    enforce_rules_embed_bounds(&mut embed);
 
     let mut components = Vec::new();
     if !list.is_empty() && list.len() <= MAX_SELECT_OPTIONS {
         let opts = list
             .iter()
             .map(|r| SelectOption {
-                label: truncate_runes(&format!("#{} — {}", r.number, truncate_rule_label(&r.text, 80)), 100),
+                label: truncate_runes(
+                    &format!("#{} — {}", r.number, truncate_rule_label(&r.text, 80)),
+                    100,
+                ),
                 value: r.number.to_string(),
                 description: String::new(),
                 default: false,
@@ -603,6 +615,46 @@ fn build_manage_panel(
         components: buttons,
     });
     (embed, components)
+}
+
+fn enforce_rules_embed_bounds(embed: &mut Embed) {
+    embed.title = truncate_runes(&embed.title, MAX_EMBED_TITLE_CHARS);
+    embed.description = truncate_runes(&embed.description, MAX_EMBED_DESCRIPTION_CHARS);
+    if let Some(footer) = &mut embed.footer {
+        footer.text = truncate_runes(&footer.text, MAX_EMBED_FOOTER_CHARS);
+    }
+
+    fn total_chars(embed: &Embed) -> usize {
+        let mut total = embed.title.chars().count() + embed.description.chars().count();
+        for f in &embed.fields {
+            total += f.name.chars().count() + f.value.chars().count();
+        }
+        if let Some(footer) = &embed.footer {
+            total += footer.text.chars().count();
+        }
+        total
+    }
+
+    fn trim_chars(s: &mut String, excess: &mut usize) {
+        if *excess == 0 || s.is_empty() {
+            return;
+        }
+        let before = s.chars().count();
+        let target = before.saturating_sub(*excess);
+        *s = truncate_runes(s, target);
+        let after = s.chars().count();
+        *excess = excess.saturating_sub(before - after);
+    }
+
+    let mut excess = total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
+    if excess == 0 {
+        return;
+    }
+    trim_chars(&mut embed.description, &mut excess);
+    if let Some(footer) = &mut embed.footer {
+        trim_chars(&mut footer.text, &mut excess);
+    }
+    trim_chars(&mut embed.title, &mut excess);
 }
 
 fn truncate_rule_label(s: &str, max_len: usize) -> String {
@@ -693,10 +745,12 @@ fn bool_option(opts: &[CommandOption], name: &str) -> bool {
 }
 
 fn int_option(opts: &[CommandOption], name: &str) -> Option<i64> {
-    opts.iter().find(|o| o.name == name).and_then(|o| match o.value {
-        CommandOptionValue::Integer(v) => Some(v),
-        _ => None,
-    })
+    opts.iter()
+        .find(|o| o.name == name)
+        .and_then(|o| match o.value {
+            CommandOptionValue::Integer(v) => Some(v),
+            _ => None,
+        })
 }
 
 async fn reply_embed_with_components(

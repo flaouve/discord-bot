@@ -40,10 +40,16 @@ impl WarningRepo {
             VALUES (?1, ?2, ?3, ?4)
         "#;
 
-        self.db.with_conn(|conn| {
-            conn.execute(QUERY, rusqlite::params![guild_id, user_id, mod_id, reason])?;
-            Ok(conn.last_insert_rowid())
-        })
+        let gid = guild_id.to_string();
+        let uid = user_id.to_string();
+        let mid = mod_id.to_string();
+        let rsn = reason.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(QUERY, rusqlite::params![gid, uid, mid, rsn])?;
+                Ok(conn.last_insert_rowid())
+            })
+            .await
     }
 
     pub async fn list_recent(
@@ -69,23 +75,27 @@ impl WarningRepo {
             LIMIT ?3
         "#;
 
-        self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(QUERY)?;
-            let mut rows = stmt.query(rusqlite::params![guild_id, user_id, limit])?;
-            let mut warnings = Vec::new();
-            while let Some(row) = rows.next()? {
-                let raw_dt: String = row.get(5)?;
-                let created_at = parse_sqlite_datetime(&raw_dt)?;
-                warnings.push(Warning {
-                    id: row.get(0)?,
-                    guild_id: row.get(1)?,
-                    user_id: row.get(2)?,
-                    moderator_id: row.get(3)?,
-                    reason: row.get(4)?,
-                    created_at,
-                });
-            }
-            Ok(warnings)
-        })
+        let gid = guild_id.to_string();
+        let uid = user_id.to_string();
+        self.db
+            .call(move |conn| {
+                let mut stmt = conn.prepare(QUERY)?;
+                let mut rows = stmt.query(rusqlite::params![gid, uid, limit])?;
+                let mut warnings = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let raw_dt: String = row.get(5)?;
+                    let created_at = parse_sqlite_datetime(&raw_dt)?;
+                    warnings.push(Warning {
+                        id: row.get(0)?,
+                        guild_id: row.get(1)?,
+                        user_id: row.get(2)?,
+                        moderator_id: row.get(3)?,
+                        reason: row.get(4)?,
+                        created_at,
+                    });
+                }
+                Ok(warnings)
+            })
+            .await
     }
 }

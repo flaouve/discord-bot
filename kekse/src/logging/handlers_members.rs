@@ -12,8 +12,8 @@ use super::service::{
     snapshot_from_voice_input, snowflake_timestamp, user_avatar_url, value_or_none, LoggingService,
 };
 use super::types::{
-    GuildMemberAddEvent, GuildMemberRemoveEvent, GuildMemberUpdateEvent, LogClientStatus,
-    LogEntry, LogField, PresenceProfilePatch, PresenceUpdateEvent, ServerTag, StageInstanceEvent,
+    GuildMemberAddEvent, GuildMemberRemoveEvent, GuildMemberUpdateEvent, LogClientStatus, LogEntry,
+    LogField, PresenceProfilePatch, PresenceUpdateEvent, ServerTag, StageInstanceEvent,
     TypingStartEvent, UserUpdateEvent, VoiceStateSnapshotInput, VoiceStateUpdateEvent,
 };
 
@@ -76,7 +76,7 @@ impl LoggingService {
                     &m.member.avatar,
                     &m.member.user.avatar,
                 ),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -133,7 +133,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: user_avatar_url(&m.user.id, &m.user.avatar),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -168,9 +168,7 @@ impl LoggingService {
             },
         };
 
-        let eff_tag = tag
-            .cloned()
-            .unwrap_or_else(|| old_snap.server_tag.clone());
+        let eff_tag = tag.cloned().unwrap_or_else(|| old_snap.server_tag.clone());
         let new_snap = snapshot_from_member(guild_id, &m.member, Some(&eff_tag));
         self.cache.set_member(guild_id, new_snap.clone());
 
@@ -202,7 +200,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -248,14 +246,13 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: new_url,
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
         }
 
-        if old_snap.username != new_snap.username || old_snap.global_name != new_snap.global_name
-        {
+        if old_snap.username != new_snap.username || old_snap.global_name != new_snap.global_name {
             self.dispatch(
                 client,
                 LogEntry {
@@ -281,7 +278,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -313,7 +310,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -349,7 +346,7 @@ impl LoggingService {
                     description: String::new(),
                     fields,
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -381,7 +378,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -423,7 +420,7 @@ impl LoggingService {
                             },
                         ],
                         thumbnail_url: String::new(),
-                        timestamp: Some(Utc::now()),
+                        timestamp: Some((self.clock)()),
                     },
                 )
                 .await;
@@ -456,7 +453,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -491,7 +488,8 @@ impl LoggingService {
 
             let user_ref = format_user_ref(&u.user);
 
-            if old_snap.username != new_snap.username || old_snap.global_name != new_snap.global_name
+            if old_snap.username != new_snap.username
+                || old_snap.global_name != new_snap.global_name
             {
                 self.dispatch(
                     client,
@@ -518,7 +516,7 @@ impl LoggingService {
                             },
                         ],
                         thumbnail_url: String::new(),
-                        timestamp: Some(Utc::now()),
+                        timestamp: Some((self.clock)()),
                     },
                 )
                 .await;
@@ -552,7 +550,7 @@ impl LoggingService {
                             },
                         ],
                         thumbnail_url: new_url,
-                        timestamp: Some(Utc::now()),
+                        timestamp: Some((self.clock)()),
                     },
                 )
                 .await;
@@ -584,7 +582,7 @@ impl LoggingService {
                             },
                         ],
                         thumbnail_url: String::new(),
-                        timestamp: Some(Utc::now()),
+                        timestamp: Some((self.clock)()),
                     },
                 )
                 .await;
@@ -619,9 +617,7 @@ impl LoggingService {
                 || patch.has_avatar
                 || patch.has_server_tag
             {
-                if let Some(old_member) =
-                    self.cache.get_member(&p.guild_id, &p.presence.user.id)
-                {
+                if let Some(old_member) = self.cache.get_member(&p.guild_id, &p.presence.user.id) {
                     let mut new_member = old_member.clone();
                     if patch.has_username {
                         new_member.username = p.presence.user.username.clone();
@@ -671,17 +667,15 @@ impl LoggingService {
                                     },
                                 ],
                                 thumbnail_url: String::new(),
-                                timestamp: Some(Utc::now()),
+                                timestamp: Some((self.clock)()),
                             },
                         )
                         .await;
                     }
 
                     if patch.has_avatar && old_member.user_avatar != new_member.user_avatar {
-                        let old_url =
-                            user_avatar_url(&p.presence.user.id, &old_member.user_avatar);
-                        let new_url =
-                            user_avatar_url(&p.presence.user.id, &new_member.user_avatar);
+                        let old_url = user_avatar_url(&p.presence.user.id, &old_member.user_avatar);
+                        let new_url = user_avatar_url(&p.presence.user.id, &new_member.user_avatar);
                         self.dispatch(
                             client,
                             LogEntry {
@@ -707,7 +701,7 @@ impl LoggingService {
                                     },
                                 ],
                                 thumbnail_url: new_url,
-                                timestamp: Some(Utc::now()),
+                                timestamp: Some((self.clock)()),
                             },
                         )
                         .await;
@@ -739,7 +733,7 @@ impl LoggingService {
                                     },
                                 ],
                                 thumbnail_url: String::new(),
-                                timestamp: Some(Utc::now()),
+                                timestamp: Some((self.clock)()),
                             },
                         )
                         .await;
@@ -788,7 +782,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -820,7 +814,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -852,7 +846,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -884,7 +878,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -924,7 +918,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -943,9 +937,9 @@ impl LoggingService {
         let ts = if t.timestamp > 0 {
             Utc.timestamp_opt(t.timestamp, 0)
                 .single()
-                .unwrap_or_else(Utc::now)
+                .unwrap_or_else(|| (self.clock)())
         } else {
-            Utc::now()
+            (self.clock)()
         };
 
         self.dispatch(
@@ -1038,7 +1032,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1063,7 +1057,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1097,7 +1091,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1108,7 +1102,10 @@ impl LoggingService {
         if has_old && (old_snap.self_mute != v.self_mute || old_snap.mute != v.mute) {
             let mut details = Vec::new();
             if old_snap.self_mute != v.self_mute {
-                details.push(format!("Self Mute: {} -> {}", old_snap.self_mute, v.self_mute));
+                details.push(format!(
+                    "Self Mute: {} -> {}",
+                    old_snap.self_mute, v.self_mute
+                ));
             }
             if old_snap.mute != v.mute {
                 details.push(format!("Server Mute: {} -> {}", old_snap.mute, v.mute));
@@ -1138,7 +1135,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1147,7 +1144,10 @@ impl LoggingService {
         if has_old && (old_snap.self_deaf != v.self_deaf || old_snap.deaf != v.deaf) {
             let mut details = Vec::new();
             if old_snap.self_deaf != v.self_deaf {
-                details.push(format!("Self Deafen: {} -> {}", old_snap.self_deaf, v.self_deaf));
+                details.push(format!(
+                    "Self Deafen: {} -> {}",
+                    old_snap.self_deaf, v.self_deaf
+                ));
             }
             if old_snap.deaf != v.deaf {
                 details.push(format!("Server Deafen: {} -> {}", old_snap.deaf, v.deaf));
@@ -1177,7 +1177,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1204,12 +1204,15 @@ impl LoggingService {
                         },
                         LogField {
                             name: "State".to_string(),
-                            value: format!("Streaming: {} -> {}", old_snap.self_stream, v.self_stream),
+                            value: format!(
+                                "Streaming: {} -> {}",
+                                old_snap.self_stream, v.self_stream
+                            ),
                             inline: false,
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1241,7 +1244,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1273,7 +1276,7 @@ impl LoggingService {
                         },
                     ],
                     thumbnail_url: String::new(),
-                    timestamp: Some(Utc::now()),
+                    timestamp: Some((self.clock)()),
                 },
             )
             .await;
@@ -1319,7 +1322,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1405,7 +1408,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;
@@ -1455,7 +1458,7 @@ impl LoggingService {
                     },
                 ],
                 thumbnail_url: String::new(),
-                timestamp: Some(Utc::now()),
+                timestamp: Some((self.clock)()),
             },
         )
         .await;

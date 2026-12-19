@@ -4,16 +4,17 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serenity::all::{
-    ActionExecution, ActionRowComponent, ActivityData, AuditLogEntry, ButtonKind,
-    ButtonStyle as SButtonStyle, ChannelId, ChannelPinsUpdateEvent as SChannelPinsUpdateEvent,
-    ChannelType as SChannelType, Command, CommandDataOption, CommandDataOptionValue,
-    CommandOptionType as SOptionType, CommandPermissions, ComponentInteractionDataKind, Context,
-    CreateActionRow, CreateAllowedMentions, CreateButton, CreateCommand, CreateCommandOption,
-    CreateEmbed, CreateEmbedFooter, CreateInputText, CreateInteractionResponse,
-    CreateInteractionResponseFollowup, CreateInteractionResponseMessage, CreateMessage,
-    CreateModal, CreateSelectMenu, CreateSelectMenuKind, CreateSelectMenuOption, CurrentUser,
-    EditInteractionResponse, EditMember, Emoji, EmojiId, EventHandler, Guild, GuildChannel,
-    GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
+    audit_log::Action as SAuditAction, ActionExecution, ActionRowComponent, ActivityData,
+    AuditLogEntry, ButtonKind, ButtonStyle as SButtonStyle, ChannelId,
+    ChannelPinsUpdateEvent as SChannelPinsUpdateEvent, ChannelType as SChannelType, Command,
+    CommandDataOption, CommandDataOptionValue, CommandOptionType as SOptionType,
+    CommandPermissions, ComponentInteractionDataKind, Context, CreateActionRow,
+    CreateAllowedMentions, CreateAttachment, CreateButton, CreateChannel, CreateCommand,
+    CreateCommandOption, CreateEmbed, CreateEmbedFooter, CreateInputText,
+    CreateInteractionResponse, CreateInteractionResponseFollowup, CreateInteractionResponseMessage,
+    CreateMessage, CreateModal, CreateSelectMenu, CreateSelectMenuKind, CreateSelectMenuOption,
+    CurrentUser, EditInteractionResponse, EditMember, EditRole, Emoji, EmojiId, EventHandler,
+    GetMessages, Guild, GuildChannel, GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
     GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
     GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, Integration,
     IntegrationId, Interaction as SInteraction, InteractionContext, InteractionId,
@@ -22,32 +23,39 @@ use serenity::all::{
     MessagePollVoteAddEvent as SMessagePollVoteAddEvent,
     MessagePollVoteRemoveEvent as SMessagePollVoteRemoveEvent,
     MessageUpdateEvent as SMessageUpdateEvent, PartialGuild, PartialGuildChannel,
-    Permissions as SPermissions, Presence, Reaction, Ready, ResumedEvent, Role, RoleId,
-    Rule as SAutoModRule, ScheduledEvent, StageInstance, Sticker, StickerId,
-    ThreadListSyncEvent as SThreadListSyncEvent, ThreadMember,
+    PermissionOverwrite, PermissionOverwriteType, Permissions as SPermissions, Presence, Reaction,
+    Ready, ResumedEvent, Role, RoleId, Rule as SAutoModRule, ScheduledEvent, StageInstance,
+    Sticker, StickerId, ThreadListSyncEvent as SThreadListSyncEvent, ThreadMember,
     ThreadMembersUpdateEvent as SThreadMembersUpdateEvent, Timestamp,
     TypingStartEvent as STypingStartEvent, UnavailableGuild, User as SUser, UserId, VoiceState,
+    WebhookId,
 };
 use serenity::cache::Cache;
-use serenity::http::Http;
+use serenity::http::{Http, LightMethod, Request as HttpRequest, Route};
 use tracing::{error, info, warn};
 
 use crate::logging::{serenity_bridge, types as log_types, LoggingService};
 
-use super::client::{DiscordClient, DiscordError};
+use super::client::{DiscordClient, DiscordError, DEFAULT_RETRY_AFTER_MS};
 use super::router::Router;
 use super::types::{
-    ActionRow, ApplicationCommandData, ButtonStyle, ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType, CommandOptionValue, Component, Embed,
-    GuildMemberAdd, Interaction, InteractionContextType, InteractionData, InteractionResponse,
+    snowflake_created_at, ActionRow, ApplicationCommandData, AttachmentInfo, AuditLogEntryInfo,
+    ButtonStyle, ChannelCreateEvent, ChannelDeleteEvent, ChannelInfo, ChannelMessageInfo,
+    ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
+    CommandOptionValue, Component, CreateChannelSpec, Embed, GuildBanAddEvent, GuildMemberAdd,
+    GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent, GuildRoleDetails,
+    GuildRoleSpec, Interaction, InteractionContextType, InteractionData, InteractionResponse,
     InteractionResponseData, InteractionResponseType, InteractionType, Member, Message,
-    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, Permissions, RoleInfo,
-    SelectMenuKind, TextInputStyle, User, EPHEMERAL_FLAG,
+    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, PermissionOverwriteData,
+    Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, TextInputStyle,
+    User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 pub struct SerenityAdapter {
     cache: Option<Arc<Cache>>,
     http: Option<Arc<Http>>,
     bot_user_id: RwLock<String>,
+    default_retry_after_ms: u64,
 }
 
 impl SerenityAdapter {
@@ -56,6 +64,7 @@ impl SerenityAdapter {
             cache: None,
             http: None,
             bot_user_id: RwLock::new(String::new()),
+            default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
     }
 
@@ -64,6 +73,7 @@ impl SerenityAdapter {
             cache: Some(cache),
             http: None,
             bot_user_id: RwLock::new(String::new()),
+            default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
     }
 
@@ -72,13 +82,26 @@ impl SerenityAdapter {
             cache: Some(cache),
             http: Some(http),
             bot_user_id: RwLock::new(String::new()),
+            default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
     }
 
+    pub fn with_default_retry_after_ms(mut self, ms: u64) -> Self {
+        self.default_retry_after_ms = ms.max(1);
+        self
+    }
+
+    fn map_err(&self, err: serenity::Error) -> DiscordError {
+        DiscordError::from_serenity_with_default_retry(err, self.default_retry_after_ms)
+    }
+
+    fn map_ban_err(&self, err: serenity::Error) -> DiscordError {
+        DiscordError::from_serenity_ban_op_with_default_retry(err, self.default_retry_after_ms)
+    }
+
     pub fn set_bot_user_id(&self, id: String) {
-        if let Ok(mut guard) = self.bot_user_id.write() {
-            *guard = id;
-        }
+        let mut guard = self.bot_user_id.write().unwrap_or_else(|e| e.into_inner());
+        *guard = id;
     }
 
     fn http(&self) -> Result<&Http, DiscordError> {
@@ -103,10 +126,7 @@ impl SerenityAdapter {
         }
 
         let http = self.http()?;
-        let partial = http
-            .get_guild(gid)
-            .await
-            .map_err(DiscordError::from_serenity)?;
+        let partial = http.get_guild(gid).await.map_err(|e| self.map_err(e))?;
         Ok((partial.owner_id, partial.roles, None))
     }
 
@@ -128,16 +148,15 @@ impl SerenityAdapter {
         }
 
         let http = self.http()?;
-        http.get_member(gid, uid)
-            .await
-            .map_err(DiscordError::from_serenity)
+        http.get_member(gid, uid).await.map_err(|e| self.map_err(e))
     }
 }
 
 #[async_trait]
 impl DiscordClient for SerenityAdapter {
     fn bot_user_id(&self) -> String {
-        if let Ok(guard) = self.bot_user_id.read() {
+        {
+            let guard = self.bot_user_id.read().unwrap_or_else(|e| e.into_inner());
             if !guard.is_empty() {
                 return guard.clone();
             }
@@ -158,10 +177,7 @@ impl DiscordClient for SerenityAdapter {
         let Ok(gid) = parse_guild_id(guild_id) else {
             return String::new();
         };
-        cache
-            .guild(gid)
-            .map(|g| g.name.clone())
-            .unwrap_or_default()
+        cache.guild(gid).map(|g| g.name.clone()).unwrap_or_default()
     }
 
     fn channel_name(&self, channel_id: &str) -> String {
@@ -198,6 +214,18 @@ impl DiscordClient for SerenityAdapter {
             .unwrap_or_default()
     }
 
+    fn cached_guild_ids(&self) -> Vec<String> {
+        self.cache
+            .as_ref()
+            .map(|c| {
+                c.guilds()
+                    .into_iter()
+                    .map(|g| g.get().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     async fn interaction_respond(
         &self,
         interaction: &Interaction,
@@ -208,7 +236,7 @@ impl DiscordClient for SerenityAdapter {
         let builder = to_serenity_interaction_response(resp);
         http.create_interaction_response(iid, &interaction.token, &builder, Vec::new())
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn interaction_response_edit(
@@ -221,7 +249,7 @@ impl DiscordClient for SerenityAdapter {
         http.edit_original_interaction_response(&interaction.token, &builder, Vec::new())
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn followup_message_create(
@@ -237,7 +265,7 @@ impl DiscordClient for SerenityAdapter {
         http.create_followup_message(&interaction.token, &builder, Vec::new())
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn channel_message_send(
@@ -250,7 +278,7 @@ impl DiscordClient for SerenityAdapter {
         cid.say(http, content)
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn channel_message_send_embed(
@@ -264,7 +292,7 @@ impl DiscordClient for SerenityAdapter {
         cid.send_message(http, builder)
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn channel_message_send_complex(
@@ -282,24 +310,23 @@ impl DiscordClient for SerenityAdapter {
             builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
         }
         if !data.components.is_empty() {
-            builder = builder.components(
-                data.components
-                    .into_iter()
-                    .map(to_serenity_action_row)
-                    .collect(),
-            );
+            let rows: Vec<CreateActionRow> = data
+                .components
+                .into_iter()
+                .filter_map(try_to_serenity_action_row)
+                .collect();
+            if !rows.is_empty() {
+                builder = builder.components(rows);
+            }
         }
         if data.suppress_mentions {
-            builder = builder.allowed_mentions(
-                CreateAllowedMentions::new()
-                    .empty_users()
-                    .empty_roles(),
-            );
+            builder =
+                builder.allowed_mentions(CreateAllowedMentions::new().empty_users().empty_roles());
         }
         cid.send_message(http, builder)
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn guild_ban_create_with_reason(
@@ -314,7 +341,7 @@ impl DiscordClient for SerenityAdapter {
         let uid = parse_user_id(user_id)?;
         http.ban_user(gid, uid, delete_message_days, Some(reason))
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn guild_ban_delete(&self, guild_id: &str, user_id: &str) -> Result<(), DiscordError> {
@@ -323,7 +350,7 @@ impl DiscordClient for SerenityAdapter {
         let uid = parse_user_id(user_id)?;
         http.remove_ban(gid, uid, None)
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_ban_err(e))
     }
 
     async fn guild_member_delete_with_reason(
@@ -337,7 +364,7 @@ impl DiscordClient for SerenityAdapter {
         let uid = parse_user_id(user_id)?;
         http.kick_member(gid, uid, Some(reason))
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn guild_member_timeout(
@@ -360,7 +387,7 @@ impl DiscordClient for SerenityAdapter {
         gid.edit_member(http, uid, edit)
             .await
             .map(|_| ())
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn guild_member_role_add(
@@ -375,7 +402,7 @@ impl DiscordClient for SerenityAdapter {
         let rid = parse_role_id(role_id)?;
         http.add_member_role(gid, uid, rid, None)
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn guild_member_role_remove(
@@ -390,7 +417,7 @@ impl DiscordClient for SerenityAdapter {
         let rid = parse_role_id(role_id)?;
         http.remove_member_role(gid, uid, rid, None)
             .await
-            .map_err(DiscordError::from_serenity)
+            .map_err(|e| self.map_err(e))
     }
 
     async fn member_has_role(
@@ -416,13 +443,13 @@ impl DiscordClient for SerenityAdapter {
             let nick_opt = (!nickname.is_empty()).then_some(nickname);
             http.edit_nickname(gid, nick_opt, None)
                 .await
-                .map_err(DiscordError::from_serenity)
+                .map_err(|e| self.map_err(e))
         } else {
             let uid = parse_user_id(user_id)?;
             gid.edit_member(http, uid, EditMember::new().nickname(nickname))
                 .await
                 .map(|_| ())
-                .map_err(DiscordError::from_serenity)
+                .map_err(|e| self.map_err(e))
         }
     }
 
@@ -518,7 +545,7 @@ impl DiscordClient for SerenityAdapter {
         let roles = http
             .get_guild_roles(gid)
             .await
-            .map_err(DiscordError::from_serenity)?;
+            .map_err(|e| self.map_err(e))?;
         roles
             .into_iter()
             .find(|r| r.id == rid)
@@ -543,13 +570,12 @@ impl DiscordClient for SerenityAdapter {
         }
 
         let http = self.http()?;
-        let ch = http
-            .get_channel(cid)
-            .await
-            .map_err(DiscordError::from_serenity)?;
+        let ch = http.get_channel(cid).await.map_err(|e| self.map_err(e))?;
         match ch.guild() {
             Some(gc) => Ok(gc.guild_id.get().to_string()),
-            None => Err(DiscordError::Api("channel is not a guild channel".to_string())),
+            None => Err(DiscordError::Api(
+                "channel is not a guild channel".to_string(),
+            )),
         }
     }
 
@@ -581,18 +607,489 @@ impl DiscordClient for SerenityAdapter {
         let ch = http
             .get_channel(cid)
             .await
-            .map_err(DiscordError::from_serenity)?
+            .map_err(|e| self.map_err(e))?
             .guild()
             .ok_or_else(|| DiscordError::Api("channel is not a guild channel".to_string()))?;
         let partial_guild = http
             .get_guild(ch.guild_id)
             .await
-            .map_err(DiscordError::from_serenity)?;
+            .map_err(|e| self.map_err(e))?;
         let member = http
             .get_member(ch.guild_id, uid)
             .await
-            .map_err(DiscordError::from_serenity)?;
+            .map_err(|e| self.map_err(e))?;
         Ok(partial_guild.user_permissions_in(&ch, &member).bits())
+    }
+
+    async fn message_delete(&self, channel_id: &str, message_id: &str) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mid = parse_message_id(message_id)?;
+        http.delete_message(cid, mid, None)
+            .await
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn messages_bulk_delete(
+        &self,
+        channel_id: &str,
+        message_ids: &[String],
+    ) -> Result<(), DiscordError> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mut parsed = Vec::with_capacity(message_ids.len());
+        for raw in message_ids {
+            parsed.push(parse_message_id(raw)?);
+        }
+
+        if parsed.len() == 1 {
+            return http
+                .delete_message(cid, parsed[0], None)
+                .await
+                .map_err(|e| self.map_err(e));
+        }
+
+        for chunk in parsed.chunks(100) {
+            if chunk.len() == 1 {
+                http.delete_message(cid, chunk[0], None)
+                    .await
+                    .map_err(|e| self.map_err(e))?;
+            } else if cid.delete_messages(http, chunk).await.is_err() {
+                for &mid in chunk {
+                    let _ = http.delete_message(cid, mid, None).await;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn channel_messages_list(
+        &self,
+        channel_id: &str,
+        limit: u16,
+    ) -> Result<Vec<ChannelMessageInfo>, DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let clamped = limit.clamp(1, 100) as u8;
+        let msgs = cid
+            .messages(http, GetMessages::new().limit(clamped))
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(msgs
+            .into_iter()
+            .map(|m| ChannelMessageInfo {
+                id: m.id.get().to_string(),
+                channel_id: m.channel_id.get().to_string(),
+                author_id: m.author.id.get().to_string(),
+                author_username: m.author.name,
+                content: m.content,
+                attachment_urls: m.attachments.into_iter().map(|a| a.url).collect(),
+                timestamp: ts_to_chrono(m.timestamp),
+            })
+            .collect())
+    }
+
+    async fn channel_message_send_with_attachment(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+        filename: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mut builder = CreateMessage::new();
+        if !data.content.is_empty() {
+            builder = builder.content(data.content);
+        }
+        if !data.embeds.is_empty() {
+            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+        }
+        if !data.components.is_empty() {
+            let rows: Vec<CreateActionRow> = data
+                .components
+                .into_iter()
+                .filter_map(try_to_serenity_action_row)
+                .collect();
+            if !rows.is_empty() {
+                builder = builder.components(rows);
+            }
+        }
+        if data.suppress_mentions {
+            builder =
+                builder.allowed_mentions(CreateAllowedMentions::new().empty_users().empty_roles());
+        }
+        builder = builder.add_file(CreateAttachment::bytes(bytes, filename));
+        cid.send_message(http, builder)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_channels_list(&self, guild_id: &str) -> Result<Vec<ChannelInfo>, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let channels = http.get_channels(gid).await.map_err(|e| self.map_err(e))?;
+        Ok(channels.iter().map(guild_channel_to_info).collect())
+    }
+
+    async fn guild_channel_create(
+        &self,
+        guild_id: &str,
+        spec: CreateChannelSpec,
+    ) -> Result<ChannelInfo, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let mut builder = CreateChannel::new(&spec.name).kind(to_serenity_channel_type(spec.kind));
+        if let Some(ref parent) = spec.parent_id {
+            if !parent.is_empty() {
+                builder = builder.category(parse_channel_id(parent)?);
+            }
+        }
+        if let Some(pos) = spec.position {
+            if let Ok(p) = u16::try_from(pos) {
+                builder = builder.position(p);
+            }
+        }
+        if let Some(ref topic) = spec.topic {
+            if !topic.is_empty() {
+                builder = builder.topic(topic);
+            }
+        }
+        if let Some(nsfw) = spec.nsfw {
+            builder = builder.nsfw(nsfw);
+        }
+        if let Some(rl) = spec.rate_limit_per_user {
+            builder = builder.rate_limit_per_user(rl);
+        }
+        if let Some(br) = spec.bitrate {
+            if br >= 8000 {
+                builder = builder.bitrate(br);
+            }
+        }
+        if let Some(ul) = spec.user_limit {
+            builder = builder.user_limit(u32::from(ul));
+        }
+        if !spec.permission_overwrites.is_empty() {
+            let mut ows = Vec::with_capacity(spec.permission_overwrites.len());
+            for ow in &spec.permission_overwrites {
+                ows.push(to_serenity_overwrite(ow)?);
+            }
+            builder = builder.permissions(ows);
+        }
+
+        let created = gid
+            .create_channel(http, builder)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(guild_channel_to_info(&created))
+    }
+
+    async fn guild_channel_delete(&self, channel_id: &str) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        http.delete_channel(cid, None)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn channel_permission_overwrite_set(
+        &self,
+        channel_id: &str,
+        overwrite: PermissionOverwriteData,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let ow = to_serenity_overwrite(&overwrite)?;
+        cid.create_permission(http, ow)
+            .await
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn channel_permission_overwrite_delete(
+        &self,
+        channel_id: &str,
+        target_id: &str,
+        kind: u8,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let target = match kind {
+            0 => PermissionOverwriteType::Role(parse_role_id(target_id)?),
+            1 => PermissionOverwriteType::Member(parse_user_id(target_id)?),
+            _ => {
+                return Err(DiscordError::Api(format!(
+                    "invalid permission overwrite kind {kind}"
+                )))
+            }
+        };
+        cid.delete_permission(http, target)
+            .await
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_roles_list(
+        &self,
+        guild_id: &str,
+    ) -> Result<Vec<GuildRoleDetails>, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let roles = http
+            .get_guild_roles(gid)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(roles.iter().map(role_to_details).collect())
+    }
+
+    async fn guild_role_create(
+        &self,
+        guild_id: &str,
+        spec: GuildRoleSpec,
+    ) -> Result<GuildRoleDetails, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let builder = EditRole::new()
+            .name(&spec.name)
+            .colour(spec.color)
+            .hoist(spec.hoist)
+            .mentionable(spec.mentionable)
+            .permissions(SPermissions::from_bits_truncate(spec.permissions));
+        let role = gid
+            .create_role(http, builder)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(role_to_details(&role))
+    }
+
+    async fn guild_role_edit(
+        &self,
+        guild_id: &str,
+        role_id: &str,
+        spec: GuildRoleSpec,
+    ) -> Result<GuildRoleDetails, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let rid = parse_role_id(role_id)?;
+        let builder = EditRole::new()
+            .name(&spec.name)
+            .colour(spec.color)
+            .hoist(spec.hoist)
+            .mentionable(spec.mentionable)
+            .permissions(SPermissions::from_bits_truncate(spec.permissions));
+        let role = gid
+            .edit_role(http, rid, builder)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(role_to_details(&role))
+    }
+
+    async fn guild_roles_reorder(
+        &self,
+        guild_id: &str,
+        positions: &[RolePositionUpdate],
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        if positions.is_empty() {
+            return Ok(());
+        }
+        let mut payload = Vec::with_capacity(positions.len());
+        for upd in positions {
+            let rid = parse_role_id(&upd.role_id)?;
+            let pos = u16::try_from(upd.position.max(0)).unwrap_or(u16::MAX);
+            payload.push(serde_json::json!({
+                "id": rid,
+                "position": pos,
+            }));
+        }
+        let body = serde_json::to_vec(&payload)
+            .map_err(|e| DiscordError::Api(format!("failed to serialize role positions: {e}")))?;
+        let req = HttpRequest::new(Route::GuildRoles { guild_id: gid }, LightMethod::Patch)
+            .body(Some(body));
+        http.fire::<serde_json::Value>(req)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_role_delete(&self, guild_id: &str, role_id: &str) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let rid = parse_role_id(role_id)?;
+        http.delete_role(gid, rid, None)
+            .await
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_member_roles_list(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<Vec<String>, DiscordError> {
+        let member = self.resolve_member(guild_id, user_id).await?;
+        Ok(member.roles.iter().map(|r| r.get().to_string()).collect())
+    }
+
+    async fn channel_webhooks_list(
+        &self,
+        channel_id: &str,
+    ) -> Result<Vec<WebhookInfo>, DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let hooks = http
+            .get_channel_webhooks(cid)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(hooks
+            .into_iter()
+            .map(|w| WebhookInfo {
+                id: w.id.get().to_string(),
+                guild_id: w.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+                channel_id: w
+                    .channel_id
+                    .map(|c| c.get().to_string())
+                    .unwrap_or_default(),
+                name: w.name.unwrap_or_default(),
+                user_id: w.user.map(|u| u.id.get().to_string()),
+            })
+            .collect())
+    }
+
+    async fn webhook_delete(&self, webhook_id: &str) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let wid = parse_webhook_id(webhook_id)?;
+        http.delete_webhook(wid, None)
+            .await
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_audit_logs_list(
+        &self,
+        guild_id: &str,
+        action_type: Option<u8>,
+        limit: u8,
+    ) -> Result<Vec<AuditLogEntryInfo>, DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let action = action_type.map(SAuditAction::from_value);
+        let logs = http
+            .get_audit_logs(gid, action, None, None, Some(limit.clamp(1, 100)))
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(logs
+            .entries
+            .into_iter()
+            .map(|e| {
+                let id_str = e.id.get().to_string();
+                let created_at = snowflake_created_at(&id_str).unwrap_or_else(Utc::now);
+                AuditLogEntryInfo {
+                    id: id_str,
+                    guild_id: guild_id.to_string(),
+                    action_type: e.action.num(),
+                    user_id: e.user_id.get().to_string(),
+                    target_id: e.target_id.map(|t| t.get().to_string()).unwrap_or_default(),
+                    reason: e.reason.unwrap_or_default(),
+                    created_at,
+                }
+            })
+            .collect())
+    }
+}
+
+fn ts_to_chrono(ts: Timestamp) -> DateTime<Utc> {
+    DateTime::<Utc>::from_timestamp(ts.unix_timestamp(), 0).unwrap_or_else(Utc::now)
+}
+
+fn guild_channel_to_info(c: &GuildChannel) -> ChannelInfo {
+    let permission_overwrites = c
+        .permission_overwrites
+        .iter()
+        .filter_map(|ow| match ow.kind {
+            PermissionOverwriteType::Role(rid) => Some(PermissionOverwriteData {
+                id: rid.get().to_string(),
+                kind: 0,
+                allow: ow.allow.bits(),
+                deny: ow.deny.bits(),
+            }),
+            PermissionOverwriteType::Member(uid) => Some(PermissionOverwriteData {
+                id: uid.get().to_string(),
+                kind: 1,
+                allow: ow.allow.bits(),
+                deny: ow.deny.bits(),
+            }),
+            _ => None,
+        })
+        .collect();
+    ChannelInfo {
+        id: c.id.get().to_string(),
+        guild_id: c.guild_id.get().to_string(),
+        name: c.name.clone(),
+        kind: from_serenity_channel_type(c.kind),
+        parent_id: c.parent_id.map(|p| p.get().to_string()),
+        position: i64::from(c.position),
+        topic: c.topic.clone().unwrap_or_default(),
+        nsfw: c.nsfw,
+        rate_limit_per_user: c.rate_limit_per_user.unwrap_or(0),
+        bitrate: c.bitrate.unwrap_or(0),
+        user_limit: u16::try_from(c.user_limit.unwrap_or(0)).unwrap_or(u16::MAX),
+        permission_overwrites,
+    }
+}
+
+fn to_serenity_overwrite(
+    ow: &PermissionOverwriteData,
+) -> Result<PermissionOverwrite, DiscordError> {
+    let kind = match ow.kind {
+        0 => PermissionOverwriteType::Role(parse_role_id(&ow.id)?),
+        1 => PermissionOverwriteType::Member(parse_user_id(&ow.id)?),
+        other => {
+            return Err(DiscordError::Api(format!(
+                "invalid permission overwrite kind {other}"
+            )))
+        }
+    };
+    Ok(PermissionOverwrite {
+        allow: SPermissions::from_bits_truncate(ow.allow),
+        deny: SPermissions::from_bits_truncate(ow.deny),
+        kind,
+    })
+}
+
+fn role_to_details(r: &Role) -> GuildRoleDetails {
+    GuildRoleDetails {
+        id: r.id.get().to_string(),
+        name: r.name.clone(),
+        color: r.colour.0,
+        hoist: r.hoist,
+        mentionable: r.mentionable,
+        permissions: r.permissions.bits(),
+        position: i64::from(r.position),
+        managed: r.managed,
+    }
+}
+
+fn from_serenity_channel_type(ct: SChannelType) -> ChannelType {
+    match ct {
+        SChannelType::Text => ChannelType::GuildText,
+        SChannelType::Voice => ChannelType::GuildVoice,
+        SChannelType::Category => ChannelType::GuildCategory,
+        SChannelType::News => ChannelType::GuildNews,
+        SChannelType::NewsThread => ChannelType::GuildNewsThread,
+        SChannelType::PublicThread => ChannelType::GuildPublicThread,
+        SChannelType::PrivateThread => ChannelType::GuildPrivateThread,
+        SChannelType::Stage => ChannelType::GuildStageVoice,
+        SChannelType::Forum => ChannelType::GuildForum,
+        _ => {
+            if u8::from(ct) == 16 {
+                ChannelType::GuildMedia
+            } else {
+                ChannelType::GuildText
+            }
+        }
     }
 }
 
@@ -637,6 +1134,14 @@ fn parse_role_id(raw: &str) -> Result<RoleId, DiscordError> {
 
 fn parse_interaction_id(raw: &str) -> Result<InteractionId, DiscordError> {
     parse_u64_id(raw).map(InteractionId::new)
+}
+
+fn parse_message_id(raw: &str) -> Result<MessageId, DiscordError> {
+    parse_u64_id(raw).map(MessageId::new)
+}
+
+fn parse_webhook_id(raw: &str) -> Result<WebhookId, DiscordError> {
+    parse_u64_id(raw).map(WebhookId::new)
 }
 
 pub fn to_serenity_embed(e: Embed) -> CreateEmbed {
@@ -690,7 +1195,8 @@ fn to_serenity_channel_type(ct: ChannelType) -> SChannelType {
     }
 }
 
-pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
+pub fn try_to_serenity_action_row(row: ActionRow) -> Option<CreateActionRow> {
+    let row_len = row.components.len();
     let mut buttons: Vec<CreateButton> = Vec::new();
     for comp in row.components {
         match comp {
@@ -701,7 +1207,29 @@ pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
                 disabled,
                 url,
             } => {
-                let mut btn = if let Some(u) = url {
+                let valid_url = url
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
+                    .map(ToString::to_string);
+                let mut btn = if style == ButtonStyle::Link {
+                    if let Some(u) = valid_url {
+                        CreateButton::new_link(u)
+                    } else if !custom_id.is_empty() {
+                        warn!(
+                            custom_id = %custom_id,
+                            label = %label,
+                            "link button missing URL; falling back to Secondary button"
+                        );
+                        CreateButton::new(custom_id).style(SButtonStyle::Secondary)
+                    } else {
+                        warn!(
+                            label = %label,
+                            "link button missing both URL and custom_id; skipping invalid button"
+                        );
+                        continue;
+                    }
+                } else if let Some(u) = valid_url {
                     CreateButton::new_link(u)
                 } else {
                     CreateButton::new(custom_id).style(match style {
@@ -709,7 +1237,7 @@ pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
                         ButtonStyle::Secondary => SButtonStyle::Secondary,
                         ButtonStyle::Success => SButtonStyle::Success,
                         ButtonStyle::Danger => SButtonStyle::Danger,
-                        ButtonStyle::Link => SButtonStyle::Primary,
+                        ButtonStyle::Link => SButtonStyle::Secondary,
                     })
                 };
                 if !label.is_empty() {
@@ -781,7 +1309,13 @@ pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
                 if disabled {
                     sm = sm.disabled(true);
                 }
-                return CreateActionRow::SelectMenu(sm);
+                if row_len > 1 {
+                    warn!(
+                        row_len,
+                        "action row contains select menu alongside other components; dropping extra components"
+                    );
+                }
+                return Some(CreateActionRow::SelectMenu(sm));
             }
             Component::TextInput {
                 custom_id,
@@ -810,11 +1344,31 @@ pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
                 if let Some(max) = max_length {
                     ti = ti.max_length(max);
                 }
-                return CreateActionRow::InputText(ti);
+                if row_len > 1 {
+                    warn!(
+                        row_len,
+                        "action row contains text input alongside other components; dropping extra components"
+                    );
+                }
+                return Some(CreateActionRow::InputText(ti));
             }
         }
     }
-    CreateActionRow::Buttons(buttons)
+    if buttons.is_empty() {
+        warn!("action row has no valid components; omitting empty row");
+        return None;
+    }
+    Some(CreateActionRow::Buttons(buttons))
+}
+
+pub fn to_serenity_action_row(row: ActionRow) -> CreateActionRow {
+    try_to_serenity_action_row(row).unwrap_or_else(|| {
+        warn!("action row produced no valid components; substituting disabled placeholder button");
+        CreateActionRow::Buttons(vec![CreateButton::new("invalid_placeholder")
+            .style(SButtonStyle::Secondary)
+            .label("Unavailable")
+            .disabled(true)])
+    })
 }
 
 fn to_serenity_response_message(data: InteractionResponseData) -> CreateInteractionResponseMessage {
@@ -826,12 +1380,14 @@ fn to_serenity_response_message(data: InteractionResponseData) -> CreateInteract
         msg = msg.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
     }
     if !data.components.is_empty() {
-        msg = msg.components(
-            data.components
-                .into_iter()
-                .map(to_serenity_action_row)
-                .collect(),
-        );
+        let rows: Vec<CreateActionRow> = data
+            .components
+            .into_iter()
+            .filter_map(try_to_serenity_action_row)
+            .collect();
+        if !rows.is_empty() {
+            msg = msg.components(rows);
+        }
     }
     if (data.flags & EPHEMERAL_FLAG) == EPHEMERAL_FLAG {
         msg = msg.ephemeral(true);
@@ -863,7 +1419,7 @@ pub fn to_serenity_interaction_response(resp: InteractionResponse) -> CreateInte
             let rows: Vec<CreateActionRow> = data
                 .components
                 .into_iter()
-                .map(to_serenity_action_row)
+                .filter_map(try_to_serenity_action_row)
                 .collect();
             let modal = CreateModal::new(data.custom_id, data.title).components(rows);
             CreateInteractionResponse::Modal(modal)
@@ -1052,7 +1608,10 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
             id: cmd.id.get().to_string(),
             token: cmd.token.clone(),
             kind: InteractionType::ApplicationCommand,
-            guild_id: cmd.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+            guild_id: cmd
+                .guild_id
+                .map(|g| g.get().to_string())
+                .unwrap_or_default(),
             channel_id: cmd.channel_id.get().to_string(),
             member: cmd.member.as_deref().map(from_serenity_member),
             user: Some(from_serenity_user(&cmd.user)),
@@ -1067,7 +1626,10 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
             id: cmd.id.get().to_string(),
             token: cmd.token.clone(),
             kind: InteractionType::Autocomplete,
-            guild_id: cmd.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+            guild_id: cmd
+                .guild_id
+                .map(|g| g.get().to_string())
+                .unwrap_or_default(),
             channel_id: cmd.channel_id.get().to_string(),
             member: cmd.member.as_deref().map(from_serenity_member),
             user: Some(from_serenity_user(&cmd.user)),
@@ -1100,7 +1662,10 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                 id: comp.id.get().to_string(),
                 token: comp.token.clone(),
                 kind: InteractionType::MessageComponent,
-                guild_id: comp.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+                guild_id: comp
+                    .guild_id
+                    .map(|g| g.get().to_string())
+                    .unwrap_or_default(),
                 channel_id: comp.channel_id.get().to_string(),
                 member: comp.member.as_ref().map(from_serenity_member),
                 user: Some(from_serenity_user(&comp.user)),
@@ -1134,11 +1699,17 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                 id: modal.id.get().to_string(),
                 token: modal.token.clone(),
                 kind: InteractionType::ModalSubmit,
-                guild_id: modal.guild_id.map(|g| g.get().to_string()).unwrap_or_default(),
+                guild_id: modal
+                    .guild_id
+                    .map(|g| g.get().to_string())
+                    .unwrap_or_default(),
                 channel_id: modal.channel_id.get().to_string(),
                 member: modal.member.as_ref().map(from_serenity_member),
                 user: Some(from_serenity_user(&modal.user)),
-                message: modal.message.as_deref().map(from_serenity_message_components),
+                message: modal
+                    .message
+                    .as_deref()
+                    .map(from_serenity_message_components),
                 data: InteractionData::ModalSubmit(ModalSubmitData {
                     custom_id: modal.data.custom_id.clone(),
                     components,
@@ -1154,6 +1725,7 @@ pub struct SerenityEventHandler {
     pub log_svc: Arc<LoggingService>,
     pub bot_name: String,
     pub adapter: Arc<RwLock<Option<Arc<SerenityAdapter>>>>,
+    pub default_retry_after_ms: u64,
 }
 
 impl SerenityEventHandler {
@@ -1168,22 +1740,31 @@ impl SerenityEventHandler {
             log_svc,
             bot_name,
             adapter,
+            default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
     }
 
+    pub fn with_default_retry_after_ms(mut self, ms: u64) -> Self {
+        self.default_retry_after_ms = ms.max(1);
+        self
+    }
+
     fn client(&self, ctx: &Context) -> Arc<dyn DiscordClient> {
-        if let Ok(guard) = self.adapter.read() {
+        {
+            let guard = self.adapter.read().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = guard.as_ref() {
                 return existing.clone();
             }
         }
-        let created = Arc::new(SerenityAdapter::new(ctx.cache.clone(), ctx.http.clone()));
-        if let Ok(mut guard) = self.adapter.write() {
-            if let Some(existing) = guard.as_ref() {
-                return existing.clone();
-            }
-            *guard = Some(created.clone());
+        let created = Arc::new(
+            SerenityAdapter::new(ctx.cache.clone(), ctx.http.clone())
+                .with_default_retry_after_ms(self.default_retry_after_ms),
+        );
+        let mut guard = self.adapter.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = guard.as_ref() {
+            return existing.clone();
         }
+        *guard = Some(created.clone());
         created
     }
 }
@@ -1191,8 +1772,7 @@ impl SerenityEventHandler {
 fn find_guild_id_for_channel(cache: &Cache, channel_id: ChannelId) -> String {
     for gid in cache.guilds() {
         if let Some(g) = cache.guild(gid) {
-            if g.channels.contains_key(&channel_id)
-                || g.threads.iter().any(|t| t.id == channel_id)
+            if g.channels.contains_key(&channel_id) || g.threads.iter().any(|t| t.id == channel_id)
             {
                 return gid.get().to_string();
             }
@@ -1205,7 +1785,8 @@ fn find_guild_id_for_channel(cache: &Cache, channel_id: ChannelId) -> String {
 impl EventHandler for SerenityEventHandler {
     async fn ready(&self, ctx: Context, data_about_bot: Ready) {
         let bot_user_id = data_about_bot.user.id.get().to_string();
-        if let Ok(guard) = self.adapter.read() {
+        {
+            let guard = self.adapter.read().unwrap_or_else(|e| e.into_inner());
             if let Some(existing) = guard.as_ref() {
                 existing.set_bot_user_id(bot_user_id.clone());
             }
@@ -1239,10 +1820,11 @@ impl EventHandler for SerenityEventHandler {
         };
         let client = self.client(&ctx);
         // Dual dispatch: command/component router AND slash command audit log.
-        self.router
-            .handle_interaction(client.clone(), mapped.clone())
-            .await;
-        self.log_svc.on_interaction_create(&client, &mapped).await;
+        tokio::join!(
+            self.router
+                .handle_interaction(client.clone(), mapped.clone()),
+            self.log_svc.on_interaction_create(&client, &mapped),
+        );
     }
 
     async fn guild_member_addition(&self, ctx: Context, new_member: SMember) {
@@ -1277,6 +1859,7 @@ impl EventHandler for SerenityEventHandler {
         member_data_if_available: Option<SMember>,
     ) {
         let client = self.client(&ctx);
+        let gid_str = guild_id.get().to_string();
         let roles = member_data_if_available
             .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
             .unwrap_or_default();
@@ -1284,9 +1867,18 @@ impl EventHandler for SerenityEventHandler {
             .on_guild_member_remove(
                 &client,
                 &log_types::GuildMemberRemoveEvent {
-                    guild_id: guild_id.get().to_string(),
+                    guild_id: gid_str.clone(),
                     user: serenity_bridge::from_user(&user),
                     roles,
+                },
+            )
+            .await;
+        self.router
+            .handle_member_remove(
+                client,
+                GuildMemberRemoveEvent {
+                    guild_id: gid_str,
+                    user: from_serenity_user(&user),
                 },
             )
             .await;
@@ -1319,14 +1911,15 @@ impl EventHandler for SerenityEventHandler {
         let tag = new
             .primary_guild
             .as_ref()
-            .map(serenity_bridge::server_tag_from_primary_guild);
+            .map(serenity_bridge::server_tag_from_primary_guild)
+            .unwrap_or_default();
         self.log_svc
             .on_user_update(
                 &client,
                 &log_types::UserUpdateEvent {
                     user: serenity_bridge::from_user(&new),
                 },
-                tag.as_ref(),
+                Some(&tag),
             )
             .await;
     }
@@ -1370,12 +1963,22 @@ impl EventHandler for SerenityEventHandler {
 
     async fn guild_ban_addition(&self, ctx: Context, guild_id: GuildId, banned_user: SUser) {
         let client = self.client(&ctx);
+        let gid_str = guild_id.get().to_string();
         self.log_svc
             .on_guild_ban_add(
                 &client,
                 &log_types::GuildBanEvent {
-                    guild_id: guild_id.get().to_string(),
+                    guild_id: gid_str.clone(),
                     user: serenity_bridge::from_user(&banned_user),
+                },
+            )
+            .await;
+        self.router
+            .handle_guild_ban_add(
+                client,
+                GuildBanAddEvent {
+                    guild_id: gid_str,
+                    user: from_serenity_user(&banned_user),
                 },
             )
             .await;
@@ -1400,6 +2003,47 @@ impl EventHandler for SerenityEventHandler {
         self.log_svc
             .on_message_create(&client, &log_types::MessageCreateEvent { message: msg })
             .await;
+
+        if let Some(gid) = new_message.guild_id {
+            let member_roles: Vec<String> = new_message
+                .member
+                .as_ref()
+                .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
+                .or_else(|| {
+                    ctx.cache.guild(gid).and_then(|g| {
+                        g.members
+                            .get(&new_message.author.id)
+                            .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
+                    })
+                })
+                .unwrap_or_default();
+
+            let ev = GuildMessageEvent {
+                id: new_message.id.get().to_string(),
+                guild_id: gid.get().to_string(),
+                channel_id: new_message.channel_id.get().to_string(),
+                author_id: new_message.author.id.get().to_string(),
+                author_username: new_message.author.name.clone(),
+                author_bot: new_message.author.bot,
+                webhook_id: new_message.webhook_id.map(|w| w.get().to_string()),
+                member_roles,
+                content: new_message.content.clone(),
+                attachments: new_message
+                    .attachments
+                    .iter()
+                    .map(|a| AttachmentInfo {
+                        id: a.id.get().to_string(),
+                        filename: a.filename.clone(),
+                        url: a.url.clone(),
+                        content_type: a.content_type.clone(),
+                        size: u64::from(a.size),
+                    })
+                    .collect(),
+                mention_everyone: new_message.mention_everyone,
+                created_at: ts_to_chrono(new_message.timestamp),
+            };
+            self.router.handle_message_create(client, ev).await;
+        }
     }
 
     async fn message_update(
@@ -1410,13 +2054,84 @@ impl EventHandler for SerenityEventHandler {
         event: SMessageUpdateEvent,
     ) {
         let client = self.client(&ctx);
-        let msg = match new {
-            Some(m) => serenity_bridge::from_message(&m),
+        let msg = match new.as_ref() {
+            Some(m) => serenity_bridge::from_message(m),
             None => serenity_bridge::from_message_update(&event),
         };
         self.log_svc
             .on_message_update(&client, &log_types::MessageUpdateEvent { message: msg })
             .await;
+
+        let guild_id = event
+            .guild_id
+            .or_else(|| new.as_ref().and_then(|m| m.guild_id));
+        if let Some(gid) = guild_id {
+            let author = new.as_ref().map(|m| &m.author).or(event.author.as_ref());
+            let author_id = author.map(|u| u.id);
+            let member_roles: Vec<String> = new
+                .as_ref()
+                .and_then(|m| m.member.as_ref())
+                .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
+                .or_else(|| {
+                    author_id.and_then(|uid| {
+                        ctx.cache.guild(gid).and_then(|g| {
+                            g.members
+                                .get(&uid)
+                                .map(|m| m.roles.iter().map(|r| r.get().to_string()).collect())
+                        })
+                    })
+                })
+                .unwrap_or_default();
+
+            let ev = GuildMessageUpdateEvent {
+                id: event.id.get().to_string(),
+                guild_id: gid.get().to_string(),
+                channel_id: event.channel_id.get().to_string(),
+                author_id: author_id.map(|u| u.get().to_string()).unwrap_or_default(),
+                author_bot: author.is_some_and(|u| u.bot),
+                webhook_id: new
+                    .as_ref()
+                    .and_then(|m| m.webhook_id.map(|w| w.get().to_string())),
+                member_roles,
+                content: new
+                    .as_ref()
+                    .map(|m| m.content.clone())
+                    .or_else(|| event.content.clone()),
+                attachments: new
+                    .as_ref()
+                    .map(|m| {
+                        m.attachments
+                            .iter()
+                            .map(|a| AttachmentInfo {
+                                id: a.id.get().to_string(),
+                                filename: a.filename.clone(),
+                                url: a.url.clone(),
+                                content_type: a.content_type.clone(),
+                                size: u64::from(a.size),
+                            })
+                            .collect()
+                    })
+                    .or_else(|| {
+                        event.attachments.as_ref().map(|atts| {
+                            atts.iter()
+                                .map(|a| AttachmentInfo {
+                                    id: a.id.get().to_string(),
+                                    filename: a.filename.clone(),
+                                    url: a.url.clone(),
+                                    content_type: a.content_type.clone(),
+                                    size: u64::from(a.size),
+                                })
+                                .collect()
+                        })
+                    }),
+                mention_everyone: new
+                    .as_ref()
+                    .map(|m| m.mention_everyone)
+                    .or(event.mention_everyone)
+                    .unwrap_or(false),
+            };
+            self.router.handle_message_update(client, ev).await;
+        }
     }
 
     async fn message_delete(
@@ -1501,12 +2216,8 @@ impl EventHandler for SerenityEventHandler {
 
     async fn reaction_remove_emoji(&self, ctx: Context, removed_reactions: Reaction) {
         let client = self.client(&ctx);
-        serenity_bridge::dispatch_reaction_remove_emoji(
-            &self.log_svc,
-            &client,
-            &removed_reactions,
-        )
-        .await;
+        serenity_bridge::dispatch_reaction_remove_emoji(&self.log_svc, &client, &removed_reactions)
+            .await;
     }
 
     async fn channel_pins_update(&self, ctx: Context, pin: SChannelPinsUpdateEvent) {
@@ -1529,7 +2240,12 @@ impl EventHandler for SerenityEventHandler {
         self.log_svc.on_guild_create(&ev, Some(&tags)).await;
     }
 
-    async fn guild_delete(&self, _ctx: Context, incomplete: UnavailableGuild, _full: Option<Guild>) {
+    async fn guild_delete(
+        &self,
+        _ctx: Context,
+        incomplete: UnavailableGuild,
+        _full: Option<Guild>,
+    ) {
         self.log_svc
             .on_guild_delete(&incomplete.id.get().to_string(), incomplete.unavailable)
             .await;
@@ -1550,14 +2266,20 @@ impl EventHandler for SerenityEventHandler {
         let client = self.client(&ctx);
         let ev = serenity_bridge::from_guild_channel(&channel);
         self.log_svc.on_channel_create(&client, &ev).await;
+        self.router
+            .handle_channel_create(
+                client,
+                ChannelCreateEvent {
+                    guild_id: channel.guild_id.get().to_string(),
+                    channel_id: channel.id.get().to_string(),
+                    kind: from_serenity_channel_type(channel.kind),
+                    name: channel.name.clone(),
+                },
+            )
+            .await;
     }
 
-    async fn channel_update(
-        &self,
-        ctx: Context,
-        old: Option<GuildChannel>,
-        new: GuildChannel,
-    ) {
+    async fn channel_update(&self, ctx: Context, old: Option<GuildChannel>, new: GuildChannel) {
         let client = self.client(&ctx);
         let ev = log_types::ChannelUpdateEvent {
             channel: serenity_bridge::from_guild_channel(&new),
@@ -1575,6 +2297,17 @@ impl EventHandler for SerenityEventHandler {
         let client = self.client(&ctx);
         let ev = serenity_bridge::from_guild_channel(&channel);
         self.log_svc.on_channel_delete(&client, &ev).await;
+        self.router
+            .handle_channel_delete(
+                client,
+                ChannelDeleteEvent {
+                    guild_id: channel.guild_id.get().to_string(),
+                    channel_id: channel.id.get().to_string(),
+                    kind: from_serenity_channel_type(channel.kind),
+                    name: channel.name.clone(),
+                },
+            )
+            .await;
     }
 
     async fn thread_create(&self, ctx: Context, thread: GuildChannel) {
@@ -1669,12 +2402,23 @@ impl EventHandler for SerenityEventHandler {
         _removed_role_data_if_available: Option<Role>,
     ) {
         let client = self.client(&ctx);
+        let gid_str = guild_id.get().to_string();
+        let rid_str = removed_role_id.get().to_string();
         self.log_svc
             .on_guild_role_delete(
                 &client,
                 &log_types::GuildRoleDeleteEvent {
-                    guild_id: guild_id.get().to_string(),
-                    role_id: removed_role_id.get().to_string(),
+                    guild_id: gid_str.clone(),
+                    role_id: rid_str.clone(),
+                },
+            )
+            .await;
+        self.router
+            .handle_role_delete(
+                client,
+                RoleDeleteEvent {
+                    guild_id: gid_str,
+                    role_id: rid_str,
                 },
             )
             .await;
@@ -1801,19 +2545,33 @@ impl EventHandler for SerenityEventHandler {
     async fn auto_moderation_action_execution(&self, ctx: Context, execution: ActionExecution) {
         let client = self.client(&ctx);
         let ev = serenity_bridge::from_automod_action(&execution);
-        self.log_svc
-            .on_automod_action_execution(&client, &ev)
-            .await;
+        self.log_svc.on_automod_action_execution(&client, &ev).await;
     }
 
-    async fn webhook_update(&self, ctx: Context, guild_id: GuildId, belongs_to_channel_id: ChannelId) {
+    async fn webhook_update(
+        &self,
+        ctx: Context,
+        guild_id: GuildId,
+        belongs_to_channel_id: ChannelId,
+    ) {
         let client = self.client(&ctx);
+        let gid_str = guild_id.get().to_string();
+        let cid_str = belongs_to_channel_id.get().to_string();
         self.log_svc
             .on_webhooks_update(
                 &client,
                 &log_types::WebhooksUpdateEvent {
-                    guild_id: guild_id.get().to_string(),
-                    channel_id: belongs_to_channel_id.get().to_string(),
+                    guild_id: gid_str.clone(),
+                    channel_id: cid_str.clone(),
+                },
+            )
+            .await;
+        self.router
+            .handle_webhook_update(
+                client,
+                WebhookUpdateEvent {
+                    guild_id: gid_str,
+                    channel_id: cid_str,
                 },
             )
             .await;
@@ -1872,6 +2630,21 @@ impl EventHandler for SerenityEventHandler {
         let client = self.client(&ctx);
         serenity_bridge::dispatch_audit_log_entry(&self.log_svc, &client, guild_id.get(), &entry)
             .await;
+        let id_str = entry.id.get().to_string();
+        let created_at = snowflake_created_at(&id_str).unwrap_or_else(Utc::now);
+        let ev = AuditLogEntryInfo {
+            id: id_str,
+            guild_id: guild_id.get().to_string(),
+            action_type: entry.action.num(),
+            user_id: entry.user_id.get().to_string(),
+            target_id: entry
+                .target_id
+                .map(|t| t.get().to_string())
+                .unwrap_or_default(),
+            reason: entry.reason.unwrap_or_default(),
+            created_at,
+        };
+        self.router.handle_audit_log_entry(client, ev).await;
     }
 
     async fn command_permissions_update(&self, ctx: Context, permission: CommandPermissions) {
@@ -1880,10 +2653,174 @@ impl EventHandler for SerenityEventHandler {
             .await;
     }
 
-    async fn category_create(&self, _ctx: Context, _category: GuildChannel) {}
-    async fn category_delete(&self, _ctx: Context, _category: GuildChannel) {}
+    async fn category_create(&self, ctx: Context, category: GuildChannel) {
+        let client = self.client(&ctx);
+        self.router
+            .handle_channel_create(
+                client,
+                ChannelCreateEvent {
+                    guild_id: category.guild_id.get().to_string(),
+                    channel_id: category.id.get().to_string(),
+                    kind: ChannelType::GuildCategory,
+                    name: category.name.clone(),
+                },
+            )
+            .await;
+    }
+
+    async fn category_delete(&self, ctx: Context, category: GuildChannel) {
+        let client = self.client(&ctx);
+        self.router
+            .handle_channel_delete(
+                client,
+                ChannelDeleteEvent {
+                    guild_id: category.guild_id.get().to_string(),
+                    channel_id: category.id.get().to_string(),
+                    kind: ChannelType::GuildCategory,
+                    name: category.name.clone(),
+                },
+            )
+            .await;
+    }
 
     async fn ratelimit(&self, data: serenity::http::RatelimitInfo) {
         warn!(limit = data.limit, remaining = ?data.timeout, global = data.global, "discord http ratelimit");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_row_handles_link_buttons_without_url_safely() {
+        let row = ActionRow {
+            components: vec![
+                Component::Button {
+                    custom_id: String::new(),
+                    label: "Broken Link".to_string(),
+                    style: ButtonStyle::Link,
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
+                    custom_id: "fallback_id".to_string(),
+                    label: "Fallback Link".to_string(),
+                    style: ButtonStyle::Link,
+                    disabled: false,
+                    url: Some("   ".to_string()),
+                },
+                Component::Button {
+                    custom_id: String::new(),
+                    label: "Valid Link".to_string(),
+                    style: ButtonStyle::Link,
+                    disabled: false,
+                    url: Some("https://example.com".to_string()),
+                },
+            ],
+        };
+        let converted = to_serenity_action_row(row);
+        match converted {
+            CreateActionRow::Buttons(btns) => {
+                // First invalid button (empty url + empty custom_id) was skipped;
+                // second fell back to Secondary; third stayed a link button.
+                assert_eq!(btns.len(), 2);
+            }
+            _ => panic!("expected Buttons action row"),
+        }
+    }
+
+    #[test]
+    fn try_to_serenity_action_row_returns_none_for_empty_or_all_invalid_buttons() {
+        let empty = ActionRow { components: vec![] };
+        assert!(try_to_serenity_action_row(empty).is_none());
+
+        let all_invalid = ActionRow {
+            components: vec![Component::Button {
+                custom_id: String::new(),
+                label: "Broken".to_string(),
+                style: ButtonStyle::Link,
+                disabled: false,
+                url: Some("   ".to_string()),
+            }],
+        };
+        assert!(try_to_serenity_action_row(all_invalid).is_none());
+    }
+
+    #[test]
+    fn to_serenity_action_row_returns_disabled_secondary_placeholder_when_empty() {
+        let all_invalid = ActionRow {
+            components: vec![Component::Button {
+                custom_id: String::new(),
+                label: "Broken".to_string(),
+                style: ButtonStyle::Link,
+                disabled: false,
+                url: None,
+            }],
+        };
+        match to_serenity_action_row(all_invalid) {
+            CreateActionRow::Buttons(btns) => {
+                assert_eq!(btns.len(), 1);
+                let json = serde_json::to_value(&btns[0]).unwrap();
+                assert_eq!(json["style"], 2);
+                assert_eq!(json["disabled"], true);
+            }
+            _ => panic!("expected Buttons action row"),
+        }
+    }
+
+    #[test]
+    fn try_to_serenity_action_row_handles_mixed_select_and_text_input_rows() {
+        let select_then_btn = ActionRow {
+            components: vec![
+                Component::SelectMenu {
+                    kind: SelectMenuKind::String,
+                    custom_id: "sel".to_string(),
+                    placeholder: "Pick".to_string(),
+                    min_values: None,
+                    max_values: None,
+                    options: vec![],
+                    channel_types: vec![],
+                    disabled: false,
+                },
+                Component::Button {
+                    custom_id: "btn".to_string(),
+                    label: "After".to_string(),
+                    style: ButtonStyle::Primary,
+                    disabled: false,
+                    url: None,
+                },
+            ],
+        };
+        assert!(matches!(
+            try_to_serenity_action_row(select_then_btn),
+            Some(CreateActionRow::SelectMenu(_))
+        ));
+
+        let btn_then_input = ActionRow {
+            components: vec![
+                Component::Button {
+                    custom_id: "btn".to_string(),
+                    label: "Before".to_string(),
+                    style: ButtonStyle::Primary,
+                    disabled: false,
+                    url: None,
+                },
+                Component::TextInput {
+                    custom_id: "ti".to_string(),
+                    label: "Input".to_string(),
+                    style: TextInputStyle::Short,
+                    placeholder: String::new(),
+                    value: String::new(),
+                    required: true,
+                    min_length: None,
+                    max_length: None,
+                },
+            ],
+        };
+        assert!(matches!(
+            try_to_serenity_action_row(btn_then_input),
+            Some(CreateActionRow::InputText(_))
+        ));
     }
 }

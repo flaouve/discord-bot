@@ -25,8 +25,10 @@ fn setup_test_env() -> (Router, Arc<GuildRepo>, Arc<FakeClient>) {
         let mut st = client.state.lock().unwrap();
         st.guild_names
             .insert("guild-1".to_string(), "Kekse Server".to_string());
-        st.member_positions
-            .insert(("guild-1".to_string(), "bot-1".to_string()), Ok((100, true)));
+        st.member_positions.insert(
+            ("guild-1".to_string(), "bot-1".to_string()),
+            Ok((100, true)),
+        );
     }
     (router, guilds, client)
 }

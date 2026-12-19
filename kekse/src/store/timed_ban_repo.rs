@@ -47,20 +47,24 @@ impl TimedBanRepo {
                 created_at_ms = excluded.created_at_ms
         "#;
 
-        self.db.with_conn(|conn| {
-            conn.execute(
-                QUERY,
-                rusqlite::params![
-                    ban.guild_id,
-                    ban.user_id,
-                    ban.moderator_id,
-                    ban.reason,
-                    expires_at.timestamp_millis(),
-                    created_at.timestamp_millis(),
-                ],
-            )?;
-            Ok(())
-        })
+        let expires_ms = expires_at.timestamp_millis();
+        let created_ms = created_at.timestamp_millis();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    QUERY,
+                    rusqlite::params![
+                        ban.guild_id,
+                        ban.user_id,
+                        ban.moderator_id,
+                        ban.reason,
+                        expires_ms,
+                        created_ms,
+                    ],
+                )?;
+                Ok(())
+            })
+            .await
     }
 
     pub async fn delete(&self, guild_id: &str, user_id: &str) -> Result<(), StoreError> {
@@ -70,13 +74,17 @@ impl TimedBanRepo {
             ));
         }
 
-        self.db.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM timed_bans WHERE guild_id = ?1 AND user_id = ?2",
-                rusqlite::params![guild_id, user_id],
-            )?;
-            Ok(())
-        })
+        let gid = guild_id.to_string();
+        let uid = user_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                conn.execute(
+                    "DELETE FROM timed_bans WHERE guild_id = ?1 AND user_id = ?2",
+                    rusqlite::params![gid, uid],
+                )?;
+                Ok(())
+            })
+            .await
     }
 
     pub async fn get(&self, guild_id: &str, user_id: &str) -> Result<Option<TimedBan>, StoreError> {
@@ -92,23 +100,27 @@ impl TimedBanRepo {
             WHERE guild_id = ?1 AND user_id = ?2
         "#;
 
-        self.db.with_conn(|conn| {
-            let row = conn
-                .query_row(QUERY, rusqlite::params![guild_id, user_id], |row| {
-                    let expires_ms: i64 = row.get(4)?;
-                    let created_ms: i64 = row.get(5)?;
-                    Ok(TimedBan {
-                        guild_id: row.get(0)?,
-                        user_id: row.get(1)?,
-                        moderator_id: row.get(2)?,
-                        reason: row.get(3)?,
-                        expires_at: Utc.timestamp_millis_opt(expires_ms).single(),
-                        created_at: Utc.timestamp_millis_opt(created_ms).single(),
+        let gid = guild_id.to_string();
+        let uid = user_id.to_string();
+        self.db
+            .call(move |conn| {
+                let row = conn
+                    .query_row(QUERY, rusqlite::params![gid, uid], |row| {
+                        let expires_ms: i64 = row.get(4)?;
+                        let created_ms: i64 = row.get(5)?;
+                        Ok(TimedBan {
+                            guild_id: row.get(0)?,
+                            user_id: row.get(1)?,
+                            moderator_id: row.get(2)?,
+                            reason: row.get(3)?,
+                            expires_at: Utc.timestamp_millis_opt(expires_ms).single(),
+                            created_at: Utc.timestamp_millis_opt(created_ms).single(),
+                        })
                     })
-                })
-                .optional()?;
-            Ok(row)
-        })
+                    .optional()?;
+                Ok(row)
+            })
+            .await
     }
 
     pub async fn list_expired(&self, now: DateTime<Utc>) -> Result<Vec<TimedBan>, StoreError> {
@@ -119,23 +131,26 @@ impl TimedBanRepo {
             ORDER BY expires_at_ms ASC, guild_id ASC, user_id ASC
         "#;
 
-        self.db.with_conn(|conn| {
-            let mut stmt = conn.prepare(QUERY)?;
-            let mut rows = stmt.query([now.timestamp_millis()])?;
-            let mut out = Vec::new();
-            while let Some(row) = rows.next()? {
-                let expires_ms: i64 = row.get(4)?;
-                let created_ms: i64 = row.get(5)?;
-                out.push(TimedBan {
-                    guild_id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    moderator_id: row.get(2)?,
-                    reason: row.get(3)?,
-                    expires_at: Utc.timestamp_millis_opt(expires_ms).single(),
-                    created_at: Utc.timestamp_millis_opt(created_ms).single(),
-                });
-            }
-            Ok(out)
-        })
+        let now_ms = now.timestamp_millis();
+        self.db
+            .call(move |conn| {
+                let mut stmt = conn.prepare(QUERY)?;
+                let mut rows = stmt.query([now_ms])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let expires_ms: i64 = row.get(4)?;
+                    let created_ms: i64 = row.get(5)?;
+                    out.push(TimedBan {
+                        guild_id: row.get(0)?,
+                        user_id: row.get(1)?,
+                        moderator_id: row.get(2)?,
+                        reason: row.get(3)?,
+                        expires_at: Utc.timestamp_millis_opt(expires_ms).single(),
+                        created_at: Utc.timestamp_millis_opt(created_ms).single(),
+                    });
+                }
+                Ok(out)
+            })
+            .await
     }
 }

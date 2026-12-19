@@ -8,9 +8,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 use crate::bot::{
-    apply_guild_theme, truncate_runes, DiscordClient, Embed, EmbedField, ModAuditEntry,
-    ModAuditLogger, Permissions, DEFAULT_EMBED_COLOR,
+    apply_guild_theme, truncate_runes, DiscordClient, DiscordError, Embed, EmbedField,
+    ModAuditEntry, ModAuditLogger, Permissions, DEFAULT_EMBED_COLOR,
 };
+use crate::config::ModerationConfig;
 use crate::store::{
     GuildRepo, LogEventType, RuleRepo, StoreError, TimedBan, TimedBanRepo, WarningRepo,
 };
@@ -18,7 +19,6 @@ use crate::store::{
 use super::duration::{format_duration, parse_duration};
 
 const DEFAULT_REASON: &str = "No reason provided";
-const RECENT_WARNINGS_LIMIT: i64 = 10;
 const DEFAULT_BAN_EXPIRY_INTERVAL: StdDuration = StdDuration::from_secs(15);
 
 const ERR_INVALID_DURATION: &str =
@@ -37,6 +37,8 @@ pub struct ModerationService {
     rules: Option<Arc<RuleRepo>>,
     timed_bans: Option<Arc<TimedBanRepo>>,
     audit: Option<Arc<dyn ModAuditLogger>>,
+    recent_warnings_limit: usize,
+    default_embed_color: u32,
 }
 
 impl ModerationService {
@@ -55,13 +57,41 @@ impl ModerationService {
         timed_bans: Option<Arc<TimedBanRepo>>,
         audit: Option<Arc<dyn ModAuditLogger>>,
     ) -> Self {
+        Self::with_config(
+            guilds,
+            warnings,
+            rules,
+            timed_bans,
+            audit,
+            &ModerationConfig::default(),
+            DEFAULT_EMBED_COLOR,
+        )
+    }
+
+    pub fn with_config(
+        guilds: Option<Arc<GuildRepo>>,
+        warnings: Option<Arc<WarningRepo>>,
+        rules: Option<Arc<RuleRepo>>,
+        timed_bans: Option<Arc<TimedBanRepo>>,
+        audit: Option<Arc<dyn ModAuditLogger>>,
+        cfg: &ModerationConfig,
+        default_embed_color: u32,
+    ) -> Self {
         Self {
             guilds,
             warnings,
             rules,
             timed_bans,
             audit,
+            recent_warnings_limit: cfg.recent_warnings_limit.max(1),
+            default_embed_color,
         }
+    }
+
+    pub fn with_runtime_config(mut self, cfg: &ModerationConfig, default_embed_color: u32) -> Self {
+        self.recent_warnings_limit = cfg.recent_warnings_limit.max(1);
+        self.default_embed_color = default_embed_color;
+        self
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -76,13 +106,14 @@ impl ModerationService {
         delete_days: i64,
         duration_str: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(
+        validate_moderation_target_with_options(
             client.as_ref(),
             guild_id,
             mod_id,
             target_id,
             Permissions::BAN_MEMBERS,
             false,
+            true,
         )
         .await?;
 
@@ -255,13 +286,14 @@ impl ModerationService {
         target_id: &str,
         reason: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(
+        validate_moderation_target_with_options(
             client.as_ref(),
             guild_id,
             mod_id,
             target_id,
             Permissions::BAN_MEMBERS,
             false,
+            true,
         )
         .await?;
         let full_reason = normalize_reason(reason);
@@ -328,12 +360,13 @@ impl ModerationService {
         rule_number: i64,
         reason: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(
+        validate_moderation_target_with_options(
             client.as_ref(),
             guild_id,
             mod_id,
             target_id,
             Permissions::KICK_MEMBERS,
+            false,
             false,
         )
         .await?;
@@ -378,13 +411,14 @@ impl ModerationService {
         rule_number: i64,
         reason: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(
+        validate_moderation_target_with_options(
             client.as_ref(),
             guild_id,
             mod_id,
             target_id,
             Permissions::MODERATE_MEMBERS,
             true,
+            false,
         )
         .await?;
         let d = parse_timeout_duration(duration_str)?;
@@ -434,13 +468,14 @@ impl ModerationService {
         target_id: &str,
         reason: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(
+        validate_moderation_target_with_options(
             client.as_ref(),
             guild_id,
             mod_id,
             target_id,
             Permissions::MODERATE_MEMBERS,
             true,
+            false,
         )
         .await?;
         let full_reason = normalize_reason(reason);
@@ -483,14 +518,24 @@ impl ModerationService {
         rule_number: i64,
         reason: &str,
     ) -> Result<String, ModerationError> {
-        validate_moderation_target(client.as_ref(), guild_id, mod_id, target_id, 0, true).await?;
+        validate_moderation_target_with_options(
+            client.as_ref(),
+            guild_id,
+            mod_id,
+            target_id,
+            0,
+            true,
+            false,
+        )
+        .await?;
         let full_reason = self
             .resolve_rule_reason(guild_id, rule_number, reason)
             .await?;
 
-        let warnings = self.warnings.as_ref().ok_or_else(|| {
-            ModerationError("warnings repository is not configured".to_string())
-        })?;
+        let warnings = self
+            .warnings
+            .as_ref()
+            .ok_or_else(|| ModerationError("warnings repository is not configured".to_string()))?;
         let id = warnings
             .add(guild_id, target_id, mod_id, &full_reason)
             .await
@@ -651,11 +696,16 @@ impl ModerationService {
         if target_id.is_empty() {
             return Err(ModerationError(ERR_MISSING_TARGET.to_string()));
         }
-        let warnings = self.warnings.as_ref().ok_or_else(|| {
-            ModerationError("warnings repository is not configured".to_string())
-        })?;
+        let warnings = self
+            .warnings
+            .as_ref()
+            .ok_or_else(|| ModerationError("warnings repository is not configured".to_string()))?;
         let items = warnings
-            .list_recent(guild_id, target_id, RECENT_WARNINGS_LIMIT)
+            .list_recent(
+                guild_id,
+                target_id,
+                i64::try_from(self.recent_warnings_limit).unwrap_or(i64::MAX),
+            )
             .await
             .map_err(|err| ModerationError(format!("failed to fetch warnings: {err}")))?;
 
@@ -665,10 +715,18 @@ impl ModerationService {
 
         let mut out = format!("Recent warnings for <@{target_id}>:\n");
         for w in items {
-            let ts = w.created_at.with_timezone(&Utc).format("%Y-%m-%d %H:%M UTC");
+            let ts = w
+                .created_at
+                .with_timezone(&Utc)
+                .format("%Y-%m-%d %H:%M UTC");
+            let mod_display = if w.moderator_id.trim().is_empty() || w.moderator_id == "system" {
+                "System".to_string()
+            } else {
+                format!("<@{}>", w.moderator_id)
+            };
             out.push_str(&format!(
-                "- #{} by <@{}> ({ts}): {}\n",
-                w.id, w.moderator_id, w.reason
+                "- #{} by {mod_display} ({ts}): {}\n",
+                w.id, w.reason
             ));
         }
         Ok(truncate_runes(out.trim(), 2000))
@@ -679,9 +737,10 @@ impl ModerationService {
         guild_id: &str,
         channel_id: &str,
     ) -> Result<String, ModerationError> {
-        let guilds = self.guilds.as_ref().ok_or_else(|| {
-            ModerationError("guilds repository is not configured".to_string())
-        })?;
+        let guilds = self
+            .guilds
+            .as_ref()
+            .ok_or_else(|| ModerationError("guilds repository is not configured".to_string()))?;
         let mut settings = guilds
             .get(guild_id)
             .await
@@ -736,32 +795,45 @@ impl ModerationService {
             return;
         }
 
+        let mod_val = if entry.moderator_id.trim().is_empty() || entry.moderator_id == "system" {
+            "System".to_string()
+        } else if entry.moderator_id == "Unknown (Discord UI)" {
+            entry.moderator_id.clone()
+        } else {
+            format!("<@{}> ({})", entry.moderator_id, entry.moderator_id)
+        };
+        let target_val = if entry.target_id.trim().is_empty() {
+            "-".to_string()
+        } else {
+            format!("<@{}> ({})", entry.target_id, entry.target_id)
+        };
+
         let mut fields = vec![
             EmbedField {
                 name: "Action".to_string(),
-                value: entry.action.clone(),
+                value: truncate_runes(&entry.action, 1024),
                 inline: true,
             },
             EmbedField {
                 name: "Target".to_string(),
-                value: format!("<@{}> ({})", entry.target_id, entry.target_id),
+                value: truncate_runes(&target_val, 1024),
                 inline: true,
             },
             EmbedField {
                 name: "Moderator".to_string(),
-                value: format!("<@{}> ({})", entry.moderator_id, entry.moderator_id),
+                value: truncate_runes(&mod_val, 1024),
                 inline: true,
             },
             EmbedField {
                 name: "Reason".to_string(),
-                value: entry.reason.clone(),
+                value: truncate_runes(&entry.reason, 1024),
                 inline: false,
             },
         ];
         if !entry.details.is_empty() {
             fields.push(EmbedField {
                 name: "Details".to_string(),
-                value: entry.details.clone(),
+                value: truncate_runes(&entry.details, 1024),
                 inline: true,
             });
         }
@@ -776,7 +848,7 @@ impl ModerationService {
         }
 
         let mut embed = Embed {
-            title,
+            title: truncate_runes(&title, 256),
             fields,
             timestamp: Some(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)),
             ..Default::default()
@@ -785,8 +857,9 @@ impl ModerationService {
             &mut embed,
             &settings.embed_color,
             &settings.embed_footer,
-            DEFAULT_EMBED_COLOR,
+            self.default_embed_color,
         );
+        enforce_modlog_embed_bounds(&mut embed);
 
         if let Err(err) = client
             .channel_message_send_embed(&settings.modlog_channel_id, embed)
@@ -810,6 +883,27 @@ pub async fn validate_moderation_target(
     required_bot_perm: u64,
     block_admin: bool,
 ) -> Result<(), ModerationError> {
+    validate_moderation_target_with_options(
+        client,
+        guild_id,
+        invoker_id,
+        target_id,
+        required_bot_perm,
+        block_admin,
+        true,
+    )
+    .await
+}
+
+pub async fn validate_moderation_target_with_options(
+    client: &dyn DiscordClient,
+    guild_id: &str,
+    invoker_id: &str,
+    target_id: &str,
+    required_bot_perm: u64,
+    block_admin: bool,
+    allow_non_member: bool,
+) -> Result<(), ModerationError> {
     if target_id.is_empty() {
         return Err(ModerationError(ERR_MISSING_TARGET.to_string()));
     }
@@ -821,65 +915,130 @@ pub async fn validate_moderation_target(
         return Ok(());
     }
 
-    let owner_res = client.guild_owner_id(guild_id).await;
-    if let Ok(ref owner_id) = owner_res {
-        if !owner_id.is_empty() && target_id == owner_id {
-            return Err(ModerationError(
-                "you cannot moderate the server owner".to_string(),
-            ));
+    let owner_id_opt = match client.guild_owner_id(guild_id).await {
+        Ok(owner_id) => {
+            if !owner_id.is_empty() && target_id == owner_id {
+                return Err(ModerationError(
+                    "you cannot moderate the server owner".to_string(),
+                ));
+            }
+            if owner_id.is_empty() {
+                None
+            } else {
+                Some(owner_id)
+            }
         }
-    }
+        Err(DiscordError::NilSession) => None,
+        Err(err) => {
+            return Err(ModerationError(format!(
+                "failed to verify server owner: {err}"
+            )));
+        }
+    };
 
     if !bot_id.is_empty() && required_bot_perm != 0 {
-        if let Ok(bot_perms) = client.guild_member_permissions(guild_id, &bot_id).await {
-            if (bot_perms & required_bot_perm) != required_bot_perm
-                && (bot_perms & Permissions::ADMINISTRATOR) != Permissions::ADMINISTRATOR
-            {
-                return Err(ModerationError(
-                    "bot lacks the required permission for this action".to_string(),
-                ));
+        match client.guild_member_permissions(guild_id, &bot_id).await {
+            Ok(bot_perms) => {
+                if (bot_perms & required_bot_perm) != required_bot_perm
+                    && (bot_perms & Permissions::ADMINISTRATOR) != Permissions::ADMINISTRATOR
+                {
+                    return Err(ModerationError(
+                        "bot lacks the required permission for this action".to_string(),
+                    ));
+                }
+            }
+            Err(DiscordError::NilSession) => {}
+            Err(err) => {
+                return Err(ModerationError(format!(
+                    "failed to verify bot permissions: {err}"
+                )));
             }
         }
     }
 
-    // Target may not be a current guild member (e.g. /ban or /unban by user ID).
-    let Ok((target_pos, target_admin)) =
-        client.member_highest_role_position(guild_id, target_id).await
-    else {
-        return Ok(());
+    let (target_pos, target_admin) = match client
+        .member_highest_role_position(guild_id, target_id)
+        .await
+    {
+        Ok(pair) => pair,
+        Err(err) if is_non_member_error(&err) => {
+            if allow_non_member {
+                return Ok(());
+            }
+            return Err(ModerationError(
+                "target user is not a member of this server".to_string(),
+            ));
+        }
+        Err(DiscordError::NilSession) => {
+            return Ok(());
+        }
+        Err(err) => {
+            return Err(ModerationError(format!(
+                "failed to verify target member: {err}"
+            )));
+        }
     };
+
     if block_admin && target_admin {
         return Err(ModerationError(
             "you cannot timeout or warn an administrator".to_string(),
         ));
     }
 
-    let owner_id_opt = owner_res.as_ref().ok().map(String::as_str);
-    if !invoker_id.is_empty() && owner_id_opt != Some(invoker_id) {
-        let (invoker_pos, _) = client
+    let is_system_invoker = invoker_id.is_empty() || invoker_id == "system";
+    if !is_system_invoker && owner_id_opt.as_deref() != Some(invoker_id) {
+        match client
             .member_highest_role_position(guild_id, invoker_id)
             .await
-            .map_err(|err| {
-                ModerationError(format!("failed to verify your role hierarchy: {err}"))
-            })?;
-        if invoker_pos <= target_pos {
-            return Err(ModerationError(
-                "you cannot moderate a member with an equal or higher role".to_string(),
-            ));
+        {
+            Ok((invoker_pos, _)) => {
+                if invoker_pos <= target_pos {
+                    return Err(ModerationError(
+                        "you cannot moderate a member with an equal or higher role".to_string(),
+                    ));
+                }
+            }
+            Err(DiscordError::NilSession) => {}
+            Err(err) => {
+                return Err(ModerationError(format!(
+                    "failed to verify your role hierarchy: {err}"
+                )));
+            }
         }
     }
 
-    if !bot_id.is_empty() && owner_id_opt != Some(bot_id.as_str()) {
-        if let Ok((bot_pos, _)) = client.member_highest_role_position(guild_id, &bot_id).await {
-            if bot_pos <= target_pos {
-                return Err(ModerationError(
-                    "bot cannot moderate a member with an equal or higher role".to_string(),
-                ));
+    if !bot_id.is_empty() && owner_id_opt.as_deref() != Some(bot_id.as_str()) {
+        match client.member_highest_role_position(guild_id, &bot_id).await {
+            Ok((bot_pos, _)) => {
+                if bot_pos <= target_pos {
+                    return Err(ModerationError(
+                        "bot cannot moderate a member with an equal or higher role".to_string(),
+                    ));
+                }
+            }
+            Err(DiscordError::NilSession) => {}
+            Err(err) => {
+                return Err(ModerationError(format!(
+                    "failed to verify bot role hierarchy: {err}"
+                )));
             }
         }
     }
 
     Ok(())
+}
+
+fn is_non_member_error(err: &DiscordError) -> bool {
+    if err.is_not_found() {
+        return true;
+    }
+    if let DiscordError::Api(msg) = err {
+        let lower = msg.to_ascii_lowercase();
+        return lower.contains("not found")
+            || lower.contains("10007")
+            || lower.contains("unknown member");
+    }
+    false
 }
 
 pub async fn resolve_rule_reason_with_repo(
@@ -936,4 +1095,60 @@ fn parse_timeout_duration(raw: &str) -> Result<Duration, ModerationError> {
         Ok(d) if d > Duration::zero() && d <= max_timeout => Ok(d),
         _ => Err(ModerationError(ERR_INVALID_DURATION.to_string())),
     }
+}
+
+fn enforce_modlog_embed_bounds(embed: &mut Embed) {
+    embed.title = truncate_runes(&embed.title, 256);
+    embed.description = truncate_runes(&embed.description, 4096);
+    embed.fields.truncate(25);
+    for f in &mut embed.fields {
+        f.name = truncate_runes(&f.name, 256);
+        f.value = truncate_runes(&f.value, 1024);
+    }
+    if let Some(footer) = &mut embed.footer {
+        footer.text = truncate_runes(&footer.text, 2048);
+    }
+
+    fn total_chars(embed: &Embed) -> usize {
+        let mut total = embed.title.chars().count() + embed.description.chars().count();
+        for f in &embed.fields {
+            total += f.name.chars().count() + f.value.chars().count();
+        }
+        if let Some(footer) = &embed.footer {
+            total += footer.text.chars().count();
+        }
+        total
+    }
+
+    fn trim_chars(s: &mut String, excess: &mut usize) {
+        if *excess == 0 || s.is_empty() {
+            return;
+        }
+        let before = s.chars().count();
+        let target = before.saturating_sub(*excess);
+        *s = truncate_runes(s, target);
+        let after = s.chars().count();
+        *excess = excess.saturating_sub(before - after);
+    }
+
+    let mut excess = total_chars(embed).saturating_sub(6000);
+    if excess == 0 {
+        return;
+    }
+
+    for f in embed.fields.iter_mut().rev() {
+        if excess == 0 {
+            break;
+        }
+        trim_chars(&mut f.value, &mut excess);
+        if excess == 0 {
+            break;
+        }
+        trim_chars(&mut f.name, &mut excess);
+    }
+    trim_chars(&mut embed.description, &mut excess);
+    if let Some(footer) = &mut embed.footer {
+        trim_chars(&mut footer.text, &mut excess);
+    }
+    trim_chars(&mut embed.title, &mut excess);
 }

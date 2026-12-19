@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "rustls_backend", "model", "cache", "utils", "chrono"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = "0.7"
 rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
 async-trait = "0.1"

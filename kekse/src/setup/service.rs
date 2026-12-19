@@ -1,12 +1,12 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex};
 
-use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, parse_hex_color, DEFAULT_EMBED_COLOR};
+use crate::bot::client::{DiscordClient, DiscordError};
+use crate::bot::embed::{apply_guild_theme, parse_hex_color, truncate_runes, DEFAULT_EMBED_COLOR};
 use crate::bot::permissions::invoker_id;
 use crate::bot::router::{has_permission, reply_ephemeral};
-use crate::bot::types::{
-    Embed, Interaction, InteractionResponseType, MessageSend, Permissions,
-};
+use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
+use crate::logging::truncate_text;
 use crate::store::{GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings};
 
 pub const MAX_EMBED_TITLE_LEN: usize = 256;
@@ -21,6 +21,8 @@ pub struct SetupService {
     pub(crate) guilds: Arc<GuildRepo>,
     pub(crate) logs: Option<Arc<LogRepo>>,
     pub(crate) bot_name: String,
+    pub(crate) default_embed_color: u32,
+    guild_locks: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl SetupService {
@@ -33,6 +35,15 @@ impl SetupService {
         logs: Option<Arc<LogRepo>>,
         bot_name: impl Into<String>,
     ) -> Self {
+        Self::new_with_config(guilds, logs, bot_name, DEFAULT_EMBED_COLOR)
+    }
+
+    pub fn new_with_config(
+        guilds: Arc<GuildRepo>,
+        logs: Option<Arc<LogRepo>>,
+        bot_name: impl Into<String>,
+        default_embed_color: u32,
+    ) -> Self {
         let mut name = bot_name.into();
         if name.is_empty() {
             name = "Kekse".to_string();
@@ -41,7 +52,21 @@ impl SetupService {
             guilds,
             logs,
             bot_name: name,
+            default_embed_color,
+            guild_locks: Arc::new(StdMutex::new(HashMap::new())),
         }
+    }
+
+    pub(crate) fn guild_lock(&self, guild_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self.guild_locks.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() > 1024 {
+            guard.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+        Arc::clone(
+            guard
+                .entry(guild_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 
     pub fn bot_name(&self) -> &str {
@@ -119,11 +144,12 @@ impl SetupService {
 
         if !target_ch.is_empty() {
             match client.channel_guild_id(&target_ch).await {
+                Err(DiscordError::NilSession) => {}
                 Err(_) => {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Target channel must belong to this server.",
+                        "Failed to verify target channel.",
                     )
                     .await;
                     return;
@@ -144,12 +170,24 @@ impl SetupService {
                 Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::EMBED_LINKS;
             let uid = invoker_id(&interaction);
             if !uid.is_empty() {
-                if let Ok(perms) = client.user_channel_permissions(&uid, &target_ch).await {
-                    if (perms & need) != need {
+                match client.user_channel_permissions(&uid, &target_ch).await {
+                    Ok(perms) => {
+                        if (perms & need) != need {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                "You do not have permission to send embeds in that channel.",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    Err(DiscordError::NilSession) => {}
+                    Err(_) => {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "You do not have permission to send embeds in that channel.",
+                            "Failed to verify your permissions in that channel.",
                         )
                         .await;
                         return;
@@ -158,12 +196,24 @@ impl SetupService {
             }
             let bot_id = client.bot_user_id();
             if !bot_id.is_empty() {
-                if let Ok(perms) = client.user_channel_permissions(&bot_id, &target_ch).await {
-                    if (perms & need) != need {
+                match client.user_channel_permissions(&bot_id, &target_ch).await {
+                    Ok(perms) => {
+                        if (perms & need) != need {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                "I do not have permission to send embeds in that channel.",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    Err(DiscordError::NilSession) => {}
+                    Err(_) => {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "I do not have permission to send embeds in that channel.",
+                            "Failed to verify bot permissions in that channel.",
                         )
                         .await;
                         return;
@@ -181,7 +231,7 @@ impl SetupService {
         let mut color_hex = theme.embed_color.clone();
         if let Some(override_color) = data.get_string("color") {
             if !override_color.trim().is_empty() {
-                if let Err(err) = parse_hex_color(override_color, DEFAULT_EMBED_COLOR) {
+                if let Err(err) = parse_hex_color(override_color, self.default_embed_color) {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
@@ -199,7 +249,7 @@ impl SetupService {
             description: desc,
             ..Default::default()
         };
-        apply_guild_theme(&mut embed, &color_hex, &footer, DEFAULT_EMBED_COLOR);
+        apply_guild_theme(&mut embed, &color_hex, &footer, self.default_embed_color);
         sanitize_embed_bounds(&mut embed);
 
         if client
@@ -242,25 +292,8 @@ impl SetupService {
     }
 }
 
-pub fn truncate_summary(s: &str, max_bytes: usize) -> String {
-    if max_bytes == 0 {
-        return String::new();
-    }
-    if s.len() <= max_bytes {
-        return s.to_string();
-    }
-    if max_bytes <= 3 {
-        let mut limit = max_bytes;
-        while limit > 0 && !s.is_char_boundary(limit) {
-            limit -= 1;
-        }
-        return s[..limit].to_string();
-    }
-    let mut limit = max_bytes - 3;
-    while limit > 0 && !s.is_char_boundary(limit) {
-        limit -= 1;
-    }
-    format!("{}...", &s[..limit])
+pub fn truncate_summary(s: &str, max_chars: usize) -> String {
+    truncate_runes(s, max_chars)
 }
 
 pub(crate) fn format_mode_label(embed: bool) -> &'static str {
@@ -281,14 +314,15 @@ pub(crate) fn category_effective_enabled(settings: &LogSettings, cat: LogCategor
 }
 
 pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_summary(&embed.title, MAX_EMBED_TITLE_LEN);
-    embed.description = truncate_summary(&embed.description, MAX_EMBED_DESC_LEN);
+    embed.fields.truncate(25);
+    embed.title = truncate_text(&embed.title, MAX_EMBED_TITLE_LEN);
+    embed.description = truncate_text(&embed.description, MAX_EMBED_DESC_LEN);
     for f in &mut embed.fields {
-        f.name = truncate_summary(&f.name, MAX_EMBED_FIELD_NAME);
-        f.value = truncate_summary(&f.value, MAX_EMBED_FIELD_VAL);
+        f.name = truncate_text(&f.name, MAX_EMBED_FIELD_NAME);
+        f.value = truncate_text(&f.value, MAX_EMBED_FIELD_VAL);
     }
     if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_summary(&footer.text, MAX_EMBED_FOOTER_LEN);
+        footer.text = truncate_text(&footer.text, MAX_EMBED_FOOTER_LEN);
     }
 
     let mut excess = embed_total_len(embed).saturating_sub(MAX_EMBED_TOTAL_LEN);
@@ -302,8 +336,9 @@ pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
         }
         let before = s.len();
         let target = before.saturating_sub(*excess);
-        *s = truncate_summary(s, target);
-        *excess = excess.saturating_sub(before - s.len());
+        *s = truncate_text(s, target);
+        let after = s.len();
+        *excess = excess.saturating_sub(before - after);
     }
 
     if let Some(footer) = &mut embed.footer {
@@ -315,6 +350,10 @@ pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
             break;
         }
         trim_field(&mut f.value, &mut excess);
+        if excess == 0 {
+            break;
+        }
+        trim_field(&mut f.name, &mut excess);
     }
     trim_field(&mut embed.title, &mut excess);
 }

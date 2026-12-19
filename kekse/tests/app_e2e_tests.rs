@@ -120,8 +120,10 @@ fn e2e_fake_client() -> Arc<FakeClient> {
             .insert("guild-1".to_string(), "Test Guild".to_string());
         st.channel_names
             .insert("log-ch-1".to_string(), "mod-logs".to_string());
-        st.member_positions
-            .insert(("guild-1".to_string(), "bot-1".to_string()), Ok((100, true)));
+        st.member_positions.insert(
+            ("guild-1".to_string(), "bot-1".to_string()),
+            Ok((100, true)),
+        );
         st.member_positions.insert(
             ("guild-1".to_string(), "target-1".to_string()),
             Ok((1, false)),
@@ -130,8 +132,10 @@ fn e2e_fake_client() -> Arc<FakeClient> {
             ("guild-1".to_string(), "target-2".to_string()),
             Ok((1, false)),
         );
-        st.member_positions
-            .insert(("guild-1".to_string(), "mod-1".to_string()), Ok((10, false)));
+        st.member_positions.insert(
+            ("guild-1".to_string(), "mod-1".to_string()),
+            Ok((10, false)),
+        );
     }
     client
 }
@@ -207,13 +211,24 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "rules",
         "rules-manage",
         "help",
+        "security",
+        "bypass",
+        "quarantine",
+        "unquarantine",
+        "jail",
+        "unjail",
+        "escalation",
+        "infract",
+        "ticket",
+        "snapshot",
+        "template",
     ] {
         assert!(
             cmds.contains_key(required),
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 14);
+    assert_eq!(cmds.len(), 25);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);
@@ -234,11 +249,7 @@ fn build_app_registers_expected_commands_and_no_mute() {
         assert!(choices.contains(sec), "missing /settings choice {sec:?}");
     }
 
-    let ban_opts: HashSet<String> = cmds["ban"]
-        .options
-        .iter()
-        .map(|o| o.name.clone())
-        .collect();
+    let ban_opts: HashSet<String> = cmds["ban"].options.iter().map(|o| o.name.clone()).collect();
     assert!(ban_opts.contains("duration"));
 }
 
@@ -591,6 +602,36 @@ async fn workers_drain_and_close_on_cancel() {
         .await
         .expect("timed out waiting for expiry worker to stop")
         .expect("expiry worker join");
+    tokio::time::timeout(Duration::from_secs(2), log_done)
+        .await
+        .expect("timed out waiting for log dispatcher to stop")
+        .expect("log dispatcher join");
+}
+
+#[tokio::test]
+async fn all_workers_including_snapshot_drain_and_close_on_cancel() {
+    let db = open_memory_db();
+    let client = e2e_fake_client();
+    let app = build_app(db, "Kekse");
+
+    let cancel = CancellationToken::new();
+    let (log_done, expiry_done, snapshot_done) = app.start_all_workers(
+        cancel.clone(),
+        client,
+        Duration::from_millis(10),
+        Duration::from_millis(50),
+    );
+
+    cancel.cancel();
+
+    tokio::time::timeout(Duration::from_secs(2), expiry_done)
+        .await
+        .expect("timed out waiting for expiry worker to stop")
+        .expect("expiry worker join");
+    tokio::time::timeout(Duration::from_secs(2), snapshot_done)
+        .await
+        .expect("timed out waiting for snapshot worker to stop")
+        .expect("snapshot worker join");
     tokio::time::timeout(Duration::from_secs(2), log_done)
         .await
         .expect("timed out waiting for log dispatcher to stop")
