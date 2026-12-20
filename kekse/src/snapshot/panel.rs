@@ -817,6 +817,7 @@ impl TemplateService {
 
         let payload_json = match serde_json::to_string(&TemplateApplyPayload {
             template_key: tpl.key.to_string(),
+            custom_code: None,
         }) {
             Ok(j) => j,
             Err(err) => {

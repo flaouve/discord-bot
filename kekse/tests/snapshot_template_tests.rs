@@ -1,7 +1,7 @@
 mod common;
 
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,14 +12,15 @@ use kekse_bot::bot::{
     ChannelMessageInfo, ChannelType, CommandOption, CommandOptionValue, Component,
     ConfirmationService, CreateChannelSpec, DiscordClient, DiscordError, Embed, GuildRoleDetails,
     GuildRoleSpec, Interaction, InteractionData, InteractionResponse, InteractionType, Member,
-    MessageComponentData, MessageSend, PermissionOverwriteData, Permissions, RoleInfo,
-    RolePositionUpdate, Router, User, WebhookInfo, CANCEL_PREFIX, CONFIRMATION_TTL_SECS,
-    CONFIRM_PREFIX,
+    MessageComponentData, MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData,
+    Permissions, RoleInfo, RolePositionUpdate, Router, User, WebhookInfo, CANCEL_PREFIX,
+    CONFIRMATION_TTL_SECS, CONFIRM_PREFIX,
 };
 use kekse_bot::logging::LoggingService;
+use kekse_bot::snapshot::templates::TemplateApplyPayload;
 use kekse_bot::snapshot::{
-    all_templates, SnapshotService, TemplateId, TemplateService, DAILY_INTERVAL_MS,
-    HOURLY_INTERVAL_MS, WEEKLY_INTERVAL_MS, YEARLY_INTERVAL_MS,
+    all_templates, parse_discord_template_json, SnapshotService, TemplateId, TemplateService,
+    DAILY_INTERVAL_MS, HOURLY_INTERVAL_MS, WEEKLY_INTERVAL_MS, YEARLY_INTERVAL_MS,
 };
 use kekse_bot::store::{
     BypassScope, ConfirmationRepo, GuildRepo, LogRepo, SecurityRepo, SnapshotPeriod, SnapshotQuota,
@@ -1218,4 +1219,394 @@ async fn api_queue_sequential_order_and_429_backoff() {
         .await;
     assert_eq!(res, Ok("ok"));
     assert_eq!(hits.load(Ordering::SeqCst), 3);
+}
+
+// ============================================================================
+// 4. Custom Discord Template Links (apply_custom_template + /template custom)
+// ============================================================================
+
+#[derive(Default)]
+struct RecordingTemplateAudit {
+    entries: Mutex<Vec<ModAuditEntry>>,
+}
+
+#[async_trait]
+impl ModAuditLogger for RecordingTemplateAudit {
+    async fn log_moderation(&self, _client: Arc<dyn DiscordClient>, entry: ModAuditEntry) {
+        self.entries.lock().unwrap().push(entry);
+    }
+    fn mark_mod_action(&self, _guild_id: &str, _user_id: &str, _action: &str) {}
+    fn clear_mod_action(&self, _guild_id: &str, _user_id: &str, _action: &str) {}
+}
+
+fn sample_custom_template_json() -> &'static str {
+    r#"{
+        "code": "8Cs5nqcZ8ytv",
+        "name": "Gaming Hub",
+        "description": "Custom community template",
+        "usage_count": 42,
+        "serialized_source_guild": {
+            "name": "Source Hub",
+            "roles": [
+                {
+                    "id": 0,
+                    "name": "@everyone",
+                    "color": 0,
+                    "hoist": false,
+                    "mentionable": false,
+                    "permissions": "1024",
+                    "position": 0
+                },
+                {
+                    "id": 1,
+                    "name": "Admin",
+                    "color": 15158332,
+                    "hoist": true,
+                    "mentionable": false,
+                    "permissions": "8",
+                    "position": 1
+                },
+                {
+                    "id": 2,
+                    "name": "ManagedBot",
+                    "color": 0,
+                    "hoist": false,
+                    "mentionable": false,
+                    "permissions": "0",
+                    "position": 2,
+                    "managed": true
+                }
+            ],
+            "channels": [
+                {
+                    "id": 10,
+                    "type": 4,
+                    "name": "Lobby",
+                    "position": 0,
+                    "parent_id": null,
+                    "permission_overwrites": [
+                        { "id": 0, "type": 0, "allow": "1024", "deny": "0" }
+                    ]
+                },
+                {
+                    "id": 11,
+                    "type": 0,
+                    "name": "general",
+                    "position": 1,
+                    "parent_id": 10,
+                    "topic": "Chat here",
+                    "nsfw": false,
+                    "rate_limit_per_user": 5,
+                    "permission_overwrites": [
+                        { "id": 0, "type": 0, "allow": "1024", "deny": "0" },
+                        { "id": 1, "type": 0, "allow": "2048", "deny": "0" },
+                        { "id": 999, "type": 1, "allow": "1024", "deny": "0" }
+                    ]
+                },
+                {
+                    "id": 12,
+                    "type": 2,
+                    "name": "Voice 1",
+                    "position": 2,
+                    "parent_id": 10,
+                    "bitrate": 64000,
+                    "user_limit": 10,
+                    "permission_overwrites": [
+                        { "id": 1, "type": 0, "allow": "1048576", "deny": "0" }
+                    ]
+                }
+            ]
+        }
+    }"#
+}
+
+#[tokio::test]
+async fn apply_custom_template_takes_safety_snapshot_and_recreates_roles_channels_with_remapped_overwrites(
+) {
+    let db = open_memory_db();
+    let app: WiredApp = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+    let audit = Arc::new(RecordingTemplateAudit::default());
+
+    let fast_queue = Arc::new(ApiQueue::for_tests());
+    let fast_snap = Arc::new(SnapshotService::new(
+        app.snapshots_repo.clone(),
+        fast_queue.clone(),
+        app.suppression.clone(),
+        app.confirmations.clone(),
+        app.guilds.clone(),
+        Some(audit.clone()),
+    ));
+    let fast_tpl = TemplateService::new(
+        fast_snap,
+        app.confirmations.clone(),
+        fast_queue,
+        app.suppression.clone(),
+        app.guilds.clone(),
+        app.logs.clone(),
+        app.security_repo.clone(),
+        app.tickets_repo.clone(),
+        Some(audit.clone()),
+    );
+
+    let tpl = parse_discord_template_json(sample_custom_template_json()).unwrap();
+    let summary = fast_tpl
+        .apply_custom_template(client.clone(), GUILD_ID, &tpl, ADMIN_ID)
+        .await
+        .unwrap();
+
+    assert_eq!(summary.template_key, "custom:8Cs5nqcZ8ytv");
+    assert_eq!(summary.template_name, "Gaming Hub");
+
+    // Pre-apply safety snapshot persisted with expected label
+    let safety_snap = app
+        .snapshots_repo
+        .get(GUILD_ID, summary.safety_snapshot_id)
+        .await
+        .unwrap()
+        .expect("safety snapshot persisted");
+    assert_eq!(safety_snap.label, "pre-custom-template-8Cs5nqcZ8ytv");
+    assert!(safety_snap.channel_count >= 5);
+
+    // @everyone and managed role must NOT be recreated; only Admin is created
+    assert_eq!(summary.roles_created, 1);
+    assert_eq!(summary.created_roles[0].name, "Admin");
+    let admin_role_id = summary.created_roles[0].id.clone();
+
+    // Categories and channels created with mapped parent_id and remapped role overwrites
+    assert_eq!(summary.channels_created, 3);
+    let lobby = summary
+        .created_channels
+        .iter()
+        .find(|c| c.name == "Lobby" && c.kind == ChannelType::GuildCategory)
+        .expect("Lobby category created");
+    assert!(lobby
+        .permission_overwrites
+        .iter()
+        .any(|ow| ow.id == GUILD_ID && ow.kind == 0 && ow.allow == 1024));
+
+    let general = summary
+        .created_channels
+        .iter()
+        .find(|c| c.name == "general" && c.kind == ChannelType::GuildText)
+        .expect("general text channel created");
+    assert_eq!(general.parent_id.as_deref(), Some(lobby.id.as_str()));
+    assert_eq!(general.topic, "Chat here");
+    assert_eq!(general.rate_limit_per_user, 5);
+    assert!(general
+        .permission_overwrites
+        .iter()
+        .any(|ow| ow.id == GUILD_ID && ow.kind == 0 && ow.allow == 1024));
+    assert!(general
+        .permission_overwrites
+        .iter()
+        .any(|ow| ow.id == admin_role_id && ow.kind == 0 && ow.allow == 2048));
+    assert!(!general
+        .permission_overwrites
+        .iter()
+        .any(|ow| ow.id == "0" || ow.id == "1" || ow.id == "999"));
+
+    let voice = summary
+        .created_channels
+        .iter()
+        .find(|c| c.name == "Voice 1" && c.kind == ChannelType::GuildVoice)
+        .expect("Voice 1 channel created");
+    assert_eq!(voice.parent_id.as_deref(), Some(lobby.id.as_str()));
+    assert_eq!(voice.bitrate, 64_000);
+    assert_eq!(voice.user_limit, 10);
+    assert!(voice
+        .permission_overwrites
+        .iter()
+        .any(|ow| ow.id == admin_role_id && ow.kind == 0 && ow.allow == 1_048_576));
+
+    // bot_template audit entry emitted
+    let entries = audit.entries.lock().unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| e.event_type == "bot_template" && e.target_id == "custom:8Cs5nqcZ8ytv"));
+}
+
+#[tokio::test]
+async fn apply_custom_template_aborts_when_permission_missing_or_lock_held() {
+    let db = open_memory_db();
+    let app: WiredApp = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+
+    let fast_queue = Arc::new(ApiQueue::for_tests());
+    let fast_snap = Arc::new(SnapshotService::new(
+        app.snapshots_repo.clone(),
+        fast_queue.clone(),
+        app.suppression.clone(),
+        app.confirmations.clone(),
+        app.guilds.clone(),
+        None,
+    ));
+    let fast_tpl = TemplateService::new(
+        fast_snap,
+        app.confirmations.clone(),
+        fast_queue,
+        app.suppression.clone(),
+        app.guilds.clone(),
+        app.logs.clone(),
+        app.security_repo.clone(),
+        app.tickets_repo.clone(),
+        None,
+    );
+    let tpl = parse_discord_template_json(sample_custom_template_json()).unwrap();
+
+    // 1. Missing MANAGE_CHANNELS / MANAGE_ROLES aborts without deleting anything
+    {
+        let mut st = client.state.lock().unwrap();
+        st.member_permissions.insert(
+            (GUILD_ID.to_string(), BOT_ID.to_string()),
+            Ok(Permissions::SEND_MESSAGES),
+        );
+    }
+    let perm_err = fast_tpl
+        .apply_custom_template(client.clone(), GUILD_ID, &tpl, ADMIN_ID)
+        .await
+        .unwrap_err();
+    assert!(perm_err.contains("permission") || perm_err.contains("Manage"));
+    assert!(client.deleted_channels().is_empty());
+    assert!(client.state.lock().unwrap().deleted_roles.is_empty());
+
+    // Restore bot permissions
+    {
+        let mut st = client.state.lock().unwrap();
+        st.member_permissions
+            .insert((GUILD_ID.to_string(), BOT_ID.to_string()), Ok(Permissions::ALL));
+    }
+
+    // 2. Active restore lock held aborts without deleting anything
+    let held_guard = app
+        .suppression
+        .try_acquire_restore(GUILD_ID)
+        .expect("acquire restore guard");
+    let lock_err = fast_tpl
+        .apply_custom_template(client.clone(), GUILD_ID, &tpl, ADMIN_ID)
+        .await
+        .unwrap_err();
+    assert!(lock_err.contains("already in progress"));
+    assert!(client.deleted_channels().is_empty());
+    assert!(client.state.lock().unwrap().deleted_roles.is_empty());
+    drop(held_guard);
+
+    // 3. Pre-apply safety snapshot failure aborts without deleting anything
+    let failing_client: Arc<dyn DiscordClient> = Arc::new(FailingRolesClient {
+        inner: client.clone(),
+    });
+    let snap_err = fast_tpl
+        .apply_custom_template(failing_client, GUILD_ID, &tpl, ADMIN_ID)
+        .await
+        .unwrap_err();
+    assert!(snap_err.contains("Pre-apply safety snapshot failed"));
+    assert!(client.deleted_channels().is_empty());
+    assert!(client.state.lock().unwrap().deleted_roles.is_empty());
+}
+
+#[tokio::test]
+async fn apply_custom_template_slash_command_prompts_and_applies_on_confirm() {
+    let db = open_memory_db();
+    let client = setup_client();
+    let tpl = parse_discord_template_json(sample_custom_template_json()).unwrap();
+    {
+        let mut st = client.state.lock().unwrap();
+        st.discord_templates
+            .insert("8Cs5nqcZ8ytv".to_string(), Ok(tpl));
+    }
+
+    let guilds = Arc::new(GuildRepo::new(db.clone()));
+    let logs = Arc::new(LogRepo::new(db.clone()));
+    let security = Arc::new(SecurityRepo::new(db.clone()));
+    let snapshots_repo = Arc::new(SnapshotRepo::new(db.clone()));
+    let conf_repo = Arc::new(ConfirmationRepo::new(db.clone()));
+    let tickets = Arc::new(kekse_bot::store::TicketRepo::new(db));
+
+    let confirmations = Arc::new(ConfirmationService::new(conf_repo));
+    let suppression = Arc::new(ActiveOperationGuard::new());
+    let queue = Arc::new(ApiQueue::for_tests());
+    let router = Arc::new(Router::new());
+    confirmations.register(&router);
+
+    let snap_svc = Arc::new(SnapshotService::new(
+        snapshots_repo.clone(),
+        queue.clone(),
+        suppression.clone(),
+        confirmations.clone(),
+        guilds.clone(),
+        None,
+    ));
+    let tpl_svc = Arc::new(TemplateService::new(
+        snap_svc,
+        confirmations,
+        queue,
+        suppression,
+        guilds,
+        logs,
+        security,
+        tickets,
+        None,
+    ));
+    tpl_svc.register_commands(&router);
+
+    // Invalid link rejected ephemerally before fetching
+    router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "template",
+                vec![subcmd("custom", vec![opt_str("link", "https://evil.com/abc")])],
+            ),
+        )
+        .await;
+    let err_resp = client.responses().pop().unwrap().resp.data.unwrap();
+    assert!(err_resp.content.contains("Unsupported template URL"));
+
+    // Valid link prompts confirmation with Confirm / Cancel buttons
+    router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "template",
+                vec![subcmd(
+                    "custom",
+                    vec![opt_str("link", "https://discord.new/8Cs5nqcZ8ytv")],
+                )],
+            ),
+        )
+        .await;
+    let prompt = client.responses().pop().unwrap().resp;
+    let (confirm_id, cancel_id) = extract_confirm_cancel_ids(&prompt);
+    assert!(!confirm_id.is_empty() && !cancel_id.is_empty());
+
+    // Confirm triggers fetch + apply_custom_template
+    router
+        .handle_interaction(
+            client.clone(),
+            btn(ADMIN_ID, Permissions::ADMINISTRATOR, &confirm_id),
+        )
+        .await;
+    assert!(client
+        .edits()
+        .iter()
+        .any(|e| e.content.contains("Confirmation accepted")));
+    let snaps = snapshots_repo.list(GUILD_ID).await.unwrap();
+    assert!(snaps
+        .iter()
+        .any(|s| s.label == "pre-custom-template-8Cs5nqcZ8ytv"));
+    let channels = client.state.lock().unwrap().channels.get(GUILD_ID).cloned().unwrap();
+    assert!(channels.iter().any(|c| c.name == "Lobby"));
+    assert!(channels.iter().any(|c| c.name == "general"));
+}
+
+#[test]
+fn template_apply_payload_deserializes_legacy_builtin_json() {
+    let payload: TemplateApplyPayload =
+        serde_json::from_str(r#"{"template_key":"community"}"#).unwrap();
+    assert_eq!(payload.template_key, "community");
+    assert_eq!(payload.custom_code, None);
 }

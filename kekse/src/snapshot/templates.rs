@@ -12,16 +12,19 @@ use crate::bot::{
     CommandOptionType, ConfirmationService, CreateChannelSpec, DiscordClient, Embed,
     GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, InteractionResponseType,
     MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData, Permissions,
-    RolePositionUpdate, Router, DEFAULT_EMBED_COLOR,
+    RolePositionUpdate, Router, SuppressionGuard, DEFAULT_EMBED_COLOR,
 };
 use crate::config::SnapshotsConfig;
 use crate::store::{
     BypassScope, BypassTargetKind, GuildRepo, GuildSettings, LogRepo, NewTicketCategory,
-    PendingConfirmation, SecurityRepo, SecuritySettings, SnapshotPeriod, TicketRepo,
-    WhitelistEntry,
+    PendingConfirmation, SecurityRepo, SecuritySettings, SnapshotPeriod, SnapshotRecord,
+    TicketRepo, WhitelistEntry,
 };
 
-use super::{create_channel_with_fallback, sub_string, SnapshotService, TEMPLATE_UI_PREFIX};
+use super::{
+    create_channel_with_fallback, parse_template_code, remap_overwrites, sub_string,
+    DiscordTemplateData, SnapshotChannel, SnapshotRole, SnapshotService, TEMPLATE_UI_PREFIX,
+};
 
 pub const TEMPLATE_CONFIRM_ACTION: &str = "template_apply";
 
@@ -140,6 +143,8 @@ pub struct TemplateDefinition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateApplyPayload {
     pub template_key: String,
+    #[serde(default)]
+    pub custom_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -321,6 +326,11 @@ impl TemplateService {
                 self.cmd_apply_prompt(client, &interaction, &actor_id, opts)
                     .await
             }
+            Some(("custom", opts)) => {
+                let raw_link = sub_string(opts, "link").unwrap_or("");
+                self.prompt_custom_template(client.as_ref(), &interaction, &actor_id, raw_link)
+                    .await
+            }
             _ => {
                 reply_ephemeral(
                     client.as_ref(),
@@ -342,6 +352,99 @@ impl TemplateService {
         let raw_name = sub_string(opts, "name").unwrap_or("");
         self.prompt_apply_by_key(client.as_ref(), interaction, actor_id, raw_name)
             .await;
+    }
+
+    /// Parses and fetches a custom Discord template link/code, then sends a confirmation prompt.
+    pub(crate) async fn prompt_custom_template(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        actor_id: &str,
+        raw_link: &str,
+    ) {
+        let code = match parse_template_code(raw_link) {
+            Ok(c) => c,
+            Err(err) => {
+                reply_ephemeral(client, interaction, &err).await;
+                return;
+            }
+        };
+
+        let template = match client.fetch_discord_template(&code).await {
+            Ok(t) => t,
+            Err(err) => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    &format!("Failed to load Discord template `{code}`: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
+
+        let payload_json = match serde_json::to_string(&TemplateApplyPayload {
+            template_key: format!("custom:{code}"),
+            custom_code: Some(code.clone()),
+        }) {
+            Ok(j) => j,
+            Err(err) => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    &format!("Failed to serialize confirmation payload: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
+
+        let custom_roles = template
+            .snapshot
+            .roles
+            .iter()
+            .filter(|r| {
+                !is_everyone_or_target_role(r, &template.snapshot.guild_id, &interaction.guild_id)
+                    && !r.managed
+            })
+            .count();
+        let tpl_name = custom_template_display_name(&template);
+        let tpl_desc = if template.description.trim().is_empty() {
+            "No description provided.".to_string()
+        } else {
+            template.description.clone()
+        };
+        let desc = truncate_runes(
+            &format!(
+                "Apply custom Discord template **{}** (`custom:{}`)?\n{}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} role(s) and {} channel(s) will be created.",
+                tpl_name,
+                code,
+                tpl_desc,
+                custom_roles,
+                template.snapshot.channels.len()
+            ),
+            4000,
+        );
+
+        match self
+            .confirmations
+            .create_prompt(
+                &interaction.guild_id,
+                actor_id,
+                TEMPLATE_CONFIRM_ACTION,
+                &payload_json,
+                "Confirm Custom Template Apply",
+                &desc,
+            )
+            .await
+        {
+            Ok((_, resp)) => {
+                let _ = client.interaction_respond(interaction, resp).await;
+            }
+            Err(err) => {
+                reply_ephemeral(client, interaction, &err).await;
+            }
+        }
     }
 
     async fn handle_apply_confirmed(
@@ -373,6 +476,68 @@ impl TemplateService {
             }
         };
 
+        if let Some(code) = payload.custom_code.as_deref() {
+            let normalized_code = match parse_template_code(code) {
+                Ok(c) => c,
+                Err(err) => {
+                    let _ = client
+                        .interaction_response_edit(
+                            &interaction,
+                            &format!("Invalid custom template code: {err}"),
+                        )
+                        .await;
+                    return;
+                }
+            };
+
+            let template = match client.fetch_discord_template(&normalized_code).await {
+                Ok(t) => t,
+                Err(err) => {
+                    let _ = client
+                        .interaction_response_edit(
+                            &interaction,
+                            &format!(
+                                "Failed to fetch Discord template `{normalized_code}`: {err}"
+                            ),
+                        )
+                        .await;
+                    return;
+                }
+            };
+
+            let display_name = custom_template_display_name(&template);
+            let _ = client
+                .interaction_response_edit(
+                    &interaction,
+                    &format!(
+                        "Confirmation accepted. Creating safety snapshot and applying custom template **{display_name}**..."
+                    ),
+                )
+                .await;
+
+            match self
+                .apply_custom_template(client.clone(), &conf.guild_id, &template, &conf.user_id)
+                .await
+            {
+                Ok(summary) => {
+                    self.post_apply_report(&client, &conf.guild_id, &summary)
+                        .await;
+                }
+                Err(err) => {
+                    self.report_apply_failure(
+                        &client,
+                        &interaction,
+                        &conf,
+                        &format!("custom:{}", template.code),
+                        &display_name,
+                        &err,
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
         let Some(tpl) = find_template(&payload.template_key) else {
             let _ = client
                 .interaction_response_edit(
@@ -403,59 +568,71 @@ impl TemplateService {
                     .await;
             }
             Err(err) => {
-                let err_msg = format!("Template apply aborted: {err}");
-                self.emit_audit(
-                    &client,
-                    ModAuditEntry {
-                        guild_id: conf.guild_id.clone(),
-                        event_type: "bot_template".to_string(),
-                        action: "Template Apply Failed".to_string(),
-                        target_id: tpl.key.to_string(),
-                        moderator_id: if conf.user_id.is_empty() {
-                            "system".to_string()
-                        } else {
-                            conf.user_id.clone()
-                        },
-                        reason: tpl.name.to_string(),
-                        details: err_msg.clone(),
-                    },
-                )
-                .await;
-
-                let edit_text = truncate_runes(&err_msg, 2000);
-                if let Err(edit_err) = client
-                    .interaction_response_edit(&interaction, &edit_text)
-                    .await
-                {
-                    tracing::warn!(
-                        guild_id = %conf.guild_id,
-                        template_key = tpl.key,
-                        error = %edit_err,
-                        "interaction_response_edit failed after template apply error; falling back to channel report"
-                    );
-                    self.post_error_report(
-                        &client,
-                        &conf.guild_id,
-                        &format!("Template Apply Failed: {}", tpl.name),
-                        &err_msg,
-                    )
+                self.report_apply_failure(&client, &interaction, &conf, tpl.key, tpl.name, &err)
                     .await;
-                }
             }
         }
     }
 
-    pub async fn apply_template(
+    async fn report_apply_failure(
         &self,
-        client: Arc<dyn DiscordClient>,
+        client: &Arc<dyn DiscordClient>,
+        interaction: &Interaction,
+        conf: &PendingConfirmation,
+        template_key: &str,
+        template_name: &str,
+        err: &str,
+    ) {
+        let err_msg = format!("Template apply aborted: {err}");
+        self.emit_audit(
+            client,
+            ModAuditEntry {
+                guild_id: conf.guild_id.clone(),
+                event_type: "bot_template".to_string(),
+                action: "Template Apply Failed".to_string(),
+                target_id: template_key.to_string(),
+                moderator_id: if conf.user_id.is_empty() {
+                    "system".to_string()
+                } else {
+                    conf.user_id.clone()
+                },
+                reason: template_name.to_string(),
+                details: err_msg.clone(),
+            },
+        )
+        .await;
+
+        let edit_text = truncate_runes(&err_msg, 2000);
+        if let Err(edit_err) = client
+            .interaction_response_edit(interaction, &edit_text)
+            .await
+        {
+            tracing::warn!(
+                guild_id = %conf.guild_id,
+                template_key = template_key,
+                error = %edit_err,
+                "interaction_response_edit failed after template apply error; falling back to channel report"
+            );
+            self.post_error_report(
+                client,
+                &conf.guild_id,
+                &format!("Template Apply Failed: {template_name}"),
+                &err_msg,
+            )
+            .await;
+        }
+    }
+
+    async fn prepare_template_apply(
+        &self,
+        client: &Arc<dyn DiscordClient>,
         guild_id: &str,
-        template_id: TemplateId,
+        safety_label: &str,
         actor_id: &str,
-    ) -> Result<TemplateApplySummary, String> {
+    ) -> Result<(SuppressionGuard, SnapshotRecord), String> {
         if guild_id.is_empty() {
             return Err("Guild ID is required.".to_string());
         }
-        let tpl = build_template(template_id);
 
         let required_perms = Permissions::MANAGE_ROLES | Permissions::MANAGE_CHANNELS;
         if let Err(err) =
@@ -474,26 +651,32 @@ impl TemplateService {
             return Err(err);
         }
 
-        let _guard = self.suppression.try_acquire_restore(guild_id).ok_or_else(|| {
+        let guard = self.suppression.try_acquire_restore(guild_id).ok_or_else(|| {
             "Another snapshot restore or template apply operation is already in progress for this server.".to_string()
         })?;
 
         // Mandatory pre-apply safety snapshot BEFORE wiping anything!
-        let safety_label = format!("pre-template-{}", tpl.key);
         let safety_snap = self
             .snapshot_svc
             .create_snapshot(
                 client.clone(),
                 guild_id,
                 SnapshotPeriod::Manual,
-                &safety_label,
+                safety_label,
                 actor_id,
             )
             .await
             .map_err(|e| format!("Pre-apply safety snapshot failed (no changes made): {e}"))?;
 
-        let mut warnings = Vec::new();
+        Ok((guard, safety_snap))
+    }
 
+    async fn wipe_existing_guild_structure(
+        &self,
+        client: &Arc<dyn DiscordClient>,
+        guild_id: &str,
+        warnings: &mut Vec<String>,
+    ) -> Result<(usize, usize, String, String, i64), String> {
         // Wipe existing channels (non-categories first, then categories) via ApiQueue.
         let mut existing_channels = self
             .queue
@@ -550,6 +733,27 @@ impl TemplateService {
             }
         }
 
+        Ok((channels_deleted, roles_deleted, bot_id, owner_id, bot_top_pos))
+    }
+
+    pub async fn apply_template(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        guild_id: &str,
+        template_id: TemplateId,
+        actor_id: &str,
+    ) -> Result<TemplateApplySummary, String> {
+        let tpl = build_template(template_id);
+        let safety_label = format!("pre-template-{}", tpl.key);
+        let (_guard, safety_snap) = self
+            .prepare_template_apply(&client, guild_id, &safety_label, actor_id)
+            .await?;
+
+        let mut warnings = Vec::new();
+        let (channels_deleted, roles_deleted, bot_id, owner_id, bot_top_pos) = self
+            .wipe_existing_guild_structure(&client, guild_id, &mut warnings)
+            .await?;
+
         // Create template roles bottom-up.
         let mut role_map: HashMap<String, String> = HashMap::new();
         let mut created_roles = Vec::new();
@@ -577,13 +781,7 @@ impl TemplateService {
                 }
             };
             role_map.insert(rspec.name.to_string(), created.id.clone());
-            let desired_pos = (idx as i64) + 1;
-            let clamped_pos = if bot_id != owner_id && bot_top_pos > 1 && desired_pos >= bot_top_pos
-            {
-                bot_top_pos - 1
-            } else {
-                desired_pos
-            };
+            let clamped_pos = clamp_role_position((idx as i64) + 1, &bot_id, &owner_id, bot_top_pos);
             reorder_updates.push(RolePositionUpdate {
                 role_id: created.id.clone(),
                 position: clamped_pos,
@@ -735,6 +933,224 @@ impl TemplateService {
                     actor_id.to_string()
                 },
                 reason: tpl.name.to_string(),
+                details: summary.report_text(),
+            },
+        )
+        .await;
+
+        Ok(summary)
+    }
+
+    /// Applies a parsed Discord template (`discord.new/<code>`) after taking a mandatory
+    /// pre-apply safety snapshot and wiping existing guild channels and removable roles.
+    pub async fn apply_custom_template(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        guild_id: &str,
+        template: &DiscordTemplateData,
+        actor_id: &str,
+    ) -> Result<TemplateApplySummary, String> {
+        let safety_label = format!("pre-custom-template-{}", template.code);
+        let (_guard, safety_snap) = self
+            .prepare_template_apply(&client, guild_id, &safety_label, actor_id)
+            .await?;
+
+        let mut warnings = Vec::new();
+        let (channels_deleted, roles_deleted, bot_id, owner_id, bot_top_pos) = self
+            .wipe_existing_guild_structure(&client, guild_id, &mut warnings)
+            .await?;
+
+        let mut role_id_map: HashMap<String, String> = HashMap::new();
+        if !template.snapshot.guild_id.is_empty() {
+            role_id_map.insert(template.snapshot.guild_id.clone(), guild_id.to_string());
+        }
+        role_id_map.insert("0".to_string(), guild_id.to_string());
+        role_id_map.insert(guild_id.to_string(), guild_id.to_string());
+
+        let mut roles_to_create: Vec<&SnapshotRole> = template
+            .snapshot
+            .roles
+            .iter()
+            .filter(|r| {
+                if is_everyone_or_target_role(r, &template.snapshot.guild_id, guild_id) {
+                    role_id_map.insert(r.id.clone(), guild_id.to_string());
+                    return false;
+                }
+                !r.managed
+            })
+            .collect();
+        roles_to_create.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+
+        let mut created_roles = Vec::new();
+        let mut reorder_updates = Vec::new();
+        for (idx, sr) in roles_to_create.iter().enumerate() {
+            let spec = GuildRoleSpec {
+                name: sr.name.clone(),
+                color: sr.color,
+                hoist: sr.hoist,
+                mentionable: sr.mentionable,
+                permissions: sr.permissions,
+            };
+            let created = match self
+                .queue
+                .run(guild_id, || {
+                    client.guild_role_create(guild_id, spec.clone())
+                })
+                .await
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    warnings.push(format!("Failed to create role {}: {err}", sr.name));
+                    continue;
+                }
+            };
+            role_id_map.insert(sr.id.clone(), created.id.clone());
+            let desired_pos = if sr.position > 0 {
+                sr.position
+            } else {
+                (idx as i64) + 1
+            };
+            reorder_updates.push(RolePositionUpdate {
+                role_id: created.id.clone(),
+                position: clamp_role_position(desired_pos, &bot_id, &owner_id, bot_top_pos),
+            });
+            created_roles.push(created);
+        }
+
+        if !reorder_updates.is_empty() {
+            if let Err(err) = self
+                .queue
+                .run(guild_id, || {
+                    client.guild_roles_reorder(guild_id, &reorder_updates)
+                })
+                .await
+            {
+                warnings.push(format!("Role reorder failed: {err}"));
+            }
+        }
+
+        let mut category_id_map: HashMap<String, String> = HashMap::new();
+        let mut created_channels = Vec::new();
+
+        let mut categories: Vec<&SnapshotChannel> = template
+            .snapshot
+            .channels
+            .iter()
+            .filter(|ch| ch.kind == ChannelType::GuildCategory)
+            .collect();
+        categories.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+
+        for cat in categories {
+            let spec = CreateChannelSpec {
+                name: cat.name.clone(),
+                kind: ChannelType::GuildCategory,
+                parent_id: None,
+                position: Some(cat.position),
+                topic: None,
+                nsfw: None,
+                rate_limit_per_user: None,
+                bitrate: None,
+                user_limit: None,
+                permission_overwrites: remap_overwrites(&cat.permission_overwrites, &role_id_map),
+            };
+            match create_channel_with_fallback(&self.queue, &client, guild_id, spec, &mut warnings)
+                .await
+            {
+                Ok(created) => {
+                    category_id_map.insert(cat.id.clone(), created.id.clone());
+                    created_channels.push(created);
+                }
+                Err(err) => {
+                    warnings.push(format!("Failed to create category {}: {err}", cat.name));
+                }
+            }
+        }
+
+        let mut non_categories: Vec<&SnapshotChannel> = template
+            .snapshot
+            .channels
+            .iter()
+            .filter(|ch| ch.kind != ChannelType::GuildCategory)
+            .collect();
+        non_categories.sort_by(|a, b| a.position.cmp(&b.position).then_with(|| a.id.cmp(&b.id)));
+
+        for ch in non_categories {
+            let mapped_parent = ch
+                .parent_id
+                .as_ref()
+                .and_then(|pid| category_id_map.get(pid).cloned());
+            let spec = CreateChannelSpec {
+                name: ch.name.clone(),
+                kind: ch.kind,
+                parent_id: mapped_parent,
+                position: Some(ch.position),
+                topic: if ch.topic.is_empty() {
+                    None
+                } else {
+                    Some(ch.topic.clone())
+                },
+                nsfw: Some(ch.nsfw),
+                rate_limit_per_user: if ch.rate_limit_per_user > 0 {
+                    Some(ch.rate_limit_per_user)
+                } else {
+                    None
+                },
+                bitrate: if ch.bitrate > 0 {
+                    Some(ch.bitrate)
+                } else if matches!(
+                    ch.kind,
+                    ChannelType::GuildVoice | ChannelType::GuildStageVoice
+                ) {
+                    Some(self.template_voice_bitrate)
+                } else {
+                    None
+                },
+                user_limit: if ch.user_limit > 0 {
+                    Some(ch.user_limit)
+                } else {
+                    None
+                },
+                permission_overwrites: remap_overwrites(&ch.permission_overwrites, &role_id_map),
+            };
+            match create_channel_with_fallback(&self.queue, &client, guild_id, spec, &mut warnings)
+                .await
+            {
+                Ok(created) => created_channels.push(created),
+                Err(err) => {
+                    warnings.push(format!("Failed to create channel #{}: {err}", ch.name));
+                }
+            }
+        }
+
+        let template_key = format!("custom:{}", template.code);
+        let template_name = custom_template_display_name(template);
+
+        let summary = TemplateApplySummary {
+            template_key: template_key.clone(),
+            template_name: template_name.clone(),
+            safety_snapshot_id: safety_snap.id,
+            roles_deleted,
+            roles_created: created_roles.len(),
+            channels_deleted,
+            channels_created: created_channels.len(),
+            created_roles,
+            created_channels,
+            warnings,
+        };
+
+        self.emit_audit(
+            &client,
+            ModAuditEntry {
+                guild_id: guild_id.to_string(),
+                event_type: "bot_template".to_string(),
+                action: "Custom Template Applied".to_string(),
+                target_id: template_key,
+                moderator_id: if actor_id.is_empty() {
+                    "system".to_string()
+                } else {
+                    actor_id.to_string()
+                },
+                reason: template_name,
                 details: summary.report_text(),
             },
         )
@@ -1047,6 +1463,33 @@ impl TemplateService {
     }
 }
 
+fn is_everyone_or_target_role(
+    role: &SnapshotRole,
+    source_everyone_id: &str,
+    target_guild_id: &str,
+) -> bool {
+    role.name == "@everyone"
+        || role.id == "0"
+        || (!source_everyone_id.is_empty() && role.id == source_everyone_id)
+        || role.id == target_guild_id
+}
+
+fn custom_template_display_name(template: &DiscordTemplateData) -> String {
+    if template.name.trim().is_empty() {
+        format!("Custom Template ({})", template.code)
+    } else {
+        template.name.clone()
+    }
+}
+
+fn clamp_role_position(desired_pos: i64, bot_id: &str, owner_id: &str, bot_top_pos: i64) -> i64 {
+    if bot_id != owner_id && bot_top_pos > 1 && desired_pos >= bot_top_pos {
+        bot_top_pos - 1
+    } else {
+        desired_pos
+    }
+}
+
 fn resolve_template_overwrites(
     specs: &[TemplateOverwriteSpec],
     guild_id: &str,
@@ -1123,6 +1566,22 @@ fn template_command_def() -> CommandDef {
                     description: "Template to apply".to_string(),
                     required: true,
                     choices,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            CommandOptionDef {
+                kind: CommandOptionType::SubCommand,
+                name: "custom".to_string(),
+                description:
+                    "Apply a custom Discord template from a link or code (takes safety snapshot first)"
+                        .to_string(),
+                options: vec![CommandOptionDef {
+                    kind: CommandOptionType::String,
+                    name: "link".to_string(),
+                    description: "Discord template link (e.g. https://discord.new/...) or code"
+                        .to_string(),
+                    required: true,
                     ..Default::default()
                 }],
                 ..Default::default()
