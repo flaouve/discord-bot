@@ -166,7 +166,7 @@ pub fn build_app_with_config(
 
     let api_queue = Arc::new(ApiQueue::default());
     let suppression = Arc::new(ActiveOperationGuard::new());
-    let confirmations = Arc::new(ConfirmationService::new(confirmations_repo));
+    let confirmations = Arc::new(ConfirmationService::new(confirmations_repo).with_guilds(guilds.clone()));
 
     let log_svc = Arc::new(LoggingService::new(
         logs.clone(),
@@ -302,12 +302,15 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         cfg.discord.api_max_backoff,
     ));
     let suppression = Arc::new(ActiveOperationGuard::new());
-    let confirmations = Arc::new(ConfirmationService::with_config(
-        confirmations_repo,
-        Arc::new(Utc::now),
-        cfg.discord.confirmation_ttl,
-        cfg.discord.default_embed_color,
-    ));
+    let confirmations = Arc::new(
+        ConfirmationService::with_config(
+            confirmations_repo,
+            Arc::new(Utc::now),
+            cfg.discord.confirmation_ttl,
+            cfg.discord.default_embed_color,
+        )
+        .with_guilds(guilds.clone()),
+    );
 
     let log_svc = Arc::new(LoggingService::with_runtime_config(
         logs.clone(),

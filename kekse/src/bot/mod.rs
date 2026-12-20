@@ -15,7 +15,10 @@ use async_trait::async_trait;
 pub use audit::{ModAuditEntry, ModAuditLogger};
 pub use client::{DiscordClient, DiscordError, DEFAULT_RETRY_AFTER_MS};
 pub use confirmation::{ConfirmationService, CANCEL_PREFIX, CONFIRMATION_TTL_SECS, CONFIRM_PREFIX};
-pub use embed::{apply_guild_theme, parse_hex_color, truncate_runes, DEFAULT_EMBED_COLOR};
+pub use embed::{
+    append_footer_note, apply_guild_theme, channel_status, parse_hex_color, role_status,
+    sanitize_embed_bounds, status_badge, truncate_runes, DEFAULT_EMBED_COLOR,
+};
 pub use permissions::{
     check_bot_guild_permissions, check_bot_hierarchy_over_member, check_bot_hierarchy_over_role,
     check_interaction_member_or_client_perm, check_invoker_admin_or_owner, defer_ephemeral,

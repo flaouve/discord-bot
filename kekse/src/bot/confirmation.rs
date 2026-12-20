@@ -7,14 +7,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 
-use crate::store::{ConfirmationRepo, PendingConfirmation};
+use crate::store::{ConfirmationRepo, GuildRepo, PendingConfirmation};
 
 use super::client::DiscordClient;
-use super::embed::DEFAULT_EMBED_COLOR;
+use super::embed::{
+    append_footer_note, apply_guild_theme, sanitize_embed_bounds, DEFAULT_EMBED_COLOR,
+};
 use super::permissions::{check_invoker_admin_or_owner, invoker_id};
 use super::router::{reply_ephemeral, BoxFuture, Router};
 use super::types::{
-    ActionRow, ButtonStyle, Component, Embed, EmbedFooter, Interaction, InteractionResponse,
+    ActionRow, ButtonStyle, Component, Embed, Interaction, InteractionResponse,
     InteractionResponseData, InteractionResponseType, EPHEMERAL_FLAG,
 };
 
@@ -31,6 +33,7 @@ pub type ConfirmationActionHandler = Arc<
 
 pub struct ConfirmationService {
     repo: Arc<ConfirmationRepo>,
+    guilds: Option<Arc<GuildRepo>>,
     clock: ConfirmationClock,
     ttl_secs: i64,
     default_embed_color: u32,
@@ -78,6 +81,7 @@ impl ConfirmationService {
             .max(1);
         Self {
             repo,
+            guilds: None,
             clock,
             ttl_secs,
             default_embed_color,
@@ -85,6 +89,11 @@ impl ConfirmationService {
             seq: AtomicU64::new(1),
             handlers: RwLock::new(HashMap::new()),
         }
+    }
+
+    pub fn with_guilds(mut self, guilds: Arc<GuildRepo>) -> Self {
+        self.guilds = Some(guilds);
+        self
     }
 
     pub fn register_action<F>(&self, action_kind: &str, handler: F)
@@ -155,22 +164,38 @@ impl ConfirmationService {
             .map_err(|e| format!("Failed to create confirmation token: {e}"))?;
         let _ = self.repo.purge_expired(now_ms).await;
 
+        let mut embed = Embed {
+            title: title.to_string(),
+            description: description.to_string(),
+            ..Default::default()
+        };
+        if let Some(guilds) = &self.guilds {
+            if let Ok(settings) = guilds.get(guild_id).await {
+                apply_guild_theme(
+                    &mut embed,
+                    &settings.embed_color,
+                    &settings.embed_footer,
+                    self.default_embed_color,
+                );
+            } else {
+                embed.color = Some(self.default_embed_color);
+            }
+        } else {
+            embed.color = Some(self.default_embed_color);
+        }
+        append_footer_note(
+            &mut embed,
+            &format!(
+                "Confirmation expires in {} seconds. Only the invoking administrator can confirm.",
+                self.ttl_secs
+            ),
+        );
+        sanitize_embed_bounds(&mut embed);
+
         let resp = InteractionResponse {
             kind: InteractionResponseType::ChannelMessageWithSource,
             data: Some(InteractionResponseData {
-                embeds: vec![Embed {
-                    title: title.to_string(),
-                    description: description.to_string(),
-                    color: Some(self.default_embed_color),
-                    footer: Some(EmbedFooter {
-                        text: format!(
-                            "Confirmation expires in {} seconds. Only the invoking administrator can confirm.",
-                            self.ttl_secs
-                        ),
-                        icon_url: String::new(),
-                    }),
-                    ..Default::default()
-                }],
+                embeds: vec![embed],
                 components: vec![ActionRow {
                     components: vec![
                         Component::Button {
@@ -286,11 +311,32 @@ impl ConfirmationService {
             return;
         }
 
+        let mut embed = Embed {
+            title: "Action Cancelled".to_string(),
+            description: "⚪ Action cancelled. No changes were made.".to_string(),
+            ..Default::default()
+        };
+        if let Some(guilds) = &self.guilds {
+            if let Ok(settings) = guilds.get(&interaction.guild_id).await {
+                apply_guild_theme(
+                    &mut embed,
+                    &settings.embed_color,
+                    &settings.embed_footer,
+                    self.default_embed_color,
+                );
+            } else {
+                embed.color = Some(self.default_embed_color);
+            }
+        } else {
+            embed.color = Some(self.default_embed_color);
+        }
+        sanitize_embed_bounds(&mut embed);
+
         let resp = InteractionResponse {
             kind: InteractionResponseType::UpdateMessage,
             data: Some(InteractionResponseData {
-                content: "Action cancelled.".to_string(),
-                embeds: Vec::new(),
+                content: String::new(),
+                embeds: vec![embed],
                 components: Vec::new(),
                 flags: EPHEMERAL_FLAG,
                 ..Default::default()
@@ -644,5 +690,319 @@ mod tests {
         let embed = &resp1.data.unwrap().embeds[0];
         assert_eq!(embed.color, Some(0x112233));
         assert!(embed.footer.as_ref().unwrap().text.contains("45 seconds"));
+    }
+
+    struct CaptureClient {
+        responses: std::sync::Mutex<Vec<InteractionResponse>>,
+    }
+
+    impl CaptureClient {
+        fn new() -> Self {
+            Self {
+                responses: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl DiscordClient for CaptureClient {
+        fn bot_user_id(&self) -> String {
+            "bot-1".to_string()
+        }
+        fn guild_name(&self, _: &str) -> String {
+            String::new()
+        }
+        fn channel_name(&self, _: &str) -> String {
+            String::new()
+        }
+        fn role_name(&self, _: &str, _: &str) -> String {
+            String::new()
+        }
+        async fn interaction_respond(
+            &self,
+            _: &Interaction,
+            resp: InteractionResponse,
+        ) -> Result<(), DiscordError> {
+            self.responses.lock().unwrap().push(resp);
+            Ok(())
+        }
+        async fn interaction_response_edit(
+            &self,
+            _: &Interaction,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn followup_message_create(
+            &self,
+            _: &Interaction,
+            _: bool,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_message_send(&self, _: &str, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_message_send_embed(&self, _: &str, _: Embed) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_message_send_complex(
+            &self,
+            _: &str,
+            _: MessageSend,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_ban_create_with_reason(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: u8,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_ban_delete(&self, _: &str, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_member_delete_with_reason(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_member_timeout(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<DateTime<Utc>>,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_member_role_add(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_member_role_remove(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn member_has_role(&self, _: &str, _: &str, _: &str) -> Result<bool, DiscordError> {
+            Ok(false)
+        }
+        async fn guild_member_nickname(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_owner_id(&self, _: &str) -> Result<String, DiscordError> {
+            Ok("owner-1".to_string())
+        }
+        async fn member_highest_role_position(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<(i64, bool), DiscordError> {
+            Ok((1, false))
+        }
+        async fn guild_member_permissions(
+            &self,
+            _: &str,
+            user_id: &str,
+        ) -> Result<u64, DiscordError> {
+            if user_id == "admin-1" {
+                Ok(Permissions::ADMINISTRATOR)
+            } else {
+                Ok(Permissions::SEND_MESSAGES)
+            }
+        }
+        async fn role_info(&self, _: &str, _: &str) -> Result<RoleInfo, DiscordError> {
+            Ok(RoleInfo::default())
+        }
+        async fn channel_guild_id(&self, _: &str) -> Result<String, DiscordError> {
+            Ok("g1".to_string())
+        }
+        async fn user_channel_permissions(&self, _: &str, _: &str) -> Result<u64, DiscordError> {
+            Ok(0)
+        }
+        async fn message_delete(&self, _: &str, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn messages_bulk_delete(&self, _: &str, _: &[String]) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_messages_list(
+            &self,
+            _: &str,
+            _: u16,
+        ) -> Result<Vec<ChannelMessageInfo>, DiscordError> {
+            Ok(Vec::new())
+        }
+        async fn channel_message_send_with_attachment(
+            &self,
+            _: &str,
+            _: MessageSend,
+            _: &str,
+            _: Vec<u8>,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_channels_list(&self, _: &str) -> Result<Vec<ChannelInfo>, DiscordError> {
+            Ok(Vec::new())
+        }
+        async fn guild_channel_create(
+            &self,
+            _: &str,
+            _: CreateChannelSpec,
+        ) -> Result<ChannelInfo, DiscordError> {
+            Ok(ChannelInfo::default())
+        }
+        async fn guild_channel_delete(&self, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_permission_overwrite_set(
+            &self,
+            _: &str,
+            _: PermissionOverwriteData,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn channel_permission_overwrite_delete(
+            &self,
+            _: &str,
+            _: &str,
+            _: u8,
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_roles_list(&self, _: &str) -> Result<Vec<GuildRoleDetails>, DiscordError> {
+            Ok(Vec::new())
+        }
+        async fn guild_role_create(
+            &self,
+            _: &str,
+            _: GuildRoleSpec,
+        ) -> Result<GuildRoleDetails, DiscordError> {
+            Ok(GuildRoleDetails::default())
+        }
+        async fn guild_role_edit(
+            &self,
+            _: &str,
+            _: &str,
+            _: GuildRoleSpec,
+        ) -> Result<GuildRoleDetails, DiscordError> {
+            Ok(GuildRoleDetails::default())
+        }
+        async fn guild_roles_reorder(
+            &self,
+            _: &str,
+            _: &[RolePositionUpdate],
+        ) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_role_delete(&self, _: &str, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_member_roles_list(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<Vec<String>, DiscordError> {
+            Ok(Vec::new())
+        }
+        async fn channel_webhooks_list(&self, _: &str) -> Result<Vec<WebhookInfo>, DiscordError> {
+            Ok(Vec::new())
+        }
+        async fn webhook_delete(&self, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn guild_audit_logs_list(
+            &self,
+            _: &str,
+            _: Option<u8>,
+            _: u8,
+        ) -> Result<Vec<AuditLogEntryInfo>, DiscordError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn confirmation_prompt_and_cancel_apply_guild_theme() {
+        use crate::bot::types::{InteractionData, InteractionType, Member, MessageComponentData, User};
+        use crate::store::GuildRepo;
+
+        let db = SqliteDb::open(":memory:").unwrap();
+        db.migrate().unwrap();
+        let guilds = Arc::new(GuildRepo::new(db.clone()));
+        let mut settings = guilds.get("g1").await.unwrap();
+        settings.embed_color = "#FF8800".to_string();
+        settings.embed_footer = "Kekse Guard".to_string();
+        guilds.upsert(settings).await.unwrap();
+
+        let repo = Arc::new(ConfirmationRepo::new(db));
+        let svc = ConfirmationService::new(repo).with_guilds(guilds);
+
+        let (tok, resp) = svc
+            .create_prompt("g1", "admin-1", "restore", "{}", "Confirm Restore", "Details")
+            .await
+            .unwrap();
+        let embed = &resp.data.unwrap().embeds[0];
+        assert_eq!(embed.color, Some(0xFF8800));
+        let footer = embed.footer.as_ref().unwrap().text.as_str();
+        assert!(footer.contains("Kekse Guard"));
+        assert!(footer.contains("seconds"));
+
+        let client = Arc::new(CaptureClient::new());
+        let interaction = Interaction {
+            id: "i1".to_string(),
+            token: "t1".to_string(),
+            kind: InteractionType::MessageComponent,
+            guild_id: "g1".to_string(),
+            channel_id: "c1".to_string(),
+            member: Some(Member {
+                user: Some(User {
+                    id: "admin-1".to_string(),
+                    username: "admin".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            data: InteractionData::MessageComponent(MessageComponentData {
+                custom_id: format!("{CANCEL_PREFIX}{tok}"),
+                component_type: 2,
+                values: Vec::new(),
+            }),
+            ..Default::default()
+        };
+
+        svc.handle_cancel_interaction(client.clone(), interaction)
+            .await;
+
+        let responses = client.responses.lock().unwrap();
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].kind, InteractionResponseType::UpdateMessage);
+        let data = responses[0].data.as_ref().unwrap();
+        assert!(data.content.is_empty());
+        assert!(data.components.is_empty());
+        assert_eq!(data.flags, EPHEMERAL_FLAG);
+        assert_eq!(data.embeds.len(), 1);
+        assert_eq!(data.embeds[0].title, "Action Cancelled");
+        assert!(data.embeds[0].description.contains("Action cancelled"));
+        assert_eq!(data.embeds[0].color, Some(0xFF8800));
+        assert_eq!(data.embeds[0].footer.as_ref().unwrap().text, "Kekse Guard");
     }
 }
