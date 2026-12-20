@@ -6,6 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use tracing::{error, warn};
 
 mod panel;
+mod transcript;
 
 use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
