@@ -165,6 +165,23 @@ impl BypassService {
 
         let actor_id = invoker_id(&interaction);
         let Some((sub_name, sub_opts)) = data.subcommand() else {
+            if !self
+                .has_scope_permission(
+                    client.as_ref(),
+                    &interaction,
+                    &actor_id,
+                    Permissions::MANAGE_GUILD,
+                )
+                .await
+            {
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    "You need Manage Server permission to manage bypass entries.",
+                )
+                .await;
+                return;
+            }
             self.open_bypass_panel(client.as_ref(), &interaction, None, false, "")
                 .await;
             return;

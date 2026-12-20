@@ -1179,3 +1179,29 @@ async fn bypass_interactive_manager_toggles_and_enforces_scope_permissions() {
         .iter()
         .any(|x| x == "bypass_ui:toggle_role:anti_nuke"));
 }
+
+#[tokio::test]
+async fn bare_bypass_command_rejects_user_without_manage_guild() {
+    let app = setup_app().await;
+    let client = setup_client();
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                USER_ID,
+                Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+                "bypass",
+                vec![],
+            ),
+        )
+        .await;
+
+    let resp = last_resp(&client);
+    let data = resp.data.expect("expected ephemeral rejection data");
+    assert!(data.embeds.is_empty(), "unauthorized user must not see panel");
+    assert_eq!(
+        data.content,
+        "You need Manage Server permission to manage bypass entries."
+    );
+}

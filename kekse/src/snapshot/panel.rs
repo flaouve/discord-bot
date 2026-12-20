@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
-    apply_guild_theme, check_invoker_admin_or_owner, invoker_id, reply_ephemeral, truncate_runes,
-    ActionRow, ButtonStyle, Component, DiscordClient, Embed, EmbedField, Interaction,
-    InteractionResponse, InteractionResponseData, InteractionResponseType, ModalInputValue,
-    SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
+    apply_guild_theme, check_invoker_admin_or_owner, defer_ephemeral, invoker_id, reply_ephemeral,
+    reply_or_edit, truncate_runes, ActionRow, ButtonStyle, Component, DiscordClient, Embed,
+    EmbedField, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    ModalInputValue, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::store::{SnapshotPeriod, SnapshotQuota, SnapshotSummary};
 
@@ -100,18 +100,21 @@ impl SnapshotService {
         embed_footer: &str,
         notice: &str,
     ) -> Embed {
-        let status_dot = if list.is_empty() { "⚪" } else { "🟢" };
+        let status_value = if list.is_empty() {
+            "⚪ No snapshots saved yet".to_string()
+        } else {
+            format!("🟢 **{}** snapshot(s) stored", list.len())
+        };
         let mut desc = String::new();
         if !notice.trim().is_empty() {
             desc.push_str(&format!("> {}\n\n", notice.trim()));
         }
 
         if list.is_empty() {
-            desc.push_str(&format!(
-                "{status_dot} **0** snapshots stored.\nNo snapshots saved yet. Click **Create Snapshot** or use `/snapshot create` to create one."
-            ));
+            desc.push_str(
+                "No snapshots saved yet. Click **Create Snapshot** or use `/snapshot create` to create one.",
+            );
         } else {
-            desc.push_str(&format!("{status_dot} **{}** snapshot(s) stored:\n", list.len()));
             let mut lines = Vec::new();
             for s in list.iter().take(self.list_display_limit) {
                 let ts_secs = s.created_at_ms / 1000;
@@ -139,19 +142,26 @@ impl SnapshotService {
         let mut embed = Embed {
             title: format!("Server Snapshots ({}/{})", list.len(), global_limit),
             description: truncate_runes(&desc, 4000),
-            fields: vec![EmbedField {
-                name: "Configured Quotas".to_string(),
-                value: format!(
-                    "Hourly: **{}** | Daily: **{}** | Weekly: **{}** | Yearly: **{}** (allocated: {}/{})",
-                    quotas.hourly_quota,
-                    quotas.daily_quota,
-                    quotas.weekly_quota,
-                    quotas.yearly_quota,
-                    allocated,
-                    global_limit
-                ),
-                inline: false,
-            }],
+            fields: vec![
+                EmbedField {
+                    name: "Status".to_string(),
+                    value: status_value,
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Configured Quotas".to_string(),
+                    value: format!(
+                        "Hourly: **{}** | Daily: **{}** | Weekly: **{}** | Yearly: **{}** (allocated: {}/{})",
+                        quotas.hourly_quota,
+                        quotas.daily_quota,
+                        quotas.weekly_quota,
+                        quotas.yearly_quota,
+                        allocated,
+                        global_limit
+                    ),
+                    inline: false,
+                },
+            ],
             ..Default::default()
         };
         apply_guild_theme(&mut embed, embed_color, embed_footer, self.default_embed_color);
@@ -369,6 +379,7 @@ impl SnapshotService {
 
         match action {
             "create" => {
+                let deferred = defer_ephemeral(&client, &interaction).await;
                 let raw_label = fields.get("label").map(|s| s.trim()).unwrap_or("");
                 let effective_label = if raw_label.is_empty() {
                     "manual"
@@ -386,16 +397,14 @@ impl SnapshotService {
                     .await
                 {
                     Ok(rec) => {
-                        let notice = format!(
-                            "Snapshot **#{}** created (`{}`): {} role(s), {} channel(s).",
+                        let msg = format!(
+                            "🟢 Snapshot **#{}** created (`{}`): {} role(s), {} channel(s). Click **Refresh** on the panel to view it.",
                             rec.id, rec.label, rec.role_count, rec.channel_count
                         );
-                        self.open_panel(client.as_ref(), &interaction, true, &notice)
-                            .await;
+                        reply_or_edit(&client, &interaction, deferred, &msg).await;
                     }
                     Err(err) => {
-                        self.open_panel(client.as_ref(), &interaction, true, &err)
-                            .await;
+                        reply_or_edit(&client, &interaction, deferred, &err).await;
                     }
                 }
             }

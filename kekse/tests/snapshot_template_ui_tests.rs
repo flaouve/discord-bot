@@ -310,7 +310,11 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
         "Custom Snapshot Footer"
     );
     assert!(data.embeds[0].title.starts_with("Server Snapshots (0/"));
-    assert!(data.embeds[0].description.contains("⚪"));
+    assert!(data.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Status" && f.value.contains("⚪")));
+    assert!(!data.embeds[0].description.contains("⚪"));
     assert!(find_select(&data.components, "snap_ui:restore_select").is_none());
 
     let btns = collect_buttons(&data.components);
@@ -355,13 +359,34 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
         )
         .await;
     let after_create = last_response(&client);
-    assert_eq!(after_create.kind, InteractionResponseType::UpdateMessage);
-    let after_create_data = after_create.data.unwrap();
+    assert_eq!(
+        after_create.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    let edit = client.edits().pop().expect("expected edited reply after defer");
+    assert!(edit.content.contains("🟢"));
+    assert!(edit.content.contains("Pre-Event"));
+    assert!(edit.content.contains("Refresh"));
+
+    // Refresh panel to confirm the created snapshot appears with Status field
+    app.router
+        .handle_interaction(
+            c_dyn.clone(),
+            btn(ADMIN_ID, Permissions::ADMINISTRATOR, "snap_ui:refresh"),
+        )
+        .await;
+    let after_refresh = last_response(&client);
+    assert_eq!(after_refresh.kind, InteractionResponseType::UpdateMessage);
+    let after_create_data = after_refresh.data.unwrap();
     assert_discord_bounds(&after_create_data, false);
     assert!(after_create_data.embeds[0].title.starts_with("Server Snapshots (1/"));
-    assert!(after_create_data.embeds[0].description.contains("🟢"));
+    assert!(after_create_data.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Status" && f.value.contains("🟢")));
     assert!(after_create_data.embeds[0].description.contains("> "));
     assert!(after_create_data.embeds[0].description.contains("Pre-Event"));
+    assert!(!after_create_data.embeds[0].description.contains("🟢"));
     let (kind, opts) = find_select(&after_create_data.components, "snap_ui:restore_select")
         .expect("restore_select should appear once snapshot exists");
     assert_eq!(kind, SelectMenuKind::String);
