@@ -825,6 +825,14 @@ impl SetupService {
             });
         }
 
+        if self.features().is_some() {
+            fields.push(EmbedField {
+                name: "Protection & Management".to_string(),
+                value: "Security Filters, Anti-Nuke, Bypass, Escalation, Support Tickets, Snapshots, and Server Templates are ready to configure inside `/settings`.".to_string(),
+                inline: false,
+            });
+        }
+
         let embed = Embed {
             title: format!("{} Setup Complete", self.bot_name),
             description: "Your server configuration has been saved. You can adjust any setting at any time using `/settings`.".to_string(),
@@ -832,14 +840,32 @@ impl SetupService {
             ..Default::default()
         };
 
-        let components = vec![ActionRow {
-            components: vec![Component::Button {
-                label: "Open /settings".to_string(),
-                style: ButtonStyle::Primary,
-                custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
+        let mut finish_buttons = vec![Component::Button {
+            label: "Open /settings".to_string(),
+            style: ButtonStyle::Primary,
+            custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
+            disabled: false,
+            url: None,
+        }];
+        if self.features().is_some() {
+            finish_buttons.push(Component::Button {
+                label: "Security Panel".to_string(),
+                style: ButtonStyle::Secondary,
+                custom_id: format!("{SETTINGS_UI_PREFIX}nav:security"),
                 disabled: false,
                 url: None,
-            }],
+            });
+            finish_buttons.push(Component::Button {
+                label: "Server Templates".to_string(),
+                style: ButtonStyle::Secondary,
+                custom_id: format!("{SETTINGS_UI_PREFIX}nav:templates"),
+                disabled: false,
+                url: None,
+            });
+        }
+
+        let components = vec![ActionRow {
+            components: finish_buttons,
         }];
 
         (embed, components)
