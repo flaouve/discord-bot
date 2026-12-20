@@ -1287,19 +1287,19 @@ impl TicketService {
             .ok()
             .flatten();
 
-        let is_opener = !caller_id.is_empty() && caller_id == ticket.opener_id;
+        let has_manage_channels =
+            has_permission(interaction.member.as_ref(), Permissions::MANAGE_CHANNELS);
         let is_staff = self
             .is_ticket_staff_or_mod(&client, &interaction, category.as_ref(), &caller_id)
             .await;
 
-        if !is_opener && !is_staff {
-            reply_or_edit(
-                &client,
-                &interaction,
-                deferred,
-                "Only the ticket opener, ticket staff, or moderators with Manage Channels can close this ticket.",
-            )
-            .await;
+        if !can_close_ticket(&ticket, &caller_id, is_staff, has_manage_channels) {
+            let msg = if ticket.claimed_by.is_empty() {
+                "Only ticket staff or members with Manage Channels can close this ticket."
+            } else {
+                "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+            };
+            reply_or_edit(&client, &interaction, deferred, msg).await;
             return;
         }
 
@@ -1530,6 +1530,27 @@ impl TicketService {
             audit.log_bot_action(client, entry).await;
         }
     }
+}
+
+/// Returns whether `caller_id` is authorized to close `ticket`.
+///
+/// Claimed tickets can only be closed by the claiming staff member or a member
+/// with `MANAGE_CHANNELS`. Unclaimed tickets can be closed by category staff
+/// (`is_staff_or_mod`) or a member with `MANAGE_CHANNELS`. The ticket opener
+/// has no implicit close permission.
+fn can_close_ticket(
+    ticket: &TicketRecord,
+    caller_id: &str,
+    is_staff_or_mod: bool,
+    has_manage_channels: bool,
+) -> bool {
+    if has_manage_channels {
+        return true;
+    }
+    if !ticket.claimed_by.is_empty() {
+        return !caller_id.is_empty() && caller_id == ticket.claimed_by;
+    }
+    is_staff_or_mod
 }
 
 pub fn parse_questions(raw: &str) -> Vec<String> {
@@ -2170,6 +2191,65 @@ mod tests {
         let idx2 = t.find("Second message").unwrap();
         assert!(idx1 < idx2);
         assert!(t.contains("Crash on launch"));
+    }
+
+    fn sample_ticket_for_close(claimed_by: &str) -> TicketRecord {
+        TicketRecord {
+            id: 1,
+            guild_id: "g1".to_string(),
+            ticket_number: 1,
+            category_id: 1,
+            channel_id: "ch-1".to_string(),
+            opener_id: "opener-1".to_string(),
+            status: "open".to_string(),
+            form_answers: vec![],
+            claimed_by: claimed_by.to_string(),
+            closed_by: String::new(),
+            transcript: String::new(),
+            created_at_ms: 1000,
+            closed_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn can_close_opener_cannot_close_unclaimed_ticket() {
+        let ticket = sample_ticket_for_close("");
+        assert!(!can_close_ticket(&ticket, "opener-1", false, false));
+    }
+
+    #[test]
+    fn can_close_opener_cannot_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(!can_close_ticket(&ticket, "opener-1", false, false));
+    }
+
+    #[test]
+    fn can_close_staff_can_close_unclaimed_ticket() {
+        let ticket = sample_ticket_for_close("");
+        assert!(can_close_ticket(&ticket, "staff-1", true, false));
+    }
+
+    #[test]
+    fn can_close_other_staff_cannot_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(!can_close_ticket(&ticket, "other-staff", true, false));
+    }
+
+    #[test]
+    fn can_close_claimer_can_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(can_close_ticket(&ticket, "claimer-1", false, false));
+        assert!(can_close_ticket(&ticket, "claimer-1", true, false));
+    }
+
+    #[test]
+    fn can_close_manage_channels_can_close_claimed_and_unclaimed() {
+        let unclaimed = sample_ticket_for_close("");
+        let claimed = sample_ticket_for_close("claimer-1");
+        assert!(can_close_ticket(&unclaimed, "mod-1", true, true));
+        assert!(can_close_ticket(&unclaimed, "mod-1", false, true));
+        assert!(can_close_ticket(&claimed, "mod-1", true, true));
+        assert!(can_close_ticket(&claimed, "mod-1", false, true));
     }
 
     mod m5_tests {
@@ -2902,6 +2982,7 @@ mod tests {
                 );
             }
             clock_ms.store(1_700_000_200_000, Ordering::SeqCst);
+            // Opener cannot close without staff role or MANAGE_CHANNELS
             svc.handle_ticket_cmd(
                 client.clone(),
                 slash_cmd(
@@ -2909,6 +2990,28 @@ mod tests {
                     &rec.channel_id,
                     "u1",
                     Permissions::VIEW_CHANNEL,
+                    "close",
+                    vec![],
+                ),
+            )
+            .await;
+            assert_eq!(
+                tickets
+                    .get_ticket_by_id("g1", rec.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                "open"
+            );
+
+            svc.handle_ticket_cmd(
+                client.clone(),
+                slash_cmd(
+                    "g1",
+                    &rec.channel_id,
+                    "mod-1",
+                    Permissions::MANAGE_CHANNELS,
                     "close",
                     vec![],
                 ),
@@ -2947,8 +3050,8 @@ mod tests {
                 slash_cmd(
                     "g1",
                     &rec2.channel_id,
-                    "u2",
-                    Permissions::VIEW_CHANNEL,
+                    "mod-1",
+                    Permissions::MANAGE_CHANNELS,
                     "close",
                     vec![],
                 ),

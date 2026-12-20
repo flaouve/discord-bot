@@ -30,6 +30,7 @@ const MOD_ID: &str = "100000000000000024";
 const STAFF_ID: &str = "100000000000000025";
 const USER_ID: &str = "100000000000000026";
 const OTHER_USER_ID: &str = "100000000000000027";
+const OTHER_STAFF_ID: &str = "100000000000000028";
 
 const CH_GENERAL: &str = "200000000000000020";
 const CH_MODLOG: &str = "200000000000000021";
@@ -81,6 +82,10 @@ fn setup_client() -> Arc<FakeClient> {
             Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
         );
         st.member_permissions.insert(
+            (GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()),
+            Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
+        );
+        st.member_permissions.insert(
             (GUILD_ID.to_string(), USER_ID.to_string()),
             Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
         );
@@ -91,6 +96,10 @@ fn setup_client() -> Arc<FakeClient> {
 
         st.member_roles
             .entry((GUILD_ID.to_string(), STAFF_ID.to_string()))
+            .or_default()
+            .insert(ROLE_STAFF.to_string());
+        st.member_roles
+            .entry((GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()))
             .or_default()
             .insert(ROLE_STAFF.to_string());
 
@@ -966,7 +975,7 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         .await;
     assert!(last_reply_text(&client).contains("claimed ticket **#1**"));
 
-    // Non-opener non-staff CANNOT close ticket
+    // Non-opener non-staff CANNOT close claimed ticket
     app.router
         .handle_interaction(
             client.clone(),
@@ -980,7 +989,45 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
             ),
         )
         .await;
-    assert!(last_reply_text(&client).contains("Only the ticket opener"));
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
+
+    // Opener CANNOT close claimed ticket
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                USER_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
+
+    // Non-claimer staff CANNOT close claimed ticket (without Manage Channels)
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                OTHER_STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
 
     // Populate messages newest-first in FakeClient; close must reverse to chronological oldest-first
     let t_old = Utc.with_ymd_and_hms(2026, 12, 16, 10, 0, 0).unwrap();
@@ -1012,14 +1059,14 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         );
     }
 
-    // Opener closes ticket -> transcript uploaded to CH_TICKET_LOG, channel deleted, bot_ticket routed to CH_SECLOG
+    // Claiming staff closes ticket -> transcript uploaded to CH_TICKET_LOG, channel deleted, bot_ticket routed to CH_SECLOG
     app.router
         .handle_interaction(
             client.clone(),
             slash(
-                USER_ID,
+                STAFF_ID,
                 Permissions::VIEW_CHANNEL,
-                vec![],
+                vec![ROLE_STAFF],
                 &t1_ch,
                 "ticket",
                 vec![subcmd("close", vec![opt_str("reason", "Resolved")])],
@@ -1078,6 +1125,7 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         .await
         .unwrap();
 
+    // Opener CANNOT close unclaimed ticket
     app.router
         .handle_interaction(
             client.clone(),
@@ -1091,6 +1139,205 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
             ),
         )
         .await;
+    assert!(last_reply_text(&client)
+        .contains("Only ticket staff or members with Manage Channels can close this ticket."));
+    assert!(!client.deleted_channels().contains(&t2_ch));
+
+    // Staff member closes unclaimed ticket -> saved to DB only
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
     assert!(last_reply_text(&client).contains("saved to DB only"));
     assert!(client.deleted_channels().contains(&t2_ch));
+}
+
+#[tokio::test]
+async fn ticket_close_authorization_rules() {
+    let db = open_memory_db();
+    let app: WiredApp = build_app(db, "Kekse");
+    let client = setup_client();
+
+    app.tickets_repo
+        .upsert_category(
+            kekse_bot::store::NewTicketCategory {
+                guild_id: GUILD_ID.to_string(),
+                slug: "support".to_string(),
+                name: "Support".to_string(),
+                description: "General support".to_string(),
+                staff_role_ids: vec![ROLE_STAFF.to_string()],
+                log_channel_id: CH_TICKET_LOG.to_string(),
+                parent_category_id: CH_TICKET_CAT.to_string(),
+                questions: vec![],
+                enabled: true,
+            },
+            Utc::now().timestamp_millis(),
+        )
+        .await
+        .unwrap();
+
+    let open_ticket = |id: &str| {
+        let router = app.router.clone();
+        let client = client.clone();
+        let id = id.to_string();
+        async move {
+            router
+                .handle_interaction(
+                    client.clone(),
+                    Interaction {
+                        id,
+                        token: "tok".to_string(),
+                        kind: InteractionType::MessageComponent,
+                        guild_id: GUILD_ID.to_string(),
+                        channel_id: CH_GENERAL.to_string(),
+                        member: Some(Member {
+                            guild_id: GUILD_ID.to_string(),
+                            permissions: Permissions::VIEW_CHANNEL,
+                            user: Some(User {
+                                id: USER_ID.to_string(),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }),
+                        data: InteractionData::MessageComponent(MessageComponentData {
+                            custom_id: format!("{TICKET_UI_PREFIX}open:support"),
+                            component_type: 2,
+                            values: Vec::new(),
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            client.created_channels().last().unwrap().id.clone()
+        }
+    };
+
+    // Ticket 1: unclaimed — opener denied, category staff allowed
+    let t1_ch = open_ticket("open-1").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                USER_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client)
+        .contains("Only ticket staff or members with Manage Channels can close this ticket."));
+    assert!(!client.deleted_channels().contains(&t1_ch));
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t1_ch));
+
+    // Ticket 2: claimed by STAFF_ID — opener and non-claimer staff denied, claimer allowed
+    let t2_ch = open_ticket("open-2").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("claim", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains("claimed ticket"));
+
+    for (caller_id, roles) in [(USER_ID, vec![]), (OTHER_STAFF_ID, vec![ROLE_STAFF])] {
+        app.router
+            .handle_interaction(
+                client.clone(),
+                slash(
+                    caller_id,
+                    Permissions::VIEW_CHANNEL,
+                    roles,
+                    &t2_ch,
+                    "ticket",
+                    vec![subcmd("close", vec![])],
+                ),
+            )
+            .await;
+        assert!(last_reply_text(&client).contains(
+            "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+        ));
+        assert!(!client.deleted_channels().contains(&t2_ch));
+    }
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t2_ch));
+
+    // Ticket 3: claimed by STAFF_ID — member with MANAGE_CHANNELS (even without staff role) allowed
+    let t3_ch = open_ticket("open-3").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t3_ch,
+                "ticket",
+                vec![subcmd("claim", vec![])],
+            ),
+        )
+        .await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                MOD_ID,
+                Permissions::MANAGE_CHANNELS,
+                vec![],
+                &t3_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t3_ch));
 }
