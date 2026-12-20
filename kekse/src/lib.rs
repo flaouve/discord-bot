@@ -199,7 +199,7 @@ pub fn build_app_with_config(
         Some(suppression.clone()),
         audit.clone(),
     );
-    let escalation_svc = escalation::register(
+    let escalation_svc = escalation::register_with_theme(
         &router,
         security_repo.clone(),
         escalation_repo.clone(),
@@ -207,6 +207,8 @@ pub fn build_app_with_config(
         mod_svc.clone(),
         Some(quarantine_svc.clone()),
         audit.clone(),
+        guilds.clone(),
+        crate::bot::DEFAULT_EMBED_COLOR,
     );
     let (snapshot_svc, template_svc) = snapshot::register(
         &router,
@@ -364,7 +366,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         audit.clone(),
         &cfg.security,
     );
-    let escalation_svc = escalation::register(
+    let escalation_svc = escalation::register_with_theme(
         &router,
         security_repo.clone(),
         escalation_repo.clone(),
@@ -372,6 +374,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         mod_svc.clone(),
         Some(quarantine_svc.clone()),
         audit.clone(),
+        guilds.clone(),
+        cfg.discord.default_embed_color,
     );
     let (snapshot_svc, template_svc) = snapshot::register_with_config(
         &router,

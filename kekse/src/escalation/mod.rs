@@ -1,3 +1,5 @@
+mod panel;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -9,19 +11,23 @@ use crate::bot::{
     reply_ephemeral, reply_or_edit, truncate_runes, CommandChoice, CommandDef, CommandOption,
     CommandOptionDef, CommandOptionType, CommandOptionValue, DiscordClient, EscalationTrigger,
     Interaction, InteractionContextType, ModAuditEntry, ModAuditLogger, Permissions,
-    QuarantineEnforcer, Router,
+    QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR,
 };
 use crate::moderation::{
     format_duration, parse_duration, resolve_rule_reason_with_repo,
     validate_moderation_target_with_options, ModerationService,
 };
 use crate::store::{
-    compute_decayed_points, EscalationRepo, EscalationTier, RuleRepo, SecurityRepo, StoreError,
+    compute_decayed_points, EscalationRepo, EscalationTier, GuildRepo, RuleRepo, SecurityRepo,
+    StoreError,
 };
+
+pub const ESC_UI_PREFIX: &str = "esc_ui:";
+pub const ESC_MODAL_PREFIX: &str = "esc_modal:";
 
 pub type MsClockFn = Arc<dyn Fn() -> i64 + Send + Sync>;
 
-const MAX_TIMEOUT_SECS: i64 = 28 * 86_400;
+pub(super) const MAX_TIMEOUT_SECS: i64 = 28 * 86_400;
 
 pub fn select_escalation_tier(
     tiers: &[EscalationTier],
@@ -54,6 +60,8 @@ pub struct EscalationService {
     quarantine: Option<Arc<dyn QuarantineEnforcer>>,
     audit: Option<Arc<dyn ModAuditLogger>>,
     clock: MsClockFn,
+    guilds: Option<Arc<GuildRepo>>,
+    default_embed_color: u32,
 }
 
 impl EscalationService {
@@ -93,7 +101,15 @@ impl EscalationService {
             quarantine,
             audit,
             clock,
+            guilds: None,
+            default_embed_color: DEFAULT_EMBED_COLOR,
         }
+    }
+
+    pub fn with_theme(mut self, guilds: Arc<GuildRepo>, default_embed_color: u32) -> Self {
+        self.guilds = Some(guilds);
+        self.default_embed_color = default_embed_color;
+        self
     }
 
     pub async fn handle_escalation_cmd(
@@ -113,22 +129,23 @@ impl EscalationService {
             .await;
             return;
         }
-        let deferred = defer_ephemeral(&client, &interaction).await;
         let Some(data) = interaction.application_command_data() else {
-            reply_or_edit(&client, &interaction, deferred, "Invalid command payload.").await;
+            reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
             return;
         };
 
         let Some((sub, opts)) = data.subcommand() else {
-            reply_or_edit(
-                &client,
-                &interaction,
-                deferred,
-                "Please choose an /escalation subcommand.",
-            )
-            .await;
+            self.open_panel(client.as_ref(), &interaction, false, "")
+                .await;
             return;
         };
+        if sub == "panel" || (sub == "status" && sub_user_id(opts, "user").is_none()) {
+            self.open_panel(client.as_ref(), &interaction, false, "")
+                .await;
+            return;
+        }
+
+        let deferred = defer_ephemeral(&client, &interaction).await;
 
         let guild_id = &interaction.guild_id;
         let msg = match sub {
@@ -539,7 +556,7 @@ impl EscalationService {
         ))
     }
 
-    async fn validate_rule_exists(&self, guild_id: &str, rule_number: i64) -> Result<(), String> {
+    pub(super) async fn validate_rule_exists(&self, guild_id: &str, rule_number: i64) -> Result<(), String> {
         match self.rules.get(guild_id, rule_number).await {
             Ok(_) => Ok(()),
             Err(StoreError::RuleNotFound) => Err(format!(
@@ -856,6 +873,29 @@ pub fn register(
     let svc = Arc::new(EscalationService::new(
         security, escalation, rules, mod_svc, quarantine, audit,
     ));
+    register_service(router, svc)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn register_with_theme(
+    router: &Router,
+    security: Arc<SecurityRepo>,
+    escalation: Arc<EscalationRepo>,
+    rules: Arc<RuleRepo>,
+    mod_svc: Arc<ModerationService>,
+    quarantine: Option<Arc<dyn QuarantineEnforcer>>,
+    audit: Option<Arc<dyn ModAuditLogger>>,
+    guilds: Arc<GuildRepo>,
+    default_embed_color: u32,
+) -> Arc<EscalationService> {
+    let svc = Arc::new(
+        EscalationService::new(security, escalation, rules, mod_svc, quarantine, audit)
+            .with_theme(guilds, default_embed_color),
+    );
+    register_service(router, svc)
+}
+
+fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<EscalationService> {
     let guild_ctx = Some(vec![InteractionContextType::Guild]);
 
     // /escalation
@@ -870,6 +910,13 @@ pub fn register(
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
                 options: vec![
+                    CommandOptionDef {
+                        kind: CommandOptionType::SubCommand,
+                        name: "panel".to_string(),
+                        description: "Open the interactive escalation manager".to_string(),
+                        options: vec![],
+                        ..Default::default()
+                    },
                     CommandOptionDef {
                         kind: CommandOptionType::SubCommand,
                         name: "set-rule".to_string(),
@@ -1080,6 +1127,38 @@ pub fn register(
                 let s = Arc::clone(&s);
                 Box::pin(async move {
                     s.handle_infract_cmd(client, interaction).await;
+                })
+            },
+        );
+    }
+
+    // esc_ui:
+    {
+        let s = Arc::clone(&svc);
+        router.register_component_with_perm(
+            ESC_UI_PREFIX,
+            Permissions::MANAGE_GUILD,
+            true,
+            move |client, interaction| {
+                let s = Arc::clone(&s);
+                Box::pin(async move {
+                    s.handle_escalation_component(client, interaction).await;
+                })
+            },
+        );
+    }
+
+    // esc_modal:
+    {
+        let s = Arc::clone(&svc);
+        router.register_modal_with_perm(
+            ESC_MODAL_PREFIX,
+            Permissions::MANAGE_GUILD,
+            true,
+            move |client, interaction| {
+                let s = Arc::clone(&s);
+                Box::pin(async move {
+                    s.handle_escalation_modal(client, interaction).await;
                 })
             },
         );
