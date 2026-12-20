@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -683,9 +681,7 @@ pub fn render_simple_html(ctx: &TranscriptContext<'_>) -> String {
             if !p.username.is_empty() {
                 sub_parts.push(format!("@{}", escape_html(&p.username)));
             }
-            if !p.nickname.is_empty() && p.nickname != p.display_name {
-                sub_parts.push(format!("Nick: {}", escape_html(&p.nickname)));
-            } else if !p.nickname.is_empty() {
+            if !p.nickname.is_empty() {
                 sub_parts.push(format!("Nick: {}", escape_html(&p.nickname)));
             }
             let _ = write!(

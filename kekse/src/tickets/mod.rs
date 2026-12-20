@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -14,7 +14,8 @@ use crate::bot::{
     is_valid_snowflake, reply_ephemeral, reply_or_edit, truncate_runes, ActionRow, ButtonStyle,
     ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
     CommandOptionValue, Component, CreateChannelSpec, DiscordClient, DiscordError, Embed,
-    EmbedField, Interaction, InteractionContextType, InteractionResponse, InteractionResponseData,
+    EmbedField, GuildMemberProfile, Interaction, InteractionContextType, InteractionResponse,
+    InteractionResponseData,
     InteractionResponseType, MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData,
     Permissions, Router, SelectMenuKind, SelectOption, TextInputStyle, DEFAULT_EMBED_COLOR,
 };
@@ -1290,9 +1291,12 @@ impl TicketService {
 
         let has_manage_channels =
             has_permission(interaction.member.as_ref(), Permissions::MANAGE_CHANNELS);
-        let is_staff = self
-            .is_ticket_staff_or_mod(&client, &interaction, category.as_ref(), &caller_id)
-            .await;
+        let is_staff = if !has_manage_channels && ticket.claimed_by.is_empty() {
+            self.is_ticket_staff_or_mod(&client, &interaction, category.as_ref(), &caller_id)
+                .await
+        } else {
+            false
+        };
 
         if !can_close_ticket(&ticket, &caller_id, is_staff, has_manage_channels) {
             let msg = if ticket.claimed_by.is_empty() {
@@ -1433,17 +1437,87 @@ impl TicketService {
                 self.default_embed_color,
             );
             sanitize_embed_bounds(&mut summary_embed);
-            let filename = format!("ticket-{}.txt", ticket.ticket_number);
+            let guild_roles = client
+                .guild_roles_list(&interaction.guild_id)
+                .await
+                .unwrap_or_default();
+
+            let mut participant_ids = BTreeSet::new();
+            for msg in &messages {
+                if !msg.author_id.is_empty() {
+                    participant_ids.insert(msg.author_id.clone());
+                }
+            }
+            for uid in [&ticket.opener_id, &ticket.claimed_by, &caller_id] {
+                if !uid.is_empty() {
+                    participant_ids.insert(uid.clone());
+                }
+            }
+
+            let mut profiles: HashMap<String, GuildMemberProfile> = HashMap::new();
+            for uid in participant_ids {
+                match client
+                    .guild_member_profile(&interaction.guild_id, &uid)
+                    .await
+                {
+                    Ok(profile) => {
+                        profiles.insert(uid, profile);
+                    }
+                    Err(_) => {
+                        if let Ok(role_ids) = client
+                            .guild_member_roles_list(&interaction.guild_id, &uid)
+                            .await
+                        {
+                            profiles.insert(
+                                uid.clone(),
+                                GuildMemberProfile {
+                                    user_id: uid,
+                                    role_ids,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            let ctx = transcript::build_transcript_context(
+                &ticket,
+                category.as_ref(),
+                &caller_id,
+                &reason,
+                &messages,
+                &profiles,
+                &guild_roles,
+                fetch_warning.as_deref(),
+                now,
+            );
+            let simple_html = transcript::render_simple_html(&ctx);
+            let rich_html = transcript::render_rich_html(&ctx);
+
+            let files = vec![
+                (
+                    format!("ticket-{}.txt", ticket.ticket_number),
+                    transcript.as_bytes().to_vec(),
+                ),
+                (
+                    format!("ticket-{}-simple.html", ticket.ticket_number),
+                    simple_html.into_bytes(),
+                ),
+                (
+                    format!("ticket-{}-rich.html", ticket.ticket_number),
+                    rich_html.into_bytes(),
+                ),
+            ];
             if let Err(err) = client
-                .channel_message_send_with_attachment(
+                .channel_message_send_with_attachments(
                     ch_id,
                     MessageSend {
                         embeds: vec![summary_embed],
                         suppress_mentions: true,
                         ..Default::default()
                     },
-                    &filename,
-                    transcript.as_bytes().to_vec(),
+                    files,
                 )
                 .await
             {

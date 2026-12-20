@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use kekse_bot::bot::client::{DiscordClient, DiscordError};
 use kekse_bot::bot::types::{
     snowflake_created_at, AuditLogEntryInfo, ChannelInfo, ChannelMessageInfo, CreateChannelSpec,
-    Embed, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, MessageSend,
-    PermissionOverwriteData, Permissions, RoleInfo, RolePositionUpdate, WebhookInfo,
+    Embed, GuildMemberProfile, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse,
+    MessageSend, PermissionOverwriteData, Permissions, RoleInfo, RolePositionUpdate, WebhookInfo,
 };
 use kekse_bot::store::SqliteDb;
 
@@ -62,6 +62,13 @@ pub struct RecordedAttachmentMessage {
     pub data: MessageSend,
     pub filename: String,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedMultiAttachmentMessage {
+    pub channel_id: String,
+    pub data: MessageSend,
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +150,7 @@ pub struct FakeClientState {
     pub member_permissions: HashMap<(String, String), Result<u64, DiscordError>>,
     pub roles: HashMap<(String, String), Result<RoleInfo, DiscordError>>,
     pub member_roles: HashMap<(String, String), HashSet<String>>,
+    pub member_profiles: HashMap<(String, String), Result<GuildMemberProfile, DiscordError>>,
     pub channel_guilds: HashMap<String, Result<String, DiscordError>>,
     pub user_channel_permissions: HashMap<(String, String), Result<u64, DiscordError>>,
     pub user_created_at: HashMap<String, DateTime<Utc>>,
@@ -178,6 +186,7 @@ pub struct FakeClientState {
     pub embeds: Vec<RecordedEmbed>,
     pub complex_messages: Vec<RecordedComplexMessage>,
     pub attachment_messages: Vec<RecordedAttachmentMessage>,
+    pub sent_attachments: Vec<RecordedMultiAttachmentMessage>,
     pub deleted_messages: Vec<RecordedMessageDelete>,
     pub bulk_deleted_messages: Vec<RecordedBulkDelete>,
     pub created_channels: Vec<ChannelInfo>,
@@ -247,6 +256,10 @@ impl FakeClient {
 
     pub fn attachment_messages(&self) -> Vec<RecordedAttachmentMessage> {
         self.state.lock().unwrap().attachment_messages.clone()
+    }
+
+    pub fn sent_attachments(&self) -> Vec<RecordedMultiAttachmentMessage> {
+        self.state.lock().unwrap().sent_attachments.clone()
     }
 
     pub fn deleted_messages(&self) -> Vec<RecordedMessageDelete> {
@@ -769,6 +782,22 @@ impl DiscordClient for FakeClient {
         Ok(())
     }
 
+    async fn channel_message_send_with_attachments(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        pop_send_result(&mut st, channel_id)?;
+        st.sent_attachments.push(RecordedMultiAttachmentMessage {
+            channel_id: channel_id.to_string(),
+            data,
+            files,
+        });
+        Ok(())
+    }
+
     async fn guild_channels_list(&self, guild_id: &str) -> Result<Vec<ChannelInfo>, DiscordError> {
         let st = self.state.lock().unwrap();
         Ok(st.channels.get(guild_id).cloned().unwrap_or_default())
@@ -1017,6 +1046,24 @@ impl DiscordClient for FakeClient {
             .get(&(guild_id.to_string(), user_id.to_string()))
             .map(|s| s.iter().cloned().collect())
             .unwrap_or_default())
+    }
+
+    async fn guild_member_profile(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<GuildMemberProfile, DiscordError> {
+        let st = self.state.lock().unwrap();
+        match st
+            .member_profiles
+            .get(&(guild_id.to_string(), user_id.to_string()))
+        {
+            Some(res) => res.clone(),
+            None => Err(DiscordError::NotFound {
+                code: 10007,
+                message: "Unknown Member".to_string(),
+            }),
+        }
     }
 
     async fn channel_webhooks_list(
