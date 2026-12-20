@@ -3,6 +3,7 @@ pub mod bypass;
 pub mod file_filter;
 pub mod honeypot;
 pub mod link_filter;
+pub mod panel;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,23 +12,20 @@ use chrono::{Duration, Utc};
 use tracing::warn;
 
 use crate::bot::{
-    apply_guild_theme, check_bot_hierarchy_over_member, check_interaction_member_or_client_perm,
-    invoker_id, is_valid_snowflake, log_enforcement_error, reply_ephemeral, truncate_runes,
-    ActionRow, ButtonStyle, ChannelType, CommandChoice, CommandDef, CommandOption,
-    CommandOptionDef, CommandOptionType, CommandOptionValue, Component, DiscordClient,
-    DiscordError, Embed, EmbedField, EscalationTrigger, GuildMemberAdd, GuildMessageEvent,
+    check_bot_hierarchy_over_member, check_interaction_member_or_client_perm, invoker_id,
+    is_valid_snowflake, log_enforcement_error, reply_ephemeral, ChannelType, CommandChoice,
+    CommandDef, CommandOption, CommandOptionDef, CommandOptionType, CommandOptionValue,
+    DiscordClient, DiscordError, EscalationTrigger, GuildMemberAdd, GuildMessageEvent,
     GuildMessageUpdateEvent, Interaction, InteractionContextType, InteractionResponse,
     InteractionResponseData, InteractionResponseType, ModAuditLogger, Permissions,
-    QuarantineEnforcer, Router, TextInputStyle, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
+    QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SecurityConfig;
 use crate::moderation::{format_duration, resolve_rule_reason_with_repo};
-use crate::store::{
-    GuildRepo, RuleRepo, SecurityRepo, SecuritySettings, WarningRepo, DEFAULT_ALLOWED_EXTENSIONS,
-};
+use crate::store::{GuildRepo, RuleRepo, SecurityRepo, SecuritySettings, WarningRepo};
 
 pub use antiraid::{AntiRaidService, ClockFn};
-pub use bypass::BypassService;
+pub use bypass::{BypassService, BYPASS_UI_PREFIX};
 pub use file_filter::{
     check_attachments, check_filename, effective_allowed_extensions, normalize_extension,
     parse_extension_list, FileFilterService, DANGEROUS_EXTENSIONS,
@@ -355,7 +353,9 @@ impl SecurityService {
             }
             (None, "status") => match self.security.get_settings(&guild_id).await {
                 Ok(settings) => {
-                    let embed = self.build_panel_embed(&guild_id, &settings, "").await;
+                    let embed = self
+                        .build_section_embed(&guild_id, &settings, "overview", "quarantine", "")
+                        .await;
                     let resp = InteractionResponse {
                         kind: InteractionResponseType::ChannelMessageWithSource,
                         data: Some(InteractionResponseData {
@@ -921,259 +921,8 @@ impl SecurityService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
-        if interaction.guild_id.is_empty() {
-            return;
-        }
-        let actor_id = invoker_id(&interaction);
-        if !has_security_perm(
-            client.as_ref(),
-            &interaction,
-            &actor_id,
-            Permissions::MANAGE_GUILD,
-        )
-        .await
-        {
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                "You do not have permission to manage security settings.",
-            )
+        self.handle_security_component_inner(client, interaction)
             .await;
-            return;
-        }
-
-        let Some(data) = interaction.message_component_data() else {
-            return;
-        };
-        let action = data
-            .custom_id
-            .strip_prefix(SECURITY_UI_PREFIX)
-            .unwrap_or(&data.custom_id);
-        let guild_id = interaction.guild_id.clone();
-
-        match action {
-            "refresh" => {
-                self.open_panel(client.as_ref(), &interaction, true, "")
-                    .await;
-            }
-            "file_exts_modal" => {
-                let current = self
-                    .security
-                    .get_settings(&guild_id)
-                    .await
-                    .map(|s| s.allowed_extensions.join(", "))
-                    .unwrap_or_else(|_| DEFAULT_ALLOWED_EXTENSIONS.join(", "));
-                open_file_exts_modal(client.as_ref(), &interaction, &current).await;
-            }
-            "file_exts_reset" => {
-                let mut settings = match self.security.get_settings(&guild_id).await {
-                    Ok(s) => s,
-                    Err(err) => {
-                        reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
-                        return;
-                    }
-                };
-                settings.allowed_extensions = DEFAULT_ALLOWED_EXTENSIONS
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect();
-                if let Err(err) = self.security.upsert_settings(settings).await {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
-                    return;
-                }
-                self.open_panel(
-                    client.as_ref(),
-                    &interaction,
-                    true,
-                    "Reset allowed file extensions to defaults.",
-                )
-                .await;
-            }
-            "toggle_honeypot" => {
-                let settings = match self.security.get_settings(&guild_id).await {
-                    Ok(s) => s,
-                    Err(err) => {
-                        reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
-                        return;
-                    }
-                };
-                if settings.honeypot_enabled {
-                    if let Err(err) = self.honeypot.disable(&guild_id).await {
-                        reply_ephemeral(client.as_ref(), &interaction, &err).await;
-                        return;
-                    }
-                    self.open_panel(client.as_ref(), &interaction, true, "Honeypot disabled.")
-                        .await;
-                } else {
-                    let act = if settings.honeypot_action.is_empty() {
-                        "quarantine"
-                    } else {
-                        settings.honeypot_action.as_str()
-                    };
-                    match self
-                        .honeypot
-                        .enable(
-                            client.clone(),
-                            &guild_id,
-                            &actor_id,
-                            None,
-                            act,
-                            settings.honeypot_rule_number,
-                            Some(settings.honeypot_delete_days),
-                        )
-                        .await
-                    {
-                        Ok((cid, _)) => {
-                            self.open_panel(
-                                client.as_ref(),
-                                &interaction,
-                                true,
-                                &format!("Honeypot enabled in <#{cid}>."),
-                            )
-                            .await;
-                        }
-                        Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
-                    }
-                }
-            }
-            "toggle_link" => {
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.link_filter_enabled = !s.link_filter_enabled;
-                    format!(
-                        "Link filter {}.",
-                        if s.link_filter_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "toggle_phishing" => {
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.phishing_block_enabled = !s.phishing_block_enabled;
-                    format!(
-                        "Phishing protection {}.",
-                        if s.phishing_block_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "toggle_masked" => {
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.masked_link_block_enabled = !s.masked_link_block_enabled;
-                    format!(
-                        "Masked link protection {}.",
-                        if s.masked_link_block_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "toggle_malicious_url" => {
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.malicious_url_ext_block_enabled = !s.malicious_url_ext_block_enabled;
-                    format!(
-                        "Malicious URL extension filter {}.",
-                        if s.malicious_url_ext_block_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "toggle_file" => {
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.file_filter_enabled = !s.file_filter_enabled;
-                    format!(
-                        "File extension allowlist filter {}.",
-                        if s.file_filter_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "toggle_antiraid" => {
-                if !has_security_perm(
-                    client.as_ref(),
-                    &interaction,
-                    &actor_id,
-                    Permissions::ADMINISTRATOR,
-                )
-                .await
-                {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        "Administrator or server owner permission is required to toggle anti-raid.",
-                    )
-                    .await;
-                    return;
-                }
-                self.toggle_bool_field(client.as_ref(), &interaction, |s| {
-                    s.anti_raid_enabled = !s.anti_raid_enabled;
-                    format!(
-                        "Anti-Raid {}.",
-                        if s.anti_raid_enabled {
-                            "enabled"
-                        } else {
-                            "disabled"
-                        }
-                    )
-                })
-                .await;
-            }
-            "unlock_lockdown" => {
-                if !has_security_perm(
-                    client.as_ref(),
-                    &interaction,
-                    &actor_id,
-                    Permissions::ADMINISTRATOR,
-                )
-                .await
-                {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        "Administrator or server owner permission is required to unlock lockdown.",
-                    )
-                    .await;
-                    return;
-                }
-                match self
-                    .antiraid
-                    .unlock_lockdown(client.clone(), &guild_id, &actor_id)
-                    .await
-                {
-                    Ok(msg) => {
-                        self.open_panel(client.as_ref(), &interaction, true, &msg)
-                            .await;
-                    }
-                    Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
-                }
-            }
-            _ => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    "Unknown security panel action.",
-                )
-                .await;
-            }
-        }
     }
 
     pub async fn handle_security_modal(
@@ -1181,292 +930,8 @@ impl SecurityService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
-        if interaction.guild_id.is_empty() {
-            return;
-        }
-        let actor_id = invoker_id(&interaction);
-        if !has_security_perm(
-            client.as_ref(),
-            &interaction,
-            &actor_id,
-            Permissions::MANAGE_GUILD,
-        )
-        .await
-        {
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                "You do not have permission to manage security settings.",
-            )
-            .await;
-            return;
-        }
-
-        let Some(data) = interaction.modal_submit_data() else {
-            reply_ephemeral(client.as_ref(), &interaction, "Invalid modal submission.").await;
-            return;
-        };
-
-        let action = data
-            .custom_id
-            .strip_prefix(SECURITY_MODAL_PREFIX)
-            .unwrap_or(&data.custom_id);
-        let fields = modal_field_values(&data.components);
-
-        match action {
-            "file_exts" => {
-                let raw = fields.get("extensions").map(String::as_str).unwrap_or("");
-                let parsed = match parse_extension_list(raw) {
-                    Ok(list) => list,
-                    Err(err) => {
-                        reply_ephemeral(client.as_ref(), &interaction, &err).await;
-                        return;
-                    }
-                };
-                let mut settings = match self.security.get_settings(&interaction.guild_id).await {
-                    Ok(s) => s,
-                    Err(err) => {
-                        reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
-                        return;
-                    }
-                };
-                settings.allowed_extensions = parsed.clone();
-                if let Err(err) = self.security.upsert_settings(settings).await {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
-                    return;
-                }
-                let msg = format!("Updated allowed extensions: `{}`", parsed.join(", "));
-                self.open_panel(client.as_ref(), &interaction, false, &msg)
-                    .await;
-            }
-            _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown security modal.").await;
-            }
-        }
+        self.handle_security_modal_inner(client, interaction).await;
     }
-
-    async fn toggle_bool_field<F>(
-        &self,
-        client: &dyn DiscordClient,
-        interaction: &Interaction,
-        mutate: F,
-    ) where
-        F: FnOnce(&mut SecuritySettings) -> String,
-    {
-        let mut settings = match self.security.get_settings(&interaction.guild_id).await {
-            Ok(s) => s,
-            Err(err) => {
-                reply_ephemeral(client, interaction, &err.to_string()).await;
-                return;
-            }
-        };
-        let notice = mutate(&mut settings);
-        if let Err(err) = self.security.upsert_settings(settings).await {
-            reply_ephemeral(client, interaction, &err.to_string()).await;
-            return;
-        }
-        self.open_panel(client, interaction, true, &notice).await;
-    }
-
-    async fn open_panel(
-        &self,
-        client: &dyn DiscordClient,
-        interaction: &Interaction,
-        update: bool,
-        notice: &str,
-    ) {
-        let settings = match self.security.get_settings(&interaction.guild_id).await {
-            Ok(s) => s,
-            Err(err) => {
-                reply_ephemeral(
-                    client,
-                    interaction,
-                    &format!("Failed to load security settings: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-        let embed = self
-            .build_panel_embed(&interaction.guild_id, &settings, notice)
-            .await;
-        let components = build_panel_components(&settings);
-        let resp = InteractionResponse {
-            kind: if update {
-                InteractionResponseType::UpdateMessage
-            } else {
-                InteractionResponseType::ChannelMessageWithSource
-            },
-            data: Some(InteractionResponseData {
-                embeds: vec![embed],
-                components,
-                flags: if update { 0 } else { EPHEMERAL_FLAG },
-                ..Default::default()
-            }),
-        };
-        let _ = client.interaction_respond(interaction, resp).await;
-    }
-
-    async fn build_panel_embed(&self, guild_id: &str, s: &SecuritySettings, notice: &str) -> Embed {
-        let log_ch = if s.security_log_channel_id.is_empty() {
-            "(fallback to modlog)".to_string()
-        } else {
-            format!("<#{}>", s.security_log_channel_id)
-        };
-        let honeypot_ch = if s.honeypot_channel_id.is_empty() {
-            "(not set)".to_string()
-        } else {
-            format!("<#{}>", s.honeypot_channel_id)
-        };
-        let exts = if s.allowed_extensions.is_empty() {
-            "(none)".to_string()
-        } else {
-            s.allowed_extensions.join(", ")
-        };
-
-        let description = if notice.is_empty() {
-            "Configure automated security protections for this server.".to_string()
-        } else {
-            truncate_runes(&format!("> {notice}"), 4096)
-        };
-
-        let mut embed = Embed {
-            title: "Security Control Panel".to_string(),
-            description,
-            fields: vec![
-                EmbedField {
-                    name: "Security Log Channel".to_string(),
-                    value: log_ch,
-                    inline: true,
-                },
-                EmbedField {
-                    name: "Honeypot".to_string(),
-                    value: truncate_runes(
-                        &format!(
-                            "{} | Channel: {} | Action: `{}`",
-                            on_off(s.honeypot_enabled),
-                            honeypot_ch,
-                            s.honeypot_action
-                        ),
-                        1024,
-                    ),
-                    inline: false,
-                },
-                EmbedField {
-                    name: "Link Filter".to_string(),
-                    value: truncate_runes(
-                        &format!(
-                            "{} | Phishing: {} | Masked: {} | Malicious URL: {}\nAction: `{}` | Blocked: {} | Allowed: {}",
-                            on_off(s.link_filter_enabled),
-                            on_off(s.phishing_block_enabled),
-                            on_off(s.masked_link_block_enabled),
-                            on_off(s.malicious_url_ext_block_enabled),
-                            s.link_action,
-                            s.custom_blocked_domains.len(),
-                            s.custom_allowed_domains.len()
-                        ),
-                        1024,
-                    ),
-                    inline: false,
-                },
-                EmbedField {
-                    name: "File Extension Allowlist".to_string(),
-                    value: truncate_runes(
-                        &format!(
-                            "{} | Action: `{}`\nAllowed: `{}`",
-                            on_off(s.file_filter_enabled),
-                            s.file_action,
-                            exts
-                        ),
-                        1024,
-                    ),
-                    inline: false,
-                },
-                EmbedField {
-                    name: "Anti-Raid".to_string(),
-                    value: truncate_runes(
-                        &format!(
-                            "{} | Min Age: {}d | Join Rate: {}/{}s | Action: `{}` | Lockdown: {}",
-                            on_off(s.anti_raid_enabled),
-                            s.min_account_age_days,
-                            s.join_rate_limit,
-                            s.join_rate_window_secs,
-                            s.anti_raid_action,
-                            if s.lockdown_active { "ACTIVE" } else { "Inactive" }
-                        ),
-                        1024,
-                    ),
-                    inline: false,
-                },
-            ],
-            ..Default::default()
-        };
-
-        if let Ok(theme) = self.guilds.get(guild_id).await {
-            apply_guild_theme(
-                &mut embed,
-                &theme.embed_color,
-                &theme.embed_footer,
-                self.default_embed_color,
-            );
-        } else {
-            embed.color = Some(self.default_embed_color);
-        }
-        sanitize_embed_bounds(&mut embed);
-        embed
-    }
-}
-
-pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
-    embed.fields.truncate(25);
-    embed.title = truncate_runes(&embed.title, 256);
-    embed.description = truncate_runes(&embed.description, 4096);
-    for f in &mut embed.fields {
-        f.name = truncate_runes(&f.name, 256);
-        f.value = truncate_runes(&f.value, 1024);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, 2048);
-    }
-
-    let total_chars = |e: &Embed| -> usize {
-        e.title.chars().count()
-            + e.description.chars().count()
-            + e.fields
-                .iter()
-                .map(|f| f.name.chars().count() + f.value.chars().count())
-                .sum::<usize>()
-            + e.footer.as_ref().map_or(0, |ft| ft.text.chars().count())
-    };
-
-    let mut excess = total_chars(embed).saturating_sub(6000);
-    if excess == 0 {
-        return;
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before.saturating_sub(after));
-    }
-
-    trim_chars(&mut embed.description, &mut excess);
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.value, &mut excess);
-        trim_chars(&mut f.name, &mut excess);
-    }
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    trim_chars(&mut embed.title, &mut excess);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1569,6 +1034,20 @@ pub fn register_with_config(
             move |client, interaction| {
                 let s = s.clone();
                 Box::pin(async move { s.handle_security_modal(client, interaction).await })
+            },
+        );
+    }
+
+    // bypass_ui:
+    {
+        let s = svc.clone();
+        router.register_component_with_perm(
+            BYPASS_UI_PREFIX,
+            0,
+            true,
+            move |client, interaction| {
+                let s = s.clone();
+                Box::pin(async move { s.bypass.handle_bypass_component(client, interaction).await })
             },
         );
     }
@@ -1776,163 +1255,6 @@ async fn record_filter_warning(
     }
 }
 
-fn build_panel_components(s: &SecuritySettings) -> Vec<ActionRow> {
-    let row1 = ActionRow {
-        components: vec![
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_honeypot"),
-                label: format!("Honeypot: {}", on_off_short(s.honeypot_enabled)),
-                style: if s.honeypot_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_link"),
-                label: format!("Link Filter: {}", on_off_short(s.link_filter_enabled)),
-                style: if s.link_filter_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_file"),
-                label: format!("File Filter: {}", on_off_short(s.file_filter_enabled)),
-                style: if s.file_filter_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_antiraid"),
-                label: format!("Anti-Raid: {}", on_off_short(s.anti_raid_enabled)),
-                style: if s.anti_raid_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}refresh"),
-                label: "Refresh".to_string(),
-                style: ButtonStyle::Primary,
-                disabled: false,
-                url: None,
-            },
-        ],
-    };
-
-    let row2 = ActionRow {
-        components: vec![
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}file_exts_modal"),
-                label: "Edit Allowed Exts".to_string(),
-                style: ButtonStyle::Primary,
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}file_exts_reset"),
-                label: "Reset Default Exts".to_string(),
-                style: ButtonStyle::Secondary,
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_phishing"),
-                label: format!("Phishing: {}", on_off_short(s.phishing_block_enabled)),
-                style: if s.phishing_block_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_masked"),
-                label: format!("Masked: {}", on_off_short(s.masked_link_block_enabled)),
-                style: if s.masked_link_block_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-            Component::Button {
-                custom_id: format!("{SECURITY_UI_PREFIX}toggle_malicious_url"),
-                label: format!(
-                    "Malicious URLs: {}",
-                    on_off_short(s.malicious_url_ext_block_enabled)
-                ),
-                style: if s.malicious_url_ext_block_enabled {
-                    ButtonStyle::Success
-                } else {
-                    ButtonStyle::Secondary
-                },
-                disabled: false,
-                url: None,
-            },
-        ],
-    };
-
-    let row3 = ActionRow {
-        components: vec![Component::Button {
-            custom_id: format!("{SECURITY_UI_PREFIX}unlock_lockdown"),
-            label: "Unlock Lockdown".to_string(),
-            style: if s.lockdown_active {
-                ButtonStyle::Danger
-            } else {
-                ButtonStyle::Secondary
-            },
-            disabled: !s.lockdown_active,
-            url: None,
-        }],
-    };
-
-    vec![row1, row2, row3]
-}
-
-async fn open_file_exts_modal(
-    client: &dyn DiscordClient,
-    interaction: &Interaction,
-    current_exts: &str,
-) {
-    let resp = InteractionResponse {
-        kind: InteractionResponseType::Modal,
-        data: Some(InteractionResponseData {
-            custom_id: format!("{SECURITY_MODAL_PREFIX}file_exts"),
-            title: "Allowed File Extensions".to_string(),
-            components: vec![ActionRow {
-                components: vec![Component::TextInput {
-                    custom_id: "extensions".to_string(),
-                    label: "Comma-separated extensions (.png, .jpg)".to_string(),
-                    style: TextInputStyle::Paragraph,
-                    placeholder: ".png, .jpg, .jpeg, .webp, .gif".to_string(),
-                    value: truncate_runes(current_exts, 1000),
-                    required: true,
-                    min_length: Some(2),
-                    max_length: Some(1000),
-                }],
-            }],
-            ..Default::default()
-        }),
-    };
-    let _ = client.interaction_respond(interaction, resp).await;
-}
-
 fn filter_action_choices() -> Vec<CommandChoice> {
     vec![
         CommandChoice {
@@ -2048,6 +1370,20 @@ fn build_bypass_command_def(
                 description: "Remove a role, channel, or user/bot from the security bypass list"
                     .to_string(),
                 options: target_opts,
+                ..Default::default()
+            },
+            CommandOptionDef {
+                kind: CommandOptionType::SubCommand,
+                name: "panel".to_string(),
+                description: "Open the interactive security bypass manager panel".to_string(),
+                options: vec![CommandOptionDef {
+                    kind: CommandOptionType::String,
+                    name: "scope".to_string(),
+                    description: "Optional initial scope".to_string(),
+                    required: false,
+                    choices: bypass_scope_choices(),
+                    ..Default::default()
+                }],
                 ..Default::default()
             },
             CommandOptionDef {
@@ -2475,22 +1811,6 @@ fn is_valid_filter_action(action: &str) -> bool {
     )
 }
 
-fn on_off(b: bool) -> &'static str {
-    if b {
-        "🟢 ON"
-    } else {
-        "⚪ OFF"
-    }
-}
-
-fn on_off_short(b: bool) -> &'static str {
-    if b {
-        "ON"
-    } else {
-        "OFF"
-    }
-}
-
 fn get_str_opt<'a>(opts: &'a [CommandOption], name: &str) -> Option<&'a str> {
     opts.iter()
         .find(|o| o.name == name)
@@ -2541,7 +1861,7 @@ fn modal_field_values(rows: &[Vec<crate::bot::types::ModalInputValue>]) -> HashM
 mod tests {
     use super::*;
     use crate::bot::AttachmentInfo;
-    use crate::store::{BypassScope, BypassTargetKind, SqliteDb};
+    use crate::store::{BypassScope, BypassTargetKind, SqliteDb, DEFAULT_ALLOWED_EXTENSIONS};
 
     fn link_settings() -> SecuritySettings {
         let mut s = SecuritySettings::default_for("g1");
