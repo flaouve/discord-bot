@@ -419,6 +419,13 @@ pub trait DiscordClient: Send + Sync {
         action_type: Option<u8>,
         limit: u8,
     ) -> Result<Vec<AuditLogEntryInfo>, DiscordError>;
+
+    async fn fetch_discord_template(
+        &self,
+        _code: &str,
+    ) -> Result<crate::snapshot::DiscordTemplateData, DiscordError> {
+        Err(DiscordError::NilSession)
+    }
 }
 
 #[cfg(test)]

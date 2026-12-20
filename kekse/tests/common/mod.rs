@@ -11,6 +11,7 @@ use kekse_bot::bot::types::{
     Embed, GuildMemberProfile, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse,
     MessageSend, PermissionOverwriteData, Permissions, RoleInfo, RolePositionUpdate, WebhookInfo,
 };
+use kekse_bot::snapshot::DiscordTemplateData;
 use kekse_bot::store::SqliteDb;
 
 pub fn open_memory_db() -> SqliteDb {
@@ -160,6 +161,7 @@ pub struct FakeClientState {
     pub channel_messages: HashMap<String, Vec<ChannelMessageInfo>>,
     pub webhooks: HashMap<String, Vec<WebhookInfo>>,
     pub audit_logs: HashMap<String, Vec<AuditLogEntryInfo>>,
+    pub discord_templates: HashMap<String, Result<DiscordTemplateData, DiscordError>>,
 
     pub respond_error: Option<DiscordError>,
     pub ban_error: Option<DiscordError>,
@@ -1103,5 +1105,13 @@ impl DiscordClient for FakeClient {
                     .collect()
             })
             .unwrap_or_default())
+    }
+
+    async fn fetch_discord_template(&self, code: &str) -> Result<DiscordTemplateData, DiscordError> {
+        let st = self.state.lock().unwrap();
+        st.discord_templates
+            .get(code)
+            .cloned()
+            .unwrap_or_else(|| Err(DiscordError::Api(format!("Template not found: {code}"))))
     }
 }

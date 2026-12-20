@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -35,6 +36,7 @@ use serenity::http::{Http, LightMethod, Request as HttpRequest, Route};
 use tracing::{error, info, warn};
 
 use crate::logging::{serenity_bridge, types as log_types, LoggingService};
+use crate::snapshot::{parse_discord_template_json, parse_template_code, DiscordTemplateData};
 
 use super::client::{DiscordClient, DiscordError, DEFAULT_RETRY_AFTER_MS};
 use super::router::Router;
@@ -106,6 +108,44 @@ impl SerenityAdapter {
 
     fn http(&self) -> Result<&Http, DiscordError> {
         self.http.as_deref().ok_or(DiscordError::NilSession)
+    }
+
+    async fn fetch_discord_template_with_base(
+        &self,
+        base_url: &str,
+        code: &str,
+    ) -> Result<DiscordTemplateData, DiscordError> {
+        let normalized_code = parse_template_code(code).map_err(DiscordError::Api)?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("DiscordBot (kekse-bot, 0.1)")
+            .build()
+            .map_err(|e| DiscordError::Api(format!("Failed to build HTTP client: {e}")))?;
+
+        let url = format!("{base_url}/guilds/templates/{normalized_code}");
+        let resp = client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| DiscordError::Api(format!("Failed to fetch Discord template: {e}")))?;
+
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(DiscordError::Api(
+                "Discord template not found or expired.".to_string(),
+            ));
+        }
+        if !status.is_success() {
+            return Err(DiscordError::Api(format!(
+                "Discord template API returned HTTP {}.",
+                status.as_u16()
+            )));
+        }
+
+        let body = resp.text().await.map_err(|e| {
+            DiscordError::Api(format!("Failed to read Discord template response: {e}"))
+        })?;
+        parse_discord_template_json(&body).map_err(DiscordError::Api)
     }
 
     async fn resolve_guild_roles_and_owner(
@@ -1001,6 +1041,11 @@ impl DiscordClient for SerenityAdapter {
                 }
             })
             .collect())
+    }
+
+    async fn fetch_discord_template(&self, code: &str) -> Result<DiscordTemplateData, DiscordError> {
+        self.fetch_discord_template_with_base("https://discord.com/api/v10", code)
+            .await
     }
 }
 
@@ -2851,5 +2896,102 @@ mod tests {
             try_to_serenity_action_row(btn_then_input),
             Some(CreateActionRow::InputText(_))
         ));
+    }
+
+    fn spawn_single_response_server(status_line: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let addr = listener.local_addr().expect("local addr");
+        let status_line = status_line.to_string();
+        let body = body.to_string();
+
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept connection");
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            req
+        });
+
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn fetch_discord_template_rejects_invalid_code_before_http() {
+        let adapter = SerenityAdapter::empty();
+        let err = adapter
+            .fetch_discord_template("https://evil.com/discord.new/8Cs5nqcZ8ytv")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DiscordError::Api(msg) if msg.contains("Unsupported template URL")));
+    }
+
+    #[tokio::test]
+    async fn fetch_discord_template_maps_404_and_other_non_2xx_statuses() {
+        let adapter = SerenityAdapter::empty();
+
+        let (base_404, handle_404) =
+            spawn_single_response_server("404 Not Found", r#"{"code":10057,"message":"Unknown Guild Template"}"#);
+        let err_404 = adapter
+            .fetch_discord_template_with_base(&base_404, "8Cs5nqcZ8ytv")
+            .await
+            .unwrap_err();
+        let req_404 = handle_404.join().unwrap();
+        assert!(req_404.starts_with("GET /guilds/templates/8Cs5nqcZ8ytv "));
+        assert!(req_404.to_ascii_lowercase().contains("user-agent: discordbot (kekse-bot, 0.1)"));
+        assert_eq!(
+            err_404,
+            DiscordError::Api("Discord template not found or expired.".to_string())
+        );
+
+        let (base_503, handle_503) = spawn_single_response_server("503 Service Unavailable", "{}");
+        let err_503 = adapter
+            .fetch_discord_template_with_base(&base_503, "8Cs5nqcZ8ytv")
+            .await
+            .unwrap_err();
+        let _ = handle_503.join().unwrap();
+        assert_eq!(
+            err_503,
+            DiscordError::Api("Discord template API returned HTTP 503.".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_discord_template_parses_200_payload_from_url_or_code() {
+        let adapter = SerenityAdapter::empty();
+        let payload = r#"{
+            "code": "8Cs5nqcZ8ytv",
+            "name": "Gaming Hub",
+            "description": "Community template",
+            "usage_count": 42,
+            "serialized_source_guild": {
+                "name": "Source Server",
+                "roles": [
+                    { "id": 0, "name": "@everyone", "permissions": "104324673" }
+                ],
+                "channels": [
+                    { "id": 10, "type": 0, "name": "general", "position": 0 }
+                ]
+            }
+        }"#;
+        let (base, handle) = spawn_single_response_server("200 OK", payload);
+        let data = adapter
+            .fetch_discord_template_with_base(&base, "https://discord.new/8Cs5nqcZ8ytv")
+            .await
+            .unwrap();
+        let req = handle.join().unwrap();
+        assert!(req.starts_with("GET /guilds/templates/8Cs5nqcZ8ytv "));
+        assert_eq!(data.code, "8Cs5nqcZ8ytv");
+        assert_eq!(data.name, "Gaming Hub");
+        assert_eq!(data.usage_count, 42);
+        assert_eq!(data.snapshot.channels.len(), 1);
     }
 }
