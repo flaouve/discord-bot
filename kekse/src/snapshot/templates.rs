@@ -4,14 +4,15 @@ use std::sync::Arc;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
     apply_guild_theme, check_bot_guild_permissions, check_invoker_admin_or_owner, invoker_id,
     log_enforcement_error, reply_ephemeral, truncate_runes, ActiveOperationGuard, ApiQueue,
     ChannelInfo, ChannelType, CommandChoice, CommandDef, CommandOption, CommandOptionDef,
-    CommandOptionType, ConfirmationService, CreateChannelSpec, DiscordClient, Embed, EmbedField,
-    GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, InteractionResponseData,
-    InteractionResponseType, MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData,
-    Permissions, RolePositionUpdate, Router, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
+    CommandOptionType, ConfirmationService, CreateChannelSpec, DiscordClient, Embed,
+    GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, InteractionResponseType,
+    MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData, Permissions,
+    RolePositionUpdate, Router, DEFAULT_EMBED_COLOR,
 };
 use crate::config::SnapshotsConfig;
 use crate::store::{
@@ -20,7 +21,7 @@ use crate::store::{
     WhitelistEntry,
 };
 
-use super::{create_channel_with_fallback, sanitize_embed_bounds, sub_string, SnapshotService};
+use super::{create_channel_with_fallback, sub_string, SnapshotService, TEMPLATE_UI_PREFIX};
 
 pub const TEMPLATE_CONFIRM_ACTION: &str = "template_apply";
 
@@ -179,16 +180,16 @@ impl TemplateApplySummary {
 #[derive(Clone)]
 pub struct TemplateService {
     snapshot_svc: Arc<SnapshotService>,
-    confirmations: Arc<ConfirmationService>,
+    pub(super) confirmations: Arc<ConfirmationService>,
     queue: Arc<ApiQueue>,
     suppression: Arc<ActiveOperationGuard>,
-    guilds: Arc<GuildRepo>,
+    pub(super) guilds: Arc<GuildRepo>,
     logs: Arc<LogRepo>,
     security: Arc<SecurityRepo>,
     tickets: Arc<TicketRepo>,
     audit: Option<Arc<dyn ModAuditLogger>>,
     template_voice_bitrate: u32,
-    default_embed_color: u32,
+    pub(super) default_embed_color: u32,
 }
 
 impl TemplateService {
@@ -283,6 +284,19 @@ impl TemplateService {
                 })
             },
         );
+
+        let svc = Arc::clone(self);
+        router.register_component_with_perm(
+            TEMPLATE_UI_PREFIX,
+            Permissions::ADMINISTRATOR,
+            true,
+            move |client, interaction| {
+                let svc = Arc::clone(&svc);
+                Box::pin(async move {
+                    svc.handle_template_component(client, interaction).await;
+                })
+            },
+        );
     }
 
     async fn handle_command(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
@@ -302,7 +316,7 @@ impl TemplateService {
         };
 
         match data.subcommand() {
-            Some(("list", _)) => self.cmd_list(client, &interaction).await,
+            Some(("list", _)) => self.open_panel(client.as_ref(), &interaction, false, "").await,
             Some(("apply", opts)) => {
                 self.cmd_apply_prompt(client, &interaction, &actor_id, opts)
                     .await
@@ -318,58 +332,6 @@ impl TemplateService {
         }
     }
 
-    async fn cmd_list(&self, client: Arc<dyn DiscordClient>, interaction: &Interaction) {
-        let templates = all_templates();
-        let theme = self
-            .guilds
-            .get(&interaction.guild_id)
-            .await
-            .unwrap_or_default();
-
-        let mut fields = Vec::with_capacity(templates.len());
-        for tpl in &templates {
-            fields.push(EmbedField {
-                name: format!("{} (`{}`)", tpl.name, tpl.key),
-                value: format!(
-                    "{}\nRoles: {} | Channels: {}",
-                    tpl.description,
-                    tpl.roles.len(),
-                    tpl.channels.len()
-                ),
-                inline: false,
-            });
-        }
-
-        let mut embed = Embed {
-            title: format!("Available Server Templates ({})", templates.len()),
-            description: "Use `/template apply name:<template>` to rebuild this server cleanly (a safety snapshot is always taken first)."
-                .to_string(),
-            fields,
-            ..Default::default()
-        };
-        apply_guild_theme(
-            &mut embed,
-            &theme.embed_color,
-            &theme.embed_footer,
-            self.default_embed_color,
-        );
-        sanitize_embed_bounds(&mut embed);
-
-        let _ = client
-            .interaction_respond(
-                interaction,
-                InteractionResponse {
-                    kind: InteractionResponseType::ChannelMessageWithSource,
-                    data: Some(InteractionResponseData {
-                        embeds: vec![embed],
-                        flags: EPHEMERAL_FLAG,
-                        ..Default::default()
-                    }),
-                },
-            )
-            .await;
-    }
-
     async fn cmd_apply_prompt(
         &self,
         client: Arc<dyn DiscordClient>,
@@ -378,61 +340,8 @@ impl TemplateService {
         opts: &[CommandOption],
     ) {
         let raw_name = sub_string(opts, "name").unwrap_or("");
-        let Some(tpl) = find_template(raw_name) else {
-            reply_ephemeral(
-                client.as_ref(),
-                interaction,
-                &format!(
-                    "Unknown template `{raw_name}`. Use `/template list` to view available templates."
-                ),
-            )
+        self.prompt_apply_by_key(client.as_ref(), interaction, actor_id, raw_name)
             .await;
-            return;
-        };
-
-        let payload_json = match serde_json::to_string(&TemplateApplyPayload {
-            template_key: tpl.key.to_string(),
-        }) {
-            Ok(j) => j,
-            Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Failed to serialize confirmation payload: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-
-        let desc = format!(
-            "Apply template **{}** (`{}`)?\n{}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} roles and {} channels will be created.",
-            tpl.name,
-            tpl.key,
-            tpl.description,
-            tpl.roles.len(),
-            tpl.channels.len()
-        );
-
-        match self
-            .confirmations
-            .create_prompt(
-                &interaction.guild_id,
-                actor_id,
-                TEMPLATE_CONFIRM_ACTION,
-                &payload_json,
-                "Confirm Server Template Apply",
-                &desc,
-            )
-            .await
-        {
-            Ok((_, resp)) => {
-                let _ = client.interaction_respond(interaction, resp).await;
-            }
-            Err(err) => {
-                reply_ephemeral(client.as_ref(), interaction, &err).await;
-            }
-        }
     }
 
     async fn handle_apply_confirmed(

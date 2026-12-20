@@ -1,5 +1,7 @@
+mod panel;
 pub mod templates;
 
+pub use panel::{SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX, TEMPLATE_UI_PREFIX};
 pub use templates::{
     all_templates, find_template, TemplateApplySummary, TemplateChannelSpec, TemplateDefinition,
     TemplateId, TemplateOverwriteSpec, TemplateOverwriteTarget, TemplateRoleSpec, TemplateService,
@@ -17,20 +19,21 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
     apply_guild_theme, check_bot_guild_permissions, check_invoker_admin_or_owner, defer_ephemeral,
     invoker_id, log_enforcement_error, reply_ephemeral, reply_or_edit, truncate_runes,
     ActiveOperationGuard, ApiQueue, ChannelInfo, ChannelType, CommandDef, CommandOption,
     CommandOptionDef, CommandOptionType, CommandOptionValue, ConfirmationService,
-    CreateChannelSpec, DiscordClient, Embed, EmbedField, GuildRoleDetails, GuildRoleSpec,
-    Interaction, InteractionResponse, InteractionResponseType, MessageSend, ModAuditEntry,
-    ModAuditLogger, PermissionOverwriteData, Permissions, RolePositionUpdate, Router,
-    SnapshotRestorer, DEFAULT_EMBED_COLOR,
+    CreateChannelSpec, DiscordClient, Embed, GuildRoleDetails, GuildRoleSpec, Interaction,
+    InteractionResponse, InteractionResponseData, InteractionResponseType, MessageSend,
+    ModAuditEntry, ModAuditLogger, PermissionOverwriteData, Permissions, RolePositionUpdate,
+    Router, SnapshotRestorer, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SnapshotsConfig;
 use crate::store::{
     GuildRepo, LogRepo, NewSnapshot, PendingConfirmation, SecurityRepo, SnapshotPeriod,
-    SnapshotQuota, SnapshotRecord, SnapshotRepo, TicketRepo,
+    SnapshotRecord, SnapshotRepo, TicketRepo,
 };
 
 pub const DEFAULT_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(300);
@@ -231,6 +234,32 @@ impl SnapshotService {
                 let svc = Arc::clone(&svc);
                 Box::pin(async move {
                     svc.handle_command(client, interaction).await;
+                })
+            },
+        );
+
+        let svc = Arc::clone(self);
+        router.register_component_with_perm(
+            SNAPSHOT_UI_PREFIX,
+            Permissions::ADMINISTRATOR,
+            true,
+            move |client, interaction| {
+                let svc = Arc::clone(&svc);
+                Box::pin(async move {
+                    svc.handle_snapshot_component(client, interaction).await;
+                })
+            },
+        );
+
+        let svc = Arc::clone(self);
+        router.register_modal_with_perm(
+            SNAPSHOT_MODAL_PREFIX,
+            Permissions::ADMINISTRATOR,
+            true,
+            move |client, interaction| {
+                let svc = Arc::clone(&svc);
+                Box::pin(async move {
+                    svc.handle_snapshot_modal(client, interaction).await;
                 })
             },
         );
@@ -937,7 +966,10 @@ impl SnapshotService {
 
         match data.subcommand() {
             Some(("create", opts)) => self.cmd_create(client, &interaction, &actor_id, opts).await,
-            Some(("list", _)) => self.cmd_list(client, &interaction).await,
+            Some(("list" | "panel", _)) => {
+                self.open_panel(client.as_ref(), &interaction, false, "")
+                    .await
+            }
             Some(("quotas", opts)) => self.cmd_quotas(client, &interaction, opts).await,
             Some(("restore", opts)) => {
                 self.cmd_restore_prompt(client, &interaction, &actor_id, opts)
@@ -988,96 +1020,20 @@ impl SnapshotService {
         }
     }
 
-    async fn cmd_list(&self, client: Arc<dyn DiscordClient>, interaction: &Interaction) {
-        let list = match self.snapshots.list(&interaction.guild_id).await {
-            Ok(v) => v,
-            Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Failed to list snapshots: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-
-        let quotas = self
-            .snapshots
-            .get_quotas(&interaction.guild_id)
-            .await
-            .unwrap_or_else(|_| SnapshotQuota::default_for(&interaction.guild_id));
+    async fn reply_quotas_embed(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        description: String,
+    ) {
         let theme = self
             .guilds
             .get(&interaction.guild_id)
             .await
             .unwrap_or_default();
-
-        if list.is_empty() {
-            let mut embed = Embed {
-                title: "Server Snapshots".to_string(),
-                description: "No snapshots saved yet. Use `/snapshot create` to create one."
-                    .to_string(),
-                ..Default::default()
-            };
-            apply_guild_theme(
-                &mut embed,
-                &theme.embed_color,
-                &theme.embed_footer,
-                self.default_embed_color,
-            );
-            sanitize_embed_bounds(&mut embed);
-            let _ = client
-                .interaction_respond(
-                    interaction,
-                    InteractionResponse {
-                        kind: InteractionResponseType::ChannelMessageWithSource,
-                        data: Some(crate::bot::InteractionResponseData {
-                            embeds: vec![embed],
-                            flags: crate::bot::EPHEMERAL_FLAG,
-                            ..Default::default()
-                        }),
-                    },
-                )
-                .await;
-            return;
-        }
-
-        let global_limit = self.snapshots.global_limit();
-        let mut lines = Vec::new();
-        for s in list.iter().take(self.list_display_limit) {
-            let ts_secs = s.created_at_ms / 1000;
-            let lbl = if s.label.is_empty() {
-                "unlabeled"
-            } else {
-                s.label.as_str()
-            };
-            lines.push(format!(
-                "**#{}** `[{}]` **{}** — {} roles, {} channels (<t:{}:R>)",
-                s.id,
-                s.period.as_str(),
-                lbl,
-                s.role_count,
-                s.channel_count,
-                ts_secs
-            ));
-        }
-
         let mut embed = Embed {
-            title: format!("Server Snapshots ({}/{})", list.len(), global_limit),
-            description: truncate_runes(&lines.join("\n"), 4000),
-            fields: vec![EmbedField {
-                name: "Configured Quotas".to_string(),
-                value: format!(
-                    "Hourly: {} | Daily: {} | Weekly: {} | Yearly: {} (Total cap: {})",
-                    quotas.hourly_quota,
-                    quotas.daily_quota,
-                    quotas.weekly_quota,
-                    quotas.yearly_quota,
-                    global_limit
-                ),
-                inline: false,
-            }],
+            title: "Snapshot Quotas".to_string(),
+            description,
             ..Default::default()
         };
         apply_guild_theme(
@@ -1087,15 +1043,14 @@ impl SnapshotService {
             self.default_embed_color,
         );
         sanitize_embed_bounds(&mut embed);
-
         let _ = client
             .interaction_respond(
                 interaction,
                 InteractionResponse {
                     kind: InteractionResponseType::ChannelMessageWithSource,
-                    data: Some(crate::bot::InteractionResponseData {
+                    data: Some(InteractionResponseData {
                         embeds: vec![embed],
-                        flags: crate::bot::EPHEMERAL_FLAG,
+                        flags: EPHEMERAL_FLAG,
                         ..Default::default()
                     }),
                 },
@@ -1139,10 +1094,10 @@ impl SnapshotService {
                 .await
                 .map(|v| v.len())
                 .unwrap_or(0);
-            reply_ephemeral(
+            self.reply_quotas_embed(
                 client.as_ref(),
                 interaction,
-                &format!(
+                format!(
                     "Current snapshot quotas — Hourly: **{}**, Daily: **{}**, Weekly: **{}**, Yearly: **{}** (allocated: {}/{}, stored: {}/{}).",
                     current.hourly_quota,
                     current.daily_quota,
@@ -1185,10 +1140,10 @@ impl SnapshotService {
             + current.daily_quota
             + current.weekly_quota
             + current.yearly_quota;
-        reply_ephemeral(
+        self.reply_quotas_embed(
             client.as_ref(),
             interaction,
-            &format!(
+            format!(
                 "Updated snapshot quotas — Hourly: **{}**, Daily: **{}**, Weekly: **{}**, Yearly: **{}** (allocated: {}/{}).",
                 current.hourly_quota,
                 current.daily_quota,
@@ -1213,68 +1168,8 @@ impl SnapshotService {
             return;
         };
 
-        let record = match self.snapshots.get(&interaction.guild_id, snapshot_id).await {
-            Ok(Some(rec)) => rec,
-            Ok(None) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Snapshot #{snapshot_id} was not found for this server."),
-                )
-                .await;
-                return;
-            }
-            Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Failed to load snapshot #{snapshot_id}: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-
-        let payload_json = match serde_json::to_string(&SnapshotRestorePayload { snapshot_id }) {
-            Ok(j) => j,
-            Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Failed to serialize confirmation payload: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-
-        let desc = format!(
-            "Are you sure you want to restore snapshot **#{}** (`{}` — {} roles, {} channels)?\n\n**Warning:** All existing channels and non-managed roles below the bot will be deleted and recreated.",
-            record.id,
-            if record.label.is_empty() { "unlabeled" } else { &record.label },
-            record.role_count,
-            record.channel_count
-        );
-
-        match self
-            .confirmations
-            .create_prompt(
-                &interaction.guild_id,
-                actor_id,
-                SNAPSHOT_CONFIRM_ACTION,
-                &payload_json,
-                "Confirm Snapshot Restore",
-                &desc,
-            )
-            .await
-        {
-            Ok((_, resp)) => {
-                let _ = client.interaction_respond(interaction, resp).await;
-            }
-            Err(err) => {
-                reply_ephemeral(client.as_ref(), interaction, &err).await;
-            }
-        }
+        self.prompt_restore_by_id(client.as_ref(), interaction, actor_id, snapshot_id)
+            .await;
     }
 
     async fn handle_restore_confirmed(
@@ -1601,63 +1496,6 @@ pub(crate) fn remap_overwrites(
     out
 }
 
-pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_runes(&embed.title, 256);
-    embed.description = truncate_runes(&embed.description, 4096);
-    for f in &mut embed.fields {
-        f.name = truncate_runes(&f.name, 256);
-        f.value = truncate_runes(&f.value, 1024);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, 2048);
-    }
-
-    let total = |e: &Embed| -> usize {
-        let mut t = e.title.chars().count() + e.description.chars().count();
-        for f in &e.fields {
-            t += f.name.chars().count() + f.value.chars().count();
-        }
-        if let Some(footer) = &e.footer {
-            t += footer.text.chars().count();
-        }
-        t
-    };
-
-    let mut excess = total(embed).saturating_sub(6000);
-    if excess == 0 {
-        return;
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before.saturating_sub(after));
-    }
-
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    trim_chars(&mut embed.description, &mut excess);
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.value, &mut excess);
-    }
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.name, &mut excess);
-    }
-    trim_chars(&mut embed.title, &mut excess);
-}
-
 fn snapshot_command_def_with_limit(global_limit: usize) -> CommandDef {
     let limit = global_limit.max(1) as i64;
     CommandDef {
@@ -1682,6 +1520,12 @@ fn snapshot_command_def_with_limit(global_limit: usize) -> CommandDef {
                 kind: CommandOptionType::SubCommand,
                 name: "list".to_string(),
                 description: "List saved snapshots and current retention quotas".to_string(),
+                ..Default::default()
+            },
+            CommandOptionDef {
+                kind: CommandOptionType::SubCommand,
+                name: "panel".to_string(),
+                description: "Open the interactive Snapshot Manager panel".to_string(),
                 ..Default::default()
             },
             CommandOptionDef {
@@ -2184,7 +2028,7 @@ mod tests {
 
     use super::test_support::{make_channel, RecordingAudit, StubClient};
     use super::*;
-    use crate::store::{ConfirmationRepo, SqliteDb};
+    use crate::store::{ConfirmationRepo, SnapshotQuota, SqliteDb};
 
     fn make_service(
         db: &SqliteDb,
