@@ -65,10 +65,10 @@ pub fn parse_template_code(input: &str) -> Result<String, String> {
 }
 
 fn strip_http_scheme(s: &str) -> (&str, bool) {
-    if s.len() >= 8 && s[..8].eq_ignore_ascii_case("https://") {
-        (&s[8..], true)
-    } else if s.len() >= 7 && s[..7].eq_ignore_ascii_case("http://") {
-        (&s[7..], true)
+    if s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        (s.get(8..).unwrap_or(""), true)
+    } else if s.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
+        (s.get(7..).unwrap_or(""), true)
     } else {
         (s, false)
     }
@@ -80,8 +80,11 @@ fn strip_known_template_prefix(s: &str) -> Option<&str> {
         "discord.com/template/",
         "discordapp.com/template/",
     ] {
-        if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            return Some(&s[prefix.len()..]);
+        if s
+            .get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+        {
+            return s.get(prefix.len()..);
         }
     }
     None

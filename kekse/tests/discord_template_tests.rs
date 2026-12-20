@@ -166,3 +166,10 @@ fn parse_discord_template_json_rejects_malformed_json() {
     assert!(parse_discord_template_json("not json").is_err());
     assert!(parse_discord_template_json("{}").is_err());
 }
+
+#[test]
+fn parse_template_code_rejects_multibyte_utf8_without_panicking() {
+    for bad in ["şablonşablon", "üüüü", "🔥🔥🔥🔥", "aüüüüüü"] {
+        assert!(parse_template_code(bad).is_err(), "expected error for: {bad:?}");
+    }
+}
