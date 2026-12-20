@@ -23,7 +23,8 @@ use crate::store::{
 
 use super::{
     create_channel_with_fallback, parse_template_code, remap_overwrites, sub_string,
-    DiscordTemplateData, SnapshotChannel, SnapshotRole, SnapshotService, TEMPLATE_UI_PREFIX,
+    DiscordTemplateData, SnapshotChannel, SnapshotRole, SnapshotService, TEMPLATE_MODAL_PREFIX,
+    TEMPLATE_UI_PREFIX,
 };
 
 pub const TEMPLATE_CONFIRM_ACTION: &str = "template_apply";
@@ -299,6 +300,19 @@ impl TemplateService {
                 let svc = Arc::clone(&svc);
                 Box::pin(async move {
                     svc.handle_template_component(client, interaction).await;
+                })
+            },
+        );
+
+        let svc = Arc::clone(self);
+        router.register_modal_with_perm(
+            TEMPLATE_MODAL_PREFIX,
+            Permissions::ADMINISTRATOR,
+            true,
+            move |client, interaction| {
+                let svc = Arc::clone(&svc);
+                Box::pin(async move {
+                    svc.handle_template_modal(client, interaction).await;
                 })
             },
         );
@@ -1463,7 +1477,7 @@ impl TemplateService {
     }
 }
 
-fn is_everyone_or_target_role(
+pub(super) fn is_everyone_or_target_role(
     role: &SnapshotRole,
     source_everyone_id: &str,
     target_guild_id: &str,
@@ -1474,7 +1488,7 @@ fn is_everyone_or_target_role(
         || role.id == target_guild_id
 }
 
-fn custom_template_display_name(template: &DiscordTemplateData) -> String {
+pub(super) fn custom_template_display_name(template: &DiscordTemplateData) -> String {
     if template.name.trim().is_empty() {
         format!("Custom Template ({})", template.code)
     } else {

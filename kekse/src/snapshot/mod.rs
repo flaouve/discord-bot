@@ -3,7 +3,9 @@ mod panel;
 pub mod templates;
 
 pub use discord_template::{parse_discord_template_json, parse_template_code, DiscordTemplateData};
-pub use panel::{SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX, TEMPLATE_UI_PREFIX};
+pub use panel::{
+    SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX, TEMPLATE_MODAL_PREFIX, TEMPLATE_UI_PREFIX,
+};
 pub use templates::{
     all_templates, find_template, TemplateApplySummary, TemplateChannelSpec, TemplateDefinition,
     TemplateId, TemplateOverwriteSpec, TemplateOverwriteTarget, TemplateRoleSpec, TemplateService,

@@ -4,18 +4,26 @@ use std::sync::Arc;
 use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
     apply_guild_theme, check_invoker_admin_or_owner, defer_ephemeral, invoker_id, reply_ephemeral,
-    reply_or_edit, truncate_runes, ActionRow, ButtonStyle, Component, DiscordClient, Embed,
-    EmbedField, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
-    ModalInputValue, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
+    reply_or_edit, truncate_runes, ActionRow, ButtonStyle, ChannelType, Component, DiscordClient,
+    Embed, EmbedField, Interaction, InteractionResponse, InteractionResponseData,
+    InteractionResponseType, ModalInputValue, SelectMenuKind, SelectOption, TextInputStyle,
+    EPHEMERAL_FLAG,
 };
 use crate::store::{SnapshotPeriod, SnapshotQuota, SnapshotSummary};
 
-use super::templates::{all_templates, find_template, TemplateApplyPayload, TemplateDefinition, TEMPLATE_CONFIRM_ACTION};
-use super::{SnapshotRestorePayload, SnapshotService, TemplateService, SNAPSHOT_CONFIRM_ACTION};
+use super::templates::{
+    all_templates, custom_template_display_name, find_template, is_everyone_or_target_role,
+    TemplateApplyPayload, TemplateDefinition, TEMPLATE_CONFIRM_ACTION,
+};
+use super::{
+    parse_template_code, DiscordTemplateData, SnapshotRestorePayload, SnapshotService,
+    TemplateService, SNAPSHOT_CONFIRM_ACTION,
+};
 
 pub const SNAPSHOT_UI_PREFIX: &str = "snap_ui:";
 pub const SNAPSHOT_MODAL_PREFIX: &str = "snap_modal:";
 pub const TEMPLATE_UI_PREFIX: &str = "tpl_ui:";
+pub const TEMPLATE_MODAL_PREFIX: &str = "tpl_modal:";
 
 const BACK_TO_SETTINGS_ID: &str = "settings_ui:nav:overview";
 
@@ -666,13 +674,22 @@ impl TemplateService {
                 }],
             },
             ActionRow {
-                components: vec![Component::Button {
-                    custom_id: BACK_TO_SETTINGS_ID.to_string(),
-                    label: "Back to Settings".to_string(),
-                    style: ButtonStyle::Secondary,
-                    url: None,
-                    disabled: false,
-                }],
+                components: vec![
+                    Component::Button {
+                        custom_id: format!("{TEMPLATE_UI_PREFIX}custom_modal"),
+                        label: "Custom Template (Link)".to_string(),
+                        style: ButtonStyle::Primary,
+                        url: None,
+                        disabled: false,
+                    },
+                    Component::Button {
+                        custom_id: BACK_TO_SETTINGS_ID.to_string(),
+                        label: "Back to Settings".to_string(),
+                        style: ButtonStyle::Secondary,
+                        url: None,
+                        disabled: false,
+                    },
+                ],
             },
         ];
 
@@ -917,8 +934,232 @@ impl TemplateService {
             return;
         }
 
+        if action == "custom_modal" {
+            self.open_custom_modal(client.as_ref(), &interaction).await;
+            return;
+        }
+
+        if let Some(code) = action.strip_prefix("custom_apply:") {
+            self.prompt_custom_template(client.as_ref(), &interaction, &actor_id, code)
+                .await;
+            return;
+        }
+
         self.open_panel(client.as_ref(), &interaction, true, "")
             .await;
+    }
+
+    async fn open_custom_modal(&self, client: &dyn DiscordClient, interaction: &Interaction) {
+        let _ = client
+            .interaction_respond(
+                interaction,
+                InteractionResponse {
+                    kind: InteractionResponseType::Modal,
+                    data: Some(InteractionResponseData {
+                        custom_id: format!("{TEMPLATE_MODAL_PREFIX}custom"),
+                        title: "Custom Discord Template".to_string(),
+                        components: vec![ActionRow {
+                            components: vec![Component::TextInput {
+                                custom_id: "template_link".to_string(),
+                                label: "Discord Template Link or Code".to_string(),
+                                style: TextInputStyle::Short,
+                                value: String::new(),
+                                placeholder: "https://discord.new/8Cs5nqcZ8ytv".to_string(),
+                                required: true,
+                                min_length: Some(4),
+                                max_length: Some(128),
+                            }],
+                        }],
+                        ..Default::default()
+                    }),
+                },
+            )
+            .await;
+    }
+
+    async fn open_custom_preview(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        tpl: &DiscordTemplateData,
+    ) {
+        let theme = self
+            .guilds
+            .get(&interaction.guild_id)
+            .await
+            .unwrap_or_default();
+
+        let role_names: Vec<&str> = tpl
+            .snapshot
+            .roles
+            .iter()
+            .rev()
+            .filter(|r| {
+                !is_everyone_or_target_role(r, &tpl.snapshot.guild_id, &interaction.guild_id)
+                    && !r.managed
+            })
+            .map(|r| r.name.as_str())
+            .collect();
+        let role_list = if role_names.is_empty() {
+            "None".to_string()
+        } else {
+            role_names.join(", ")
+        };
+
+        let cat_names: Vec<&str> = tpl
+            .snapshot
+            .channels
+            .iter()
+            .filter(|ch| ch.kind == ChannelType::GuildCategory)
+            .map(|ch| ch.name.as_str())
+            .collect();
+        let cat_list = if cat_names.is_empty() {
+            "None".to_string()
+        } else {
+            cat_names.join(", ")
+        };
+
+        let tpl_name = custom_template_display_name(tpl);
+        let desc_prefix = if tpl.description.trim().is_empty() {
+            format!("Code: `custom:{}`", tpl.code)
+        } else {
+            format!("{}\nCode: `custom:{}`", tpl.description.trim(), tpl.code)
+        };
+
+        let mut embed = Embed {
+            title: format!("Custom Template Preview — {tpl_name}"),
+            description: format!(
+                "{desc_prefix}\n\n**Safety Notice:** An automatic safety snapshot is always taken before applying a template."
+            ),
+            fields: vec![
+                EmbedField {
+                    name: format!("Roles ({})", role_names.len()),
+                    value: truncate_runes(&role_list, 1024),
+                    inline: false,
+                },
+                EmbedField {
+                    name: format!("Categories ({})", cat_names.len()),
+                    value: truncate_runes(&cat_list, 1024),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Channels".to_string(),
+                    value: format!(
+                        "{} channel(s) will be created.",
+                        tpl.snapshot.channels.len()
+                    ),
+                    inline: false,
+                },
+            ],
+            ..Default::default()
+        };
+        apply_guild_theme(
+            &mut embed,
+            &theme.embed_color,
+            &theme.embed_footer,
+            self.default_embed_color,
+        );
+        sanitize_embed_bounds(&mut embed);
+
+        let components = vec![ActionRow {
+            components: vec![
+                Component::Button {
+                    custom_id: format!("{TEMPLATE_UI_PREFIX}custom_apply:{}", tpl.code),
+                    label: "Apply Custom Template".to_string(),
+                    style: ButtonStyle::Danger,
+                    url: None,
+                    disabled: false,
+                },
+                Component::Button {
+                    custom_id: format!("{TEMPLATE_UI_PREFIX}list"),
+                    label: "All Templates".to_string(),
+                    style: ButtonStyle::Secondary,
+                    url: None,
+                    disabled: false,
+                },
+                Component::Button {
+                    custom_id: BACK_TO_SETTINGS_ID.to_string(),
+                    label: "Back to Settings".to_string(),
+                    style: ButtonStyle::Secondary,
+                    url: None,
+                    disabled: false,
+                },
+            ],
+        }];
+
+        let _ = client
+            .interaction_respond(
+                interaction,
+                InteractionResponse {
+                    kind: InteractionResponseType::ChannelMessageWithSource,
+                    data: Some(InteractionResponseData {
+                        embeds: vec![embed],
+                        components,
+                        flags: EPHEMERAL_FLAG,
+                        ..Default::default()
+                    }),
+                },
+            )
+            .await;
+    }
+
+    /// Handles submissions from the custom template modal (`tpl_modal:*`).
+    pub async fn handle_template_modal(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: Interaction,
+    ) {
+        if interaction.guild_id.is_empty() {
+            return;
+        }
+        let actor_id = invoker_id(&interaction);
+        if let Err(err) =
+            check_invoker_admin_or_owner(client.as_ref(), &interaction.guild_id, &actor_id).await
+        {
+            reply_ephemeral(client.as_ref(), &interaction, &err).await;
+            return;
+        }
+
+        let Some(data) = interaction.modal_submit_data() else {
+            return;
+        };
+        let action = data
+            .custom_id
+            .strip_prefix(TEMPLATE_MODAL_PREFIX)
+            .unwrap_or(&data.custom_id);
+        let fields = modal_field_values(&data.components);
+
+        match action {
+            "custom" => {
+                let raw_link = fields.get("template_link").map(String::as_str).unwrap_or("");
+                let code = match parse_template_code(raw_link) {
+                    Ok(c) => c,
+                    Err(err) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &err).await;
+                        return;
+                    }
+                };
+
+                match client.fetch_discord_template(&code).await {
+                    Ok(tpl) => {
+                        self.open_custom_preview(client.as_ref(), &interaction, &tpl)
+                            .await;
+                    }
+                    Err(err) => {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            &format!("Failed to load Discord template `{code}`: {err}"),
+                        )
+                        .await;
+                    }
+                }
+            }
+            _ => {
+                self.open_panel(client.as_ref(), &interaction, false, "")
+                    .await;
+            }
+        }
     }
 }
 

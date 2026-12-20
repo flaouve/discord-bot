@@ -11,7 +11,10 @@ use kekse_bot::bot::{
     EPHEMERAL_FLAG,
 };
 use kekse_bot::build_app;
-use kekse_bot::snapshot::{SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX, TEMPLATE_UI_PREFIX};
+use kekse_bot::snapshot::{
+    parse_discord_template_json, SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX,
+    TEMPLATE_MODAL_PREFIX, TEMPLATE_UI_PREFIX,
+};
 use kekse_bot::store::{GuildSettings, NewSnapshot, SnapshotPeriod};
 
 const GUILD_ID: &str = "100000000000000050";
@@ -630,6 +633,14 @@ async fn snapshot_and_template_ui_reject_non_admins() {
         select(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:select", vec!["community"]),
         btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:apply:community"),
         btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:list"),
+        btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:custom_modal"),
+        btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:custom_apply:8Cs5nqcZ8ytv"),
+        modal_submit(
+            USER_ID,
+            Permissions::MANAGE_GUILD,
+            "tpl_modal:custom",
+            vec![("template_link", "https://discord.new/8Cs5nqcZ8ytv")],
+        ),
     ];
 
     for ix in interactions {
@@ -656,4 +667,253 @@ async fn snapshot_and_template_ui_reject_non_admins() {
         .await;
     let d2 = last_data(&client);
     assert!(d2.embeds.is_empty() && !d2.content.is_empty());
+}
+
+fn sample_custom_template_json() -> &'static str {
+    r#"{
+        "code": "8Cs5nqcZ8ytv",
+        "name": "UI Custom Community",
+        "description": "Custom template for UI tests",
+        "usage_count": 5,
+        "serialized_source_guild": {
+            "name": "Source UI Guild",
+            "roles": [
+                { "id": 0, "name": "@everyone", "color": 0, "hoist": false, "mentionable": false, "permissions": "104324673" },
+                { "id": 1, "name": "Member", "color": 3447003, "hoist": false, "mentionable": false, "permissions": "104324673" },
+                { "id": 2, "name": "Moderator", "color": 15158332, "hoist": true, "mentionable": true, "permissions": "268435462" }
+            ],
+            "channels": [
+                {
+                    "id": 10,
+                    "type": 4,
+                    "name": "Community",
+                    "position": 0,
+                    "parent_id": null,
+                    "permission_overwrites": []
+                },
+                {
+                    "id": 11,
+                    "type": 0,
+                    "name": "general",
+                    "position": 1,
+                    "parent_id": 10,
+                    "topic": "General chat",
+                    "permission_overwrites": []
+                },
+                {
+                    "id": 12,
+                    "type": 2,
+                    "name": "Lobby",
+                    "position": 2,
+                    "parent_id": 10,
+                    "bitrate": 64000,
+                    "user_limit": 0,
+                    "permission_overwrites": []
+                }
+            ]
+        }
+    }"#
+}
+
+#[tokio::test]
+async fn template_panel_includes_custom_template_button() {
+    assert_eq!(TEMPLATE_MODAL_PREFIX, "tpl_modal:");
+
+    let db = open_memory_db();
+    let app = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+    let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
+
+    app.router
+        .handle_interaction(
+            c_dyn,
+            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "template", vec![subcmd("list", vec![])]),
+        )
+        .await;
+
+    let data = last_data(&client);
+    assert_discord_bounds(&data, false);
+    let btns = collect_buttons(&data.components);
+    assert!(btns.iter().any(|(id, label, style)| {
+        id == &format!("{TEMPLATE_UI_PREFIX}custom_modal")
+            && label == "Custom Template (Link)"
+            && *style == ButtonStyle::Primary
+    }));
+}
+
+#[tokio::test]
+async fn template_custom_modal_and_preview_flow() {
+    let db = open_memory_db();
+    let app = build_app(db.clone(), "Kekse");
+    app.guilds
+        .upsert(GuildSettings {
+            guild_id: GUILD_ID.to_string(),
+            embed_color: "#ABCDEF".to_string(),
+            embed_footer: "Custom Preview Footer".to_string(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let client = setup_client();
+    let tpl = parse_discord_template_json(sample_custom_template_json()).unwrap();
+    client
+        .state
+        .lock()
+        .unwrap()
+        .discord_templates
+        .insert("8Cs5nqcZ8ytv".to_string(), Ok(tpl));
+    let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
+
+    // 1. Clicking Custom Template button opens modal
+    app.router
+        .handle_interaction(
+            c_dyn.clone(),
+            btn(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                &format!("{TEMPLATE_UI_PREFIX}custom_modal"),
+            ),
+        )
+        .await;
+    let modal_resp = last_response(&client);
+    assert_eq!(modal_resp.kind, InteractionResponseType::Modal);
+    let modal_data = modal_resp.data.unwrap();
+    assert_eq!(modal_data.custom_id, format!("{TEMPLATE_MODAL_PREFIX}custom"));
+    assert_discord_bounds(&modal_data, true);
+    assert!(matches!(
+        &modal_data.components[0].components[0],
+        Component::TextInput { custom_id, required: true, .. } if custom_id == "template_link"
+    ));
+
+    // 2. Submitting valid link renders preview embed with Apply Custom Template button
+    app.router
+        .handle_interaction(
+            c_dyn,
+            modal_submit(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                &format!("{TEMPLATE_MODAL_PREFIX}custom"),
+                vec![("template_link", "https://discord.new/8Cs5nqcZ8ytv")],
+            ),
+        )
+        .await;
+    let preview_data = last_data(&client);
+    assert_eq!(preview_data.flags, EPHEMERAL_FLAG);
+    assert_discord_bounds(&preview_data, false);
+    assert_eq!(preview_data.embeds[0].color, Some(0xABCDEF));
+    assert!(preview_data.embeds[0].title.contains("UI Custom Community"));
+    let roles_field = preview_data.embeds[0]
+        .fields
+        .iter()
+        .find(|f| f.name.starts_with("Roles"))
+        .expect("Roles field expected");
+    assert!(roles_field.value.contains("Moderator"));
+    assert!(roles_field.value.contains("Member"));
+    let channels_field = preview_data.embeds[0]
+        .fields
+        .iter()
+        .find(|f| f.name == "Channels")
+        .expect("Channels field expected");
+    assert!(channels_field.value.contains('3'));
+
+    let btns = collect_buttons(&preview_data.components);
+    assert!(btns.iter().any(|(id, label, style)| {
+        id == &format!("{TEMPLATE_UI_PREFIX}custom_apply:8Cs5nqcZ8ytv")
+            && label == "Apply Custom Template"
+            && *style == ButtonStyle::Danger
+    }));
+    assert!(btns.iter().any(|(id, _, _)| id == &format!("{TEMPLATE_UI_PREFIX}list")));
+    assert!(btns.iter().any(|(id, _, _)| id == "settings_ui:nav:overview"));
+}
+
+#[tokio::test]
+async fn template_custom_modal_rejects_invalid_link() {
+    let db = open_memory_db();
+    let app = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+    let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
+
+    app.router
+        .handle_interaction(
+            c_dyn,
+            modal_submit(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                &format!("{TEMPLATE_MODAL_PREFIX}custom"),
+                vec![("template_link", "https://discord.gg/notatemplate")],
+            ),
+        )
+        .await;
+
+    let data = last_data(&client);
+    assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(data.embeds.is_empty());
+    assert!(data.content.contains("Unsupported template URL"));
+    assert!(data.content.contains("link"));
+}
+
+#[tokio::test]
+async fn template_custom_apply_confirmation_executes_template() {
+    let db = open_memory_db();
+    let app = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+    let tpl = parse_discord_template_json(sample_custom_template_json()).unwrap();
+    {
+        let mut st = client.state.lock().unwrap();
+        st.member_permissions.insert(
+            (GUILD_ID.to_string(), "999000000000000001".to_string()),
+            Ok(Permissions::ALL),
+        );
+        st.member_positions.insert(
+            (GUILD_ID.to_string(), "999000000000000001".to_string()),
+            Ok((50, true)),
+        );
+        st.discord_templates
+            .insert("8Cs5nqcZ8ytv".to_string(), Ok(tpl));
+    }
+    let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
+
+    // 1. Click Apply Custom Template -> ConfirmationService prompt
+    app.router
+        .handle_interaction(
+            c_dyn.clone(),
+            btn(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                &format!("{TEMPLATE_UI_PREFIX}custom_apply:8Cs5nqcZ8ytv"),
+            ),
+        )
+        .await;
+    let prompt_data = last_data(&client);
+    assert_discord_bounds(&prompt_data, false);
+    assert_eq!(prompt_data.embeds[0].title, "Confirm Custom Template Apply");
+    let btns = collect_buttons(&prompt_data.components);
+    let confirm_id = btns
+        .iter()
+        .find(|(id, _, _)| id.starts_with(CONFIRM_PREFIX))
+        .map(|(id, _, _)| id.clone())
+        .expect("confirm button expected");
+
+    // 2. Confirm -> executes custom template apply with safety snapshot
+    app.router
+        .handle_interaction(
+            c_dyn,
+            btn(ADMIN_ID, Permissions::ADMINISTRATOR, &confirm_id),
+        )
+        .await;
+
+    let snaps = app.snapshots_repo.list(GUILD_ID).await.unwrap();
+    assert!(snaps
+        .iter()
+        .any(|s| s.label == "pre-custom-template-8Cs5nqcZ8ytv"));
+
+    let st = client.state.lock().unwrap();
+    let roles = st.guild_roles.get(GUILD_ID).cloned().unwrap_or_default();
+    assert!(roles.iter().any(|r| r.name == "Member"));
+    assert!(roles.iter().any(|r| r.name == "Moderator"));
+    let channels = st.channels.get(GUILD_ID).cloned().unwrap_or_default();
+    assert!(channels.iter().any(|c| c.name == "Community"));
+    assert!(channels.iter().any(|c| c.name == "general"));
+    assert!(channels.iter().any(|c| c.name == "Lobby"));
 }
