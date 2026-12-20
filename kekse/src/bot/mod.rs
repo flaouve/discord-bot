@@ -39,13 +39,13 @@ pub use types::{
     AutocompleteChoice, ButtonStyle, ChannelCreateEvent, ChannelDeleteEvent, ChannelInfo,
     ChannelMessageInfo, ChannelType, CommandChoice, CommandDef, CommandOption, CommandOptionDef,
     CommandOptionType, CommandOptionValue, Component, CreateChannelSpec, Embed, EmbedField,
-    EmbedFooter, EmbedThumbnail, GuildBanAddEvent, GuildMemberAdd, GuildMemberRemoveEvent,
-    GuildMessageEvent, GuildMessageUpdateEvent, GuildRoleDetails, GuildRoleSpec, Interaction,
-    InteractionContextType, InteractionData, InteractionResponse, InteractionResponseData,
-    InteractionResponseType, InteractionType, Member, Message, MessageComponentData, MessageSend,
-    ModalInputValue, ModalSubmitData, PermissionOverwriteData, Permissions, RoleDeleteEvent,
-    RoleInfo, RolePositionUpdate, SelectMenuKind, SelectOption, TextInputStyle, User, WebhookInfo,
-    WebhookUpdateEvent, EPHEMERAL_FLAG,
+    EmbedFooter, EmbedThumbnail, GuildBanAddEvent, GuildMemberAdd, GuildMemberProfile,
+    GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent, GuildRoleDetails,
+    GuildRoleSpec, Interaction, InteractionContextType, InteractionData, InteractionResponse,
+    InteractionResponseData, InteractionResponseType, InteractionType, Member, Message,
+    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, PermissionOverwriteData,
+    Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, SelectOption,
+    TextInputStyle, User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 #[async_trait]

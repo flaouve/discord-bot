@@ -7,9 +7,9 @@ use chrono::{TimeZone, Utc};
 use common::{open_memory_db, FakeClient};
 use kekse_bot::bot::{
     ApiQueue, ApplicationCommandData, ChannelInfo, ChannelMessageInfo, ChannelType, CommandOption,
-    CommandOptionValue, Component, Embed, GuildRoleDetails, Interaction, InteractionData,
-    InteractionResponseType, InteractionType, Member, MessageComponentData, ModalInputValue,
-    ModalSubmitData, Permissions, Router, User,
+    CommandOptionValue, Component, Embed, GuildMemberProfile, GuildRoleDetails, Interaction,
+    InteractionData, InteractionResponseType, InteractionType, Member, MessageComponentData,
+    ModalInputValue, ModalSubmitData, Permissions, Router, User,
 };
 use kekse_bot::escalation::EscalationService;
 use kekse_bot::logging::LoggingService;
@@ -30,6 +30,7 @@ const MOD_ID: &str = "100000000000000024";
 const STAFF_ID: &str = "100000000000000025";
 const USER_ID: &str = "100000000000000026";
 const OTHER_USER_ID: &str = "100000000000000027";
+const OTHER_STAFF_ID: &str = "100000000000000028";
 
 const CH_GENERAL: &str = "200000000000000020";
 const CH_MODLOG: &str = "200000000000000021";
@@ -81,6 +82,10 @@ fn setup_client() -> Arc<FakeClient> {
             Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
         );
         st.member_permissions.insert(
+            (GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()),
+            Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
+        );
+        st.member_permissions.insert(
             (GUILD_ID.to_string(), USER_ID.to_string()),
             Ok(Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES),
         );
@@ -91,6 +96,10 @@ fn setup_client() -> Arc<FakeClient> {
 
         st.member_roles
             .entry((GUILD_ID.to_string(), STAFF_ID.to_string()))
+            .or_default()
+            .insert(ROLE_STAFF.to_string());
+        st.member_roles
+            .entry((GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()))
             .or_default()
             .insert(ROLE_STAFF.to_string());
 
@@ -966,7 +975,7 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         .await;
     assert!(last_reply_text(&client).contains("claimed ticket **#1**"));
 
-    // Non-opener non-staff CANNOT close ticket
+    // Non-opener non-staff CANNOT close claimed ticket
     app.router
         .handle_interaction(
             client.clone(),
@@ -980,7 +989,45 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
             ),
         )
         .await;
-    assert!(last_reply_text(&client).contains("Only the ticket opener"));
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
+
+    // Opener CANNOT close claimed ticket
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                USER_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
+
+    // Non-claimer staff CANNOT close claimed ticket (without Manage Channels)
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                OTHER_STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains(
+        "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+    ));
 
     // Populate messages newest-first in FakeClient; close must reverse to chronological oldest-first
     let t_old = Utc.with_ymd_and_hms(2026, 12, 16, 10, 0, 0).unwrap();
@@ -1012,14 +1059,14 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         );
     }
 
-    // Opener closes ticket -> transcript uploaded to CH_TICKET_LOG, channel deleted, bot_ticket routed to CH_SECLOG
+    // Claiming staff closes ticket -> transcript uploaded to CH_TICKET_LOG, channel deleted, bot_ticket routed to CH_SECLOG
     app.router
         .handle_interaction(
             client.clone(),
             slash(
-                USER_ID,
+                STAFF_ID,
                 Permissions::VIEW_CHANNEL,
-                vec![],
+                vec![ROLE_STAFF],
                 &t1_ch,
                 "ticket",
                 vec![subcmd("close", vec![opt_str("reason", "Resolved")])],
@@ -1027,11 +1074,14 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         )
         .await;
 
-    let atts = client.attachment_messages();
+    let atts = client.sent_attachments();
     assert_eq!(atts.len(), 1);
     assert_eq!(atts[0].channel_id, CH_TICKET_LOG);
-    assert_eq!(atts[0].filename, "ticket-1.txt");
-    let transcript = String::from_utf8(atts[0].bytes.clone()).unwrap();
+    assert_eq!(atts[0].files.len(), 3);
+    assert_eq!(atts[0].files[0].0, "ticket-1.txt");
+    assert_eq!(atts[0].files[1].0, "ticket-1-simple.html");
+    assert_eq!(atts[0].files[2].0, "ticket-1-rich.html");
+    let transcript = String::from_utf8(atts[0].files[0].1.clone()).unwrap();
     let pos_first = transcript.find("FIRST_MESSAGE").unwrap();
     let pos_second = transcript.find("SECOND_MESSAGE").unwrap();
     assert!(pos_first < pos_second, "transcript must be chronological");
@@ -1078,6 +1128,7 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
         .await
         .unwrap();
 
+    // Opener CANNOT close unclaimed ticket
     app.router
         .handle_interaction(
             client.clone(),
@@ -1091,6 +1142,445 @@ async fn ticket_lifecycle_defaults_custom_modal_cap_auth_transcript_and_extended
             ),
         )
         .await;
+    assert!(last_reply_text(&client)
+        .contains("Only ticket staff or members with Manage Channels can close this ticket."));
+    assert!(!client.deleted_channels().contains(&t2_ch));
+
+    // Staff member closes unclaimed ticket -> saved to DB only
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
     assert!(last_reply_text(&client).contains("saved to DB only"));
     assert!(client.deleted_channels().contains(&t2_ch));
+}
+
+#[tokio::test]
+async fn ticket_close_authorization_rules() {
+    let db = open_memory_db();
+    let app: WiredApp = build_app(db, "Kekse");
+    let client = setup_client();
+
+    app.tickets_repo
+        .upsert_category(
+            kekse_bot::store::NewTicketCategory {
+                guild_id: GUILD_ID.to_string(),
+                slug: "support".to_string(),
+                name: "Support".to_string(),
+                description: "General support".to_string(),
+                staff_role_ids: vec![ROLE_STAFF.to_string()],
+                log_channel_id: CH_TICKET_LOG.to_string(),
+                parent_category_id: CH_TICKET_CAT.to_string(),
+                questions: vec![],
+                enabled: true,
+            },
+            Utc::now().timestamp_millis(),
+        )
+        .await
+        .unwrap();
+
+    let open_ticket = |id: &str| {
+        let router = app.router.clone();
+        let client = client.clone();
+        let id = id.to_string();
+        async move {
+            router
+                .handle_interaction(
+                    client.clone(),
+                    Interaction {
+                        id,
+                        token: "tok".to_string(),
+                        kind: InteractionType::MessageComponent,
+                        guild_id: GUILD_ID.to_string(),
+                        channel_id: CH_GENERAL.to_string(),
+                        member: Some(Member {
+                            guild_id: GUILD_ID.to_string(),
+                            permissions: Permissions::VIEW_CHANNEL,
+                            user: Some(User {
+                                id: USER_ID.to_string(),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        }),
+                        data: InteractionData::MessageComponent(MessageComponentData {
+                            custom_id: format!("{TICKET_UI_PREFIX}open:support"),
+                            component_type: 2,
+                            values: Vec::new(),
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            client.created_channels().last().unwrap().id.clone()
+        }
+    };
+
+    // Ticket 1: unclaimed — opener denied, category staff allowed
+    let t1_ch = open_ticket("open-1").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                USER_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client)
+        .contains("Only ticket staff or members with Manage Channels can close this ticket."));
+    assert!(!client.deleted_channels().contains(&t1_ch));
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t1_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t1_ch));
+
+    // Ticket 2: claimed by STAFF_ID — opener and non-claimer staff denied, claimer allowed
+    let t2_ch = open_ticket("open-2").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("claim", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains("claimed ticket"));
+
+    for (caller_id, roles) in [(USER_ID, vec![]), (OTHER_STAFF_ID, vec![ROLE_STAFF])] {
+        app.router
+            .handle_interaction(
+                client.clone(),
+                slash(
+                    caller_id,
+                    Permissions::VIEW_CHANNEL,
+                    roles,
+                    &t2_ch,
+                    "ticket",
+                    vec![subcmd("close", vec![])],
+                ),
+            )
+            .await;
+        assert!(last_reply_text(&client).contains(
+            "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+        ));
+        assert!(!client.deleted_channels().contains(&t2_ch));
+    }
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t2_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t2_ch));
+
+    // Ticket 3: claimed by STAFF_ID — member with MANAGE_CHANNELS (even without staff role) allowed
+    let t3_ch = open_ticket("open-3").await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &t3_ch,
+                "ticket",
+                vec![subcmd("claim", vec![])],
+            ),
+        )
+        .await;
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                MOD_ID,
+                Permissions::MANAGE_CHANNELS,
+                vec![],
+                &t3_ch,
+                "ticket",
+                vec![subcmd("close", vec![])],
+            ),
+        )
+        .await;
+    assert!(client.deleted_channels().contains(&t3_ch));
+}
+
+#[tokio::test]
+async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
+    let db = open_memory_db();
+    let app: WiredApp = build_app(db, "Kekse");
+    let client = setup_client();
+
+    app.tickets_repo
+        .upsert_category(
+            kekse_bot::store::NewTicketCategory {
+                guild_id: GUILD_ID.to_string(),
+                slug: "support".to_string(),
+                name: "Support".to_string(),
+                description: "General support".to_string(),
+                staff_role_ids: vec![ROLE_STAFF.to_string()],
+                log_channel_id: CH_TICKET_LOG.to_string(),
+                parent_category_id: CH_TICKET_CAT.to_string(),
+                questions: vec!["Summary".to_string()],
+                enabled: true,
+            },
+            Utc::now().timestamp_millis(),
+        )
+        .await
+        .unwrap();
+
+    // Open ticket #1 via modal submission so form answers are recorded too.
+    app.router
+        .handle_interaction(
+            client.clone(),
+            Interaction {
+                id: "int-html-open".to_string(),
+                token: "tok".to_string(),
+                kind: InteractionType::ModalSubmit,
+                guild_id: GUILD_ID.to_string(),
+                channel_id: CH_GENERAL.to_string(),
+                member: Some(Member {
+                    guild_id: GUILD_ID.to_string(),
+                    permissions: Permissions::VIEW_CHANNEL,
+                    user: Some(User {
+                        id: USER_ID.to_string(),
+                        username: "alice_user".to_string(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                data: InteractionData::ModalSubmit(ModalSubmitData {
+                    custom_id: format!("{TICKET_MODAL_PREFIX}support"),
+                    components: vec![vec![ModalInputValue {
+                        custom_id: "q_0".to_string(),
+                        value: "Cannot connect to server".to_string(),
+                    }]],
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    let ticket_ch = client.created_channels().last().unwrap().id.clone();
+
+    // Claim ticket #1 as STAFF_ID.
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &ticket_ch,
+                "ticket",
+                vec![subcmd("claim", vec![])],
+            ),
+        )
+        .await;
+    assert!(last_reply_text(&client).contains("claimed ticket **#1**"));
+
+    let t1 = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
+    let t2 = Utc.with_ymd_and_hms(2026, 12, 20, 12, 1, 0).unwrap();
+    let t3 = Utc.with_ymd_and_hms(2026, 12, 20, 12, 2, 0).unwrap();
+
+    // Seed GuildMemberProfile for opener & claimer; leave OTHER_USER_ID missing (returns Err) to test fallback.
+    // Also seed OTHER_STAFF_ID with explicit Err and role_ids in member_roles to verify role fallback.
+    {
+        let mut st = client.state.lock().unwrap();
+        st.member_profiles.insert(
+            (GUILD_ID.to_string(), USER_ID.to_string()),
+            Ok(GuildMemberProfile {
+                user_id: USER_ID.to_string(),
+                username: "alice_user".to_string(),
+                global_name: "Alice Global".to_string(),
+                nickname: "AliceNick".to_string(),
+                avatar_url: "https://cdn.discordapp.com/avatars/alice/hash.png".to_string(),
+                is_bot: false,
+                role_ids: vec![ROLE_JAIL.to_string()],
+            }),
+        );
+        st.member_profiles.insert(
+            (GUILD_ID.to_string(), STAFF_ID.to_string()),
+            Ok(GuildMemberProfile {
+                user_id: STAFF_ID.to_string(),
+                username: "bob_staff".to_string(),
+                global_name: "Bob Global".to_string(),
+                nickname: "BobHelper".to_string(),
+                avatar_url: "https://cdn.discordapp.com/avatars/bob/hash.png".to_string(),
+                is_bot: false,
+                role_ids: vec![ROLE_STAFF.to_string()],
+            }),
+        );
+        st.member_profiles.insert(
+            (GUILD_ID.to_string(), OTHER_USER_ID.to_string()),
+            Err(kekse_bot::bot::DiscordError::NotFound {
+                code: 10007,
+                message: "Unknown Member".to_string(),
+            }),
+        );
+        st.member_profiles.insert(
+            (GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()),
+            Err(kekse_bot::bot::DiscordError::Api("profile unavailable".to_string())),
+        );
+
+        // Messages newest-first (FakeClient contract).
+        st.channel_messages.insert(
+            ticket_ch.clone(),
+            vec![
+                ChannelMessageInfo {
+                    id: "m-3".to_string(),
+                    channel_id: ticket_ch.clone(),
+                    author_id: OTHER_USER_ID.to_string(),
+                    author_username: "ghost_other".to_string(),
+                    author_global_name: "Ghost Global".to_string(),
+                    author_avatar_url: "https://cdn.discordapp.com/avatars/ghost/hash.png".to_string(),
+                    content: "Hello from departed user".to_string(),
+                    timestamp: t3,
+                    ..Default::default()
+                },
+                ChannelMessageInfo {
+                    id: "m-2".to_string(),
+                    channel_id: ticket_ch.clone(),
+                    author_id: STAFF_ID.to_string(),
+                    author_username: "bob_staff".to_string(),
+                    content: "Checking your connection logs now".to_string(),
+                    timestamp: t2,
+                    ..Default::default()
+                },
+                ChannelMessageInfo {
+                    id: "m-1".to_string(),
+                    channel_id: ticket_ch.clone(),
+                    author_id: USER_ID.to_string(),
+                    author_username: "alice_user".to_string(),
+                    content: "Please help me connect".to_string(),
+                    timestamp: t1,
+                    ..Default::default()
+                },
+            ],
+        );
+    }
+
+    // Close ticket #1 as claiming staff.
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash(
+                STAFF_ID,
+                Permissions::VIEW_CHANNEL,
+                vec![ROLE_STAFF],
+                &ticket_ch,
+                "ticket",
+                vec![subcmd("close", vec![opt_str("reason", "All fixed")])],
+            ),
+        )
+        .await;
+
+    let uploads = client.sent_attachments();
+    assert_eq!(uploads.len(), 1, "expected one multi-attachment upload message");
+    assert_eq!(uploads[0].channel_id, CH_TICKET_LOG);
+    let filenames: Vec<&str> = uploads[0]
+        .files
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        filenames,
+        vec![
+            "ticket-1.txt",
+            "ticket-1-simple.html",
+            "ticket-1-rich.html",
+        ]
+    );
+
+    let txt = String::from_utf8(uploads[0].files[0].1.clone()).unwrap();
+    let simple = String::from_utf8(uploads[0].files[1].1.clone()).unwrap();
+    let rich = String::from_utf8(uploads[0].files[2].1.clone()).unwrap();
+
+    assert!(txt.contains("Please help me connect"));
+    assert!(txt.contains("Checking your connection logs now"));
+    assert!(txt.contains("Hello from departed user"));
+
+    for (label, html) in [("simple", &simple), ("rich", &rich)] {
+        assert!(html.contains("Opener"), "{label} missing Opener label");
+        assert!(
+            html.contains("Claimed Staff"),
+            "{label} missing Claimed Staff label"
+        );
+        assert!(html.contains("Other"), "{label} missing Other label");
+        assert!(html.contains("alice_user"), "{label} missing opener username");
+        assert!(html.contains("AliceNick"), "{label} missing opener nickname");
+        assert!(html.contains("bob_staff"), "{label} missing claimer username");
+        assert!(html.contains("BobHelper"), "{label} missing claimer nickname");
+        assert!(html.contains("Support Staff"), "{label} missing staff role name");
+        assert!(html.contains("Jailed"), "{label} missing opener role name");
+        assert!(
+            html.contains("https://cdn.discordapp.com/avatars/alice/hash.png"),
+            "{label} missing opener avatar URL"
+        );
+        assert!(
+            html.contains("https://cdn.discordapp.com/avatars/bob/hash.png"),
+            "{label} missing claimer avatar URL"
+        );
+        assert!(
+            html.contains("ghost_other"),
+            "{label} missing fallback username for departed user"
+        );
+        assert!(
+            html.contains("https://cdn.discordapp.com/avatars/ghost/hash.png"),
+            "{label} missing fallback avatar URL for departed user"
+        );
+        assert!(
+            html.contains("Please help me connect"),
+            "{label} missing opener message"
+        );
+        assert!(
+            html.contains("Checking your connection logs now"),
+            "{label} missing claimer message"
+        );
+        assert!(
+            html.contains("Hello from departed user"),
+            "{label} missing other user message"
+        );
+    }
+
+    assert!(client.deleted_channels().contains(&ticket_ch));
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -6,6 +6,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use tracing::{error, warn};
 
 mod panel;
+mod transcript;
 
 use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
@@ -13,7 +14,8 @@ use crate::bot::{
     is_valid_snowflake, reply_ephemeral, reply_or_edit, truncate_runes, ActionRow, ButtonStyle,
     ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
     CommandOptionValue, Component, CreateChannelSpec, DiscordClient, DiscordError, Embed,
-    EmbedField, Interaction, InteractionContextType, InteractionResponse, InteractionResponseData,
+    EmbedField, GuildMemberProfile, Interaction, InteractionContextType, InteractionResponse,
+    InteractionResponseData,
     InteractionResponseType, MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData,
     Permissions, Router, SelectMenuKind, SelectOption, TextInputStyle, DEFAULT_EMBED_COLOR,
 };
@@ -1287,19 +1289,22 @@ impl TicketService {
             .ok()
             .flatten();
 
-        let is_opener = !caller_id.is_empty() && caller_id == ticket.opener_id;
-        let is_staff = self
-            .is_ticket_staff_or_mod(&client, &interaction, category.as_ref(), &caller_id)
-            .await;
+        let has_manage_channels =
+            has_permission(interaction.member.as_ref(), Permissions::MANAGE_CHANNELS);
+        let is_staff = if !has_manage_channels && ticket.claimed_by.is_empty() {
+            self.is_ticket_staff_or_mod(&client, &interaction, category.as_ref(), &caller_id)
+                .await
+        } else {
+            false
+        };
 
-        if !is_opener && !is_staff {
-            reply_or_edit(
-                &client,
-                &interaction,
-                deferred,
-                "Only the ticket opener, ticket staff, or moderators with Manage Channels can close this ticket.",
-            )
-            .await;
+        if !can_close_ticket(&ticket, &caller_id, is_staff, has_manage_channels) {
+            let msg = if ticket.claimed_by.is_empty() {
+                "Only ticket staff or members with Manage Channels can close this ticket."
+            } else {
+                "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+            };
+            reply_or_edit(&client, &interaction, deferred, msg).await;
             return;
         }
 
@@ -1432,17 +1437,87 @@ impl TicketService {
                 self.default_embed_color,
             );
             sanitize_embed_bounds(&mut summary_embed);
-            let filename = format!("ticket-{}.txt", ticket.ticket_number);
+            let guild_roles = client
+                .guild_roles_list(&interaction.guild_id)
+                .await
+                .unwrap_or_default();
+
+            let mut participant_ids = BTreeSet::new();
+            for msg in &messages {
+                if !msg.author_id.is_empty() {
+                    participant_ids.insert(msg.author_id.clone());
+                }
+            }
+            for uid in [&ticket.opener_id, &ticket.claimed_by, &caller_id] {
+                if !uid.is_empty() {
+                    participant_ids.insert(uid.clone());
+                }
+            }
+
+            let mut profiles: HashMap<String, GuildMemberProfile> = HashMap::new();
+            for uid in participant_ids {
+                match client
+                    .guild_member_profile(&interaction.guild_id, &uid)
+                    .await
+                {
+                    Ok(profile) => {
+                        profiles.insert(uid, profile);
+                    }
+                    Err(_) => {
+                        if let Ok(role_ids) = client
+                            .guild_member_roles_list(&interaction.guild_id, &uid)
+                            .await
+                        {
+                            profiles.insert(
+                                uid.clone(),
+                                GuildMemberProfile {
+                                    user_id: uid,
+                                    role_ids,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            let ctx = transcript::build_transcript_context(
+                &ticket,
+                category.as_ref(),
+                &caller_id,
+                &reason,
+                &messages,
+                &profiles,
+                &guild_roles,
+                fetch_warning.as_deref(),
+                now,
+            );
+            let simple_html = transcript::render_simple_html(&ctx);
+            let rich_html = transcript::render_rich_html(&ctx);
+
+            let files = vec![
+                (
+                    format!("ticket-{}.txt", ticket.ticket_number),
+                    transcript.as_bytes().to_vec(),
+                ),
+                (
+                    format!("ticket-{}-simple.html", ticket.ticket_number),
+                    simple_html.into_bytes(),
+                ),
+                (
+                    format!("ticket-{}-rich.html", ticket.ticket_number),
+                    rich_html.into_bytes(),
+                ),
+            ];
             if let Err(err) = client
-                .channel_message_send_with_attachment(
+                .channel_message_send_with_attachments(
                     ch_id,
                     MessageSend {
                         embeds: vec![summary_embed],
                         suppress_mentions: true,
                         ..Default::default()
                     },
-                    &filename,
-                    transcript.as_bytes().to_vec(),
+                    files,
                 )
                 .await
             {
@@ -1530,6 +1605,27 @@ impl TicketService {
             audit.log_bot_action(client, entry).await;
         }
     }
+}
+
+/// Returns whether `caller_id` is authorized to close `ticket`.
+///
+/// Claimed tickets can only be closed by the claiming staff member or a member
+/// with `MANAGE_CHANNELS`. Unclaimed tickets can be closed by category staff
+/// (`is_staff_or_mod`) or a member with `MANAGE_CHANNELS`. The ticket opener
+/// has no implicit close permission.
+fn can_close_ticket(
+    ticket: &TicketRecord,
+    caller_id: &str,
+    is_staff_or_mod: bool,
+    has_manage_channels: bool,
+) -> bool {
+    if has_manage_channels {
+        return true;
+    }
+    if !ticket.claimed_by.is_empty() {
+        return !caller_id.is_empty() && caller_id == ticket.claimed_by;
+    }
+    is_staff_or_mod
 }
 
 pub fn parse_questions(raw: &str) -> Vec<String> {
@@ -2151,6 +2247,7 @@ mod tests {
                 content: "First message".to_string(),
                 attachment_urls: vec![],
                 timestamp: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 1).unwrap(),
+                ..Default::default()
             },
             ChannelMessageInfo {
                 id: "m2".to_string(),
@@ -2160,6 +2257,7 @@ mod tests {
                 content: "Second message".to_string(),
                 attachment_urls: vec![],
                 timestamp: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 2).unwrap(),
+                ..Default::default()
             },
         ];
 
@@ -2168,6 +2266,65 @@ mod tests {
         let idx2 = t.find("Second message").unwrap();
         assert!(idx1 < idx2);
         assert!(t.contains("Crash on launch"));
+    }
+
+    fn sample_ticket_for_close(claimed_by: &str) -> TicketRecord {
+        TicketRecord {
+            id: 1,
+            guild_id: "g1".to_string(),
+            ticket_number: 1,
+            category_id: 1,
+            channel_id: "ch-1".to_string(),
+            opener_id: "opener-1".to_string(),
+            status: "open".to_string(),
+            form_answers: vec![],
+            claimed_by: claimed_by.to_string(),
+            closed_by: String::new(),
+            transcript: String::new(),
+            created_at_ms: 1000,
+            closed_at_ms: None,
+        }
+    }
+
+    #[test]
+    fn can_close_opener_cannot_close_unclaimed_ticket() {
+        let ticket = sample_ticket_for_close("");
+        assert!(!can_close_ticket(&ticket, "opener-1", false, false));
+    }
+
+    #[test]
+    fn can_close_opener_cannot_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(!can_close_ticket(&ticket, "opener-1", false, false));
+    }
+
+    #[test]
+    fn can_close_staff_can_close_unclaimed_ticket() {
+        let ticket = sample_ticket_for_close("");
+        assert!(can_close_ticket(&ticket, "staff-1", true, false));
+    }
+
+    #[test]
+    fn can_close_other_staff_cannot_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(!can_close_ticket(&ticket, "other-staff", true, false));
+    }
+
+    #[test]
+    fn can_close_claimer_can_close_claimed_ticket() {
+        let ticket = sample_ticket_for_close("claimer-1");
+        assert!(can_close_ticket(&ticket, "claimer-1", false, false));
+        assert!(can_close_ticket(&ticket, "claimer-1", true, false));
+    }
+
+    #[test]
+    fn can_close_manage_channels_can_close_claimed_and_unclaimed() {
+        let unclaimed = sample_ticket_for_close("");
+        let claimed = sample_ticket_for_close("claimer-1");
+        assert!(can_close_ticket(&unclaimed, "mod-1", true, true));
+        assert!(can_close_ticket(&unclaimed, "mod-1", false, true));
+        assert!(can_close_ticket(&claimed, "mod-1", true, true));
+        assert!(can_close_ticket(&claimed, "mod-1", false, true));
     }
 
     mod m5_tests {
@@ -2900,6 +3057,7 @@ mod tests {
                 );
             }
             clock_ms.store(1_700_000_200_000, Ordering::SeqCst);
+            // Opener cannot close without staff role or MANAGE_CHANNELS
             svc.handle_ticket_cmd(
                 client.clone(),
                 slash_cmd(
@@ -2907,6 +3065,28 @@ mod tests {
                     &rec.channel_id,
                     "u1",
                     Permissions::VIEW_CHANNEL,
+                    "close",
+                    vec![],
+                ),
+            )
+            .await;
+            assert_eq!(
+                tickets
+                    .get_ticket_by_id("g1", rec.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                "open"
+            );
+
+            svc.handle_ticket_cmd(
+                client.clone(),
+                slash_cmd(
+                    "g1",
+                    &rec.channel_id,
+                    "mod-1",
+                    Permissions::MANAGE_CHANNELS,
                     "close",
                     vec![],
                 ),
@@ -2945,8 +3125,8 @@ mod tests {
                 slash_cmd(
                     "g1",
                     &rec2.channel_id,
-                    "u2",
-                    Permissions::VIEW_CHANNEL,
+                    "mod-1",
+                    Permissions::MANAGE_CHANNELS,
                     "close",
                     vec![],
                 ),

@@ -43,12 +43,12 @@ use super::types::{
     ButtonStyle, ChannelCreateEvent, ChannelDeleteEvent, ChannelInfo, ChannelMessageInfo,
     ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
     CommandOptionValue, Component, CreateChannelSpec, Embed, GuildBanAddEvent, GuildMemberAdd,
-    GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent, GuildRoleDetails,
-    GuildRoleSpec, Interaction, InteractionContextType, InteractionData, InteractionResponse,
-    InteractionResponseData, InteractionResponseType, InteractionType, Member, Message,
-    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, PermissionOverwriteData,
-    Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, TextInputStyle,
-    User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
+    GuildMemberProfile, GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent,
+    GuildRoleDetails, GuildRoleSpec, Interaction, InteractionContextType, InteractionData,
+    InteractionResponse, InteractionResponseData, InteractionResponseType, InteractionType,
+    Member, Message, MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData,
+    PermissionOverwriteData, Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate,
+    SelectMenuKind, TextInputStyle, User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 pub struct SerenityAdapter {
@@ -302,27 +302,7 @@ impl DiscordClient for SerenityAdapter {
     ) -> Result<(), DiscordError> {
         let http = self.http()?;
         let cid = parse_channel_id(channel_id)?;
-        let mut builder = CreateMessage::new();
-        if !data.content.is_empty() {
-            builder = builder.content(data.content);
-        }
-        if !data.embeds.is_empty() {
-            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
-        }
-        if !data.components.is_empty() {
-            let rows: Vec<CreateActionRow> = data
-                .components
-                .into_iter()
-                .filter_map(try_to_serenity_action_row)
-                .collect();
-            if !rows.is_empty() {
-                builder = builder.components(rows);
-            }
-        }
-        if data.suppress_mentions {
-            builder =
-                builder.allowed_mentions(CreateAllowedMentions::new().empty_users().empty_roles());
-        }
+        let builder = build_create_message(data);
         cid.send_message(http, builder)
             .await
             .map(|_| ())
@@ -680,14 +660,20 @@ impl DiscordClient for SerenityAdapter {
             .map_err(|e| self.map_err(e))?;
         Ok(msgs
             .into_iter()
-            .map(|m| ChannelMessageInfo {
-                id: m.id.get().to_string(),
-                channel_id: m.channel_id.get().to_string(),
-                author_id: m.author.id.get().to_string(),
-                author_username: m.author.name,
-                content: m.content,
-                attachment_urls: m.attachments.into_iter().map(|a| a.url).collect(),
-                timestamp: ts_to_chrono(m.timestamp),
+            .map(|m| {
+                let author_avatar_url = m.author.avatar_url().unwrap_or_default();
+                ChannelMessageInfo {
+                    id: m.id.get().to_string(),
+                    channel_id: m.channel_id.get().to_string(),
+                    author_id: m.author.id.get().to_string(),
+                    author_username: m.author.name,
+                    author_global_name: m.author.global_name.unwrap_or_default(),
+                    author_avatar_url,
+                    author_is_bot: m.author.bot,
+                    content: m.content,
+                    attachment_urls: m.attachments.into_iter().map(|a| a.url).collect(),
+                    timestamp: ts_to_chrono(m.timestamp),
+                }
             })
             .collect())
     }
@@ -699,30 +685,26 @@ impl DiscordClient for SerenityAdapter {
         filename: &str,
         bytes: Vec<u8>,
     ) -> Result<(), DiscordError> {
+        self.channel_message_send_with_attachments(
+            channel_id,
+            data,
+            vec![(filename.to_string(), bytes)],
+        )
+        .await
+    }
+
+    async fn channel_message_send_with_attachments(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), DiscordError> {
         let http = self.http()?;
         let cid = parse_channel_id(channel_id)?;
-        let mut builder = CreateMessage::new();
-        if !data.content.is_empty() {
-            builder = builder.content(data.content);
+        let mut builder = build_create_message(data);
+        for (filename, bytes) in files {
+            builder = builder.add_file(CreateAttachment::bytes(bytes, filename));
         }
-        if !data.embeds.is_empty() {
-            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
-        }
-        if !data.components.is_empty() {
-            let rows: Vec<CreateActionRow> = data
-                .components
-                .into_iter()
-                .filter_map(try_to_serenity_action_row)
-                .collect();
-            if !rows.is_empty() {
-                builder = builder.components(rows);
-            }
-        }
-        if data.suppress_mentions {
-            builder =
-                builder.allowed_mentions(CreateAllowedMentions::new().empty_users().empty_roles());
-        }
-        builder = builder.add_file(CreateAttachment::bytes(bytes, filename));
         cid.send_message(http, builder)
             .await
             .map(|_| ())
@@ -934,6 +916,28 @@ impl DiscordClient for SerenityAdapter {
         Ok(member.roles.iter().map(|r| r.get().to_string()).collect())
     }
 
+    async fn guild_member_profile(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<GuildMemberProfile, DiscordError> {
+        let member = self.resolve_member(guild_id, user_id).await?;
+        let avatar_url = member
+            .avatar_url()
+            .or_else(|| member.user.avatar_url())
+            .unwrap_or_default();
+        let role_ids = member.roles.iter().map(|r| r.get().to_string()).collect();
+        Ok(GuildMemberProfile {
+            user_id: member.user.id.get().to_string(),
+            username: member.user.name,
+            global_name: member.user.global_name.unwrap_or_default(),
+            nickname: member.nick.unwrap_or_default(),
+            avatar_url,
+            is_bot: member.user.bot,
+            role_ids,
+        })
+    }
+
     async fn channel_webhooks_list(
         &self,
         channel_id: &str,
@@ -1142,6 +1146,31 @@ fn parse_message_id(raw: &str) -> Result<MessageId, DiscordError> {
 
 fn parse_webhook_id(raw: &str) -> Result<WebhookId, DiscordError> {
     parse_u64_id(raw).map(WebhookId::new)
+}
+
+fn build_create_message(data: MessageSend) -> CreateMessage {
+    let mut builder = CreateMessage::new();
+    if !data.content.is_empty() {
+        builder = builder.content(data.content);
+    }
+    if !data.embeds.is_empty() {
+        builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+    }
+    if !data.components.is_empty() {
+        let rows: Vec<CreateActionRow> = data
+            .components
+            .into_iter()
+            .filter_map(try_to_serenity_action_row)
+            .collect();
+        if !rows.is_empty() {
+            builder = builder.components(rows);
+        }
+    }
+    if data.suppress_mentions {
+        builder =
+            builder.allowed_mentions(CreateAllowedMentions::new().empty_users().empty_roles());
+    }
+    builder
 }
 
 pub fn to_serenity_embed(e: Embed) -> CreateEmbed {

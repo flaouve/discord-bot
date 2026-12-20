@@ -607,9 +607,23 @@ pub struct ChannelMessageInfo {
     pub channel_id: String,
     pub author_id: String,
     pub author_username: String,
+    pub author_global_name: String,
+    pub author_avatar_url: String,
+    pub author_is_bot: bool,
     pub content: String,
     pub attachment_urls: Vec<String>,
     pub timestamp: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuildMemberProfile {
+    pub user_id: String,
+    pub username: String,
+    pub global_name: String,
+    pub nickname: String,
+    pub avatar_url: String,
+    pub is_bot: bool,
+    pub role_ids: Vec<String>,
 }
 
 pub fn snowflake_created_at(id: &str) -> Option<DateTime<Utc>> {
