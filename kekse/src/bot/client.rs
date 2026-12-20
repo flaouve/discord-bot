@@ -4,8 +4,8 @@ use thiserror::Error;
 
 use super::types::{
     snowflake_created_at, AuditLogEntryInfo, ChannelInfo, ChannelMessageInfo, CreateChannelSpec,
-    Embed, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse, MessageSend,
-    PermissionOverwriteData, RoleInfo, RolePositionUpdate, WebhookInfo,
+    Embed, GuildMemberProfile, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse,
+    MessageSend, PermissionOverwriteData, RoleInfo, RolePositionUpdate, WebhookInfo,
 };
 
 pub const DEFAULT_RETRY_AFTER_MS: u64 = 1000;
@@ -321,6 +321,30 @@ pub trait DiscordClient: Send + Sync {
         bytes: Vec<u8>,
     ) -> Result<(), DiscordError>;
 
+    async fn channel_message_send_with_attachments(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<(), DiscordError> {
+        let mut iter = files.into_iter();
+        let Some((first_name, first_bytes)) = iter.next() else {
+            return self.channel_message_send_complex(channel_id, data).await;
+        };
+        self.channel_message_send_with_attachment(channel_id, data, &first_name, first_bytes)
+            .await?;
+        for (name, bytes) in iter {
+            self.channel_message_send_with_attachment(
+                channel_id,
+                MessageSend::default(),
+                &name,
+                bytes,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn guild_channels_list(&self, guild_id: &str) -> Result<Vec<ChannelInfo>, DiscordError>;
 
     async fn guild_channel_create(
@@ -373,6 +397,14 @@ pub trait DiscordClient: Send + Sync {
         guild_id: &str,
         user_id: &str,
     ) -> Result<Vec<String>, DiscordError>;
+
+    async fn guild_member_profile(
+        &self,
+        _guild_id: &str,
+        _user_id: &str,
+    ) -> Result<GuildMemberProfile, DiscordError> {
+        Err(DiscordError::NilSession)
+    }
 
     async fn channel_webhooks_list(
         &self,

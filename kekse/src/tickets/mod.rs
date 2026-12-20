@@ -2151,6 +2151,7 @@ mod tests {
                 content: "First message".to_string(),
                 attachment_urls: vec![],
                 timestamp: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 1).unwrap(),
+                ..Default::default()
             },
             ChannelMessageInfo {
                 id: "m2".to_string(),
@@ -2160,6 +2161,7 @@ mod tests {
                 content: "Second message".to_string(),
                 attachment_urls: vec![],
                 timestamp: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 2).unwrap(),
+                ..Default::default()
             },
         ];
 
