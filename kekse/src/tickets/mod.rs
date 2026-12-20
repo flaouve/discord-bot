@@ -5,6 +5,9 @@ use std::sync::Arc;
 use chrono::{DateTime, SecondsFormat, Utc};
 use tracing::{error, warn};
 
+mod panel;
+
+use crate::bot::embed::sanitize_embed_bounds;
 use crate::bot::{
     apply_guild_theme, check_bot_guild_permissions, defer_ephemeral, has_permission, invoker_id,
     is_valid_snowflake, reply_ephemeral, reply_or_edit, truncate_runes, ActionRow, ButtonStyle,
@@ -21,7 +24,9 @@ use crate::store::{
 };
 
 pub const TICKET_UI_PREFIX: &str = "ticket_ui:";
+pub const TICKET_MGR_UI_PREFIX: &str = "ticket_ui:mgr:";
 pub const TICKET_MODAL_PREFIX: &str = "ticket_modal:submit:";
+pub const TICKET_MGR_MODAL_PREFIX: &str = "ticket_modal:mgr:";
 pub const MAX_OPEN_TICKETS_PER_USER: usize = 3;
 pub const MAX_MODAL_QUESTIONS: usize = 5;
 pub const MAX_MODAL_LABEL_LEN: usize = 45;
@@ -116,18 +121,18 @@ impl TicketService {
             return;
         };
         let Some((sub, opts)) = data.subcommand() else {
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                "Please choose a `/ticket` subcommand.",
-            )
-            .await;
+            self.open_manage_panel(client.as_ref(), &interaction, false, "")
+                .await;
             return;
         };
         let sub = sub.to_string();
         let opts = opts.to_vec();
 
         match sub.as_str() {
+            "manage" => {
+                self.open_manage_panel(client.as_ref(), &interaction, false, "")
+                    .await;
+            }
             "setup-defaults" => self.cmd_setup_defaults(client, interaction, &opts).await,
             "category-add" => self.cmd_category_add(client, interaction, &opts).await,
             "category-remove" => self.cmd_category_remove(client, interaction, &opts).await,
@@ -157,6 +162,12 @@ impl TicketService {
             .strip_prefix(TICKET_UI_PREFIX)
             .unwrap_or(&data.custom_id)
             .to_string();
+
+        if let Some(mgr_action) = action.strip_prefix("mgr:") {
+            self.handle_mgr_component(client, interaction, mgr_action)
+                .await;
+            return;
+        }
 
         if action == "select" {
             let Some(slug) = data.values.first().cloned() else {
@@ -579,85 +590,41 @@ impl TicketService {
         }
     }
 
-    async fn cmd_panel(
+    pub(super) async fn post_ticket_panel_to_channel(
         &self,
-        client: Arc<dyn DiscordClient>,
-        interaction: Interaction,
-        opts: &[CommandOption],
-    ) {
-        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                "You need Manage Server permission to post a ticket panel.",
-            )
-            .await;
-            return;
-        }
-        let deferred = defer_ephemeral(&client, &interaction).await;
-        let target_channel_id = sub_channel_id(opts, "channel")
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&interaction.channel_id)
-            .to_string();
+        client: &dyn DiscordClient,
+        guild_id: &str,
+        target_channel_id: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<(), String> {
         if target_channel_id.is_empty() {
-            reply_or_edit(
-                &client,
-                &interaction,
-                deferred,
-                "Target channel is required.",
-            )
-            .await;
-            return;
+            return Err("Target channel is required.".to_string());
         }
-        if let Err(err) = validate_channel_in_guild(
-            client.as_ref(),
-            &interaction.guild_id,
-            &target_channel_id,
-            "target channel",
-        )
-        .await
-        {
-            reply_or_edit(&client, &interaction, deferred, &err).await;
-            return;
-        }
+        validate_channel_in_guild(client, guild_id, target_channel_id, "target channel").await?;
 
-        let categories = match self.tickets.list_categories(&interaction.guild_id).await {
-            Ok(list) => list.into_iter().filter(|c| c.enabled).collect::<Vec<_>>(),
-            Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to load ticket categories: {err}"),
-                )
-                .await;
-                return;
-            }
-        };
-        if categories.is_empty() {
-            reply_or_edit(
-                &client,
-                &interaction,
-                deferred,
-                "No enabled ticket categories found. Run `/ticket setup-defaults` or `/ticket category-add` first.",
-            )
-            .await;
-            return;
-        }
-
-        let theme = self
-            .guilds
-            .get(&interaction.guild_id)
+        let categories = self
+            .tickets
+            .list_categories(guild_id)
             .await
-            .unwrap_or_default();
+            .map_err(|err| format!("Failed to load ticket categories: {err}"))?
+            .into_iter()
+            .filter(|c| c.enabled)
+            .collect::<Vec<_>>();
+        if categories.is_empty() {
+            return Err(
+                "No enabled ticket categories found. Run `/ticket setup-defaults` or `/ticket category-add` first."
+                    .to_string(),
+            );
+        }
 
-        let title = sub_string(opts, "title")
+        let theme = self.guilds.get(guild_id).await.unwrap_or_default();
+
+        let title = title
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Support Tickets");
-        let custom_desc = sub_string(opts, "description")
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let custom_desc = description.map(str::trim).filter(|s| !s.is_empty());
 
         let mut body = custom_desc
             .unwrap_or("Select a category below to open a private support ticket.")
@@ -728,27 +695,56 @@ impl TicketService {
             ..Default::default()
         };
 
-        if let Err(err) = client
-            .channel_message_send_complex(&target_channel_id, msg)
+        client
+            .channel_message_send_complex(target_channel_id, msg)
             .await
-        {
-            reply_or_edit(
-                &client,
+            .map_err(|err| format!("Failed to post ticket panel in <#{target_channel_id}>: {err}"))
+    }
+
+    async fn cmd_panel(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: Interaction,
+        opts: &[CommandOption],
+    ) {
+        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
+            reply_ephemeral(
+                client.as_ref(),
                 &interaction,
-                deferred,
-                &format!("Failed to post ticket panel in <#{target_channel_id}>: {err}"),
+                "You need Manage Server permission to post a ticket panel.",
             )
             .await;
             return;
         }
+        let deferred = defer_ephemeral(&client, &interaction).await;
+        let target_channel_id = sub_channel_id(opts, "channel")
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&interaction.channel_id)
+            .to_string();
 
-        reply_or_edit(
-            &client,
-            &interaction,
-            deferred,
-            &format!("Posted ticket panel to <#{target_channel_id}>."),
-        )
-        .await;
+        match self
+            .post_ticket_panel_to_channel(
+                client.as_ref(),
+                &interaction.guild_id,
+                &target_channel_id,
+                sub_string(opts, "title"),
+                sub_string(opts, "description"),
+            )
+            .await
+        {
+            Ok(()) => {
+                reply_or_edit(
+                    &client,
+                    &interaction,
+                    deferred,
+                    &format!("Posted ticket panel to <#{target_channel_id}>."),
+                )
+                .await;
+            }
+            Err(err) => {
+                reply_or_edit(&client, &interaction, deferred, &err).await;
+            }
+        }
     }
 
     async fn handle_open_request(
@@ -1719,66 +1715,6 @@ fn build_ticket_channel_name(slug: &str, opener_id: &str, now_ms: i64) -> String
     )
 }
 
-fn sanitize_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_runes(&embed.title, 256);
-    embed.description = truncate_runes(&embed.description, 4096);
-    if embed.fields.len() > 25 {
-        embed.fields.truncate(25);
-    }
-    for f in &mut embed.fields {
-        f.name = truncate_runes(&f.name, 256);
-        f.value = truncate_runes(&f.value, 1024);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, 2048);
-    }
-
-    let total = |e: &Embed| -> usize {
-        let mut t = e.title.chars().count() + e.description.chars().count();
-        for f in &e.fields {
-            t += f.name.chars().count() + f.value.chars().count();
-        }
-        if let Some(footer) = &e.footer {
-            t += footer.text.chars().count();
-        }
-        t
-    };
-
-    let mut excess = total(embed).saturating_sub(6000);
-    if excess == 0 {
-        return;
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before.saturating_sub(after));
-    }
-
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.value, &mut excess);
-    }
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.name, &mut excess);
-    }
-    trim_chars(&mut embed.description, &mut excess);
-    trim_chars(&mut embed.title, &mut excess);
-}
-
 #[cfg(test)]
 fn format_transcript(
     ticket: &TicketRecord,
@@ -1937,6 +1873,12 @@ pub fn register_with_config(
                 dm_permission: Some(false),
                 contexts: guild_ctx,
                 options: vec![
+                    CommandOptionDef {
+                        kind: CommandOptionType::SubCommand,
+                        name: "manage".to_string(),
+                        description: "Open the interactive support ticket manager".to_string(),
+                        ..Default::default()
+                    },
                     CommandOptionDef {
                         kind: CommandOptionType::SubCommand,
                         name: "setup-defaults".to_string(),
@@ -2135,6 +2077,22 @@ pub fn register_with_config(
                 let s = Arc::clone(&s);
                 Box::pin(async move {
                     s.handle_modal(client, interaction).await;
+                })
+            },
+        );
+    }
+
+    // ticket_modal:mgr: modals (MANAGE_GUILD required)
+    {
+        let s = Arc::clone(&svc);
+        router.register_modal_with_perm(
+            TICKET_MGR_MODAL_PREFIX,
+            Permissions::MANAGE_GUILD,
+            true,
+            move |client, interaction| {
+                let s = Arc::clone(&s);
+                Box::pin(async move {
+                    s.handle_mgr_modal(client, interaction).await;
                 })
             },
         );

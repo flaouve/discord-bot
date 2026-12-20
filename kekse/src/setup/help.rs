@@ -21,7 +21,7 @@ impl SetupService {
 
         let mut embed = Embed {
             title: format!("{} Help", self.bot_name),
-            description: "Here is an overview of all available commands.".to_string(),
+            description: "Here is an overview of all available commands. Use `/settings` for unified interactive management of core settings, security filters, anti-nuke, bypass, escalation, tickets, snapshots, and server templates.".to_string(),
             fields: vec![
                 EmbedField {
                     name: "Moderation".to_string(),

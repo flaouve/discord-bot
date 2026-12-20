@@ -4,7 +4,7 @@ pub mod service;
 pub mod settings_panel;
 pub mod wizard;
 
-pub use service::SetupService;
+pub use service::{SetupFeatureDeps, SetupService};
 
 use std::sync::Arc;
 
@@ -107,6 +107,30 @@ pub fn register_with_config(
                         CommandChoice {
                             name: "Event Logging".to_string(),
                             value: "logging".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Security & Filters".to_string(),
+                            value: "security".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Security Bypass".to_string(),
+                            value: "bypass".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Escalation".to_string(),
+                            value: "escalation".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Support Tickets".to_string(),
+                            value: "tickets".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Server Snapshots".to_string(),
+                            value: "snapshots".to_string(),
+                        },
+                        CommandChoice {
+                            name: "Server Templates".to_string(),
+                            value: "templates".to_string(),
                         },
                     ],
                     ..Default::default()

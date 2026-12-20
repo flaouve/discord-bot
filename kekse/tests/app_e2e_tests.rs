@@ -245,6 +245,12 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "appearance",
         "profile",
         "logging",
+        "security",
+        "bypass",
+        "escalation",
+        "tickets",
+        "snapshots",
+        "templates",
     ] {
         assert!(choices.contains(sec), "missing /settings choice {sec:?}");
     }

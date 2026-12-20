@@ -1,20 +1,33 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use crate::bot::client::{DiscordClient, DiscordError};
 use crate::bot::embed::{apply_guild_theme, parse_hex_color, truncate_runes, DEFAULT_EMBED_COLOR};
 use crate::bot::permissions::invoker_id;
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
+use crate::escalation::EscalationService;
 use crate::logging::truncate_text;
-use crate::store::{GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings};
+use crate::security::SecurityService;
+use crate::snapshot::{SnapshotService, TemplateService};
+use crate::store::{
+    EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings, SecurityRepo,
+    SnapshotRepo, TicketRepo,
+};
+use crate::tickets::TicketService;
 
-pub const MAX_EMBED_TITLE_LEN: usize = 256;
-pub const MAX_EMBED_DESC_LEN: usize = 4096;
-pub const MAX_EMBED_FIELD_NAME: usize = 256;
-pub const MAX_EMBED_FIELD_VAL: usize = 1024;
-pub const MAX_EMBED_FOOTER_LEN: usize = 2048;
-pub const MAX_EMBED_TOTAL_LEN: usize = 6000;
+#[derive(Clone, Default)]
+pub struct SetupFeatureDeps {
+    pub security_repo: Option<Arc<SecurityRepo>>,
+    pub security_svc: Option<Arc<SecurityService>>,
+    pub escalation_repo: Option<Arc<EscalationRepo>>,
+    pub escalation_svc: Option<Arc<EscalationService>>,
+    pub tickets_repo: Option<Arc<TicketRepo>>,
+    pub ticket_svc: Option<Arc<TicketService>>,
+    pub snapshots_repo: Option<Arc<SnapshotRepo>>,
+    pub snapshot_svc: Option<Arc<SnapshotService>>,
+    pub template_svc: Option<Arc<TemplateService>>,
+}
 
 #[derive(Clone)]
 pub struct SetupService {
@@ -23,6 +36,7 @@ pub struct SetupService {
     pub(crate) bot_name: String,
     pub(crate) default_embed_color: u32,
     guild_locks: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    features: Arc<OnceLock<SetupFeatureDeps>>,
 }
 
 impl SetupService {
@@ -54,7 +68,16 @@ impl SetupService {
             bot_name: name,
             default_embed_color,
             guild_locks: Arc::new(StdMutex::new(HashMap::new())),
+            features: Arc::new(OnceLock::new()),
         }
+    }
+
+    pub fn attach_features(&self, deps: SetupFeatureDeps) {
+        let _ = self.features.set(deps);
+    }
+
+    pub(crate) fn features(&self) -> Option<&SetupFeatureDeps> {
+        self.features.get()
     }
 
     pub(crate) fn guild_lock(&self, guild_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -312,6 +335,13 @@ pub(crate) fn category_effective_enabled(settings: &LogSettings, cat: LogCategor
     }
     cat.default_enabled()
 }
+
+pub const MAX_EMBED_TITLE_LEN: usize = 256;
+pub const MAX_EMBED_DESC_LEN: usize = 4096;
+pub const MAX_EMBED_FIELD_NAME: usize = 256;
+pub const MAX_EMBED_FIELD_VAL: usize = 1024;
+pub const MAX_EMBED_FOOTER_LEN: usize = 2048;
+pub const MAX_EMBED_TOTAL_LEN: usize = 6000;
 
 pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
     embed.fields.truncate(25);

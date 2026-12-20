@@ -4,14 +4,17 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, parse_hex_color};
-use crate::bot::permissions::{invoker_id, validate_assignable_role};
+use crate::bot::embed::{apply_guild_theme, parse_hex_color, status_badge};
+use crate::bot::permissions::{
+    check_invoker_admin_or_owner, invoker_id, validate_assignable_role,
+};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
     ActionRow, ButtonStyle, ChannelType, Component, Embed, EmbedField, Interaction,
     InteractionResponse, InteractionResponseData, InteractionResponseType, ModalInputValue,
-    Permissions, SelectMenuKind, TextInputStyle, EPHEMERAL_FLAG,
+    Permissions, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
+use crate::snapshot::templates::all_templates;
 use crate::store::{all_categories, GuildSettings, LogSettings};
 
 use super::service::{
@@ -64,6 +67,11 @@ impl SetupService {
             .await;
             return;
         }
+        if is_feature_section(&section) {
+            self.dispatch_feature_section(client.as_ref(), &interaction, &section, false)
+                .await;
+            return;
+        }
 
         self.respond_settings_section(
             client,
@@ -106,27 +114,17 @@ impl SetupService {
         match action {
             "nav" => {
                 let section = parts.get(1).copied().unwrap_or("");
-                if section == "logging" {
-                    self.open_log_panel(
-                        client,
-                        &interaction,
-                        InteractionResponseType::UpdateMessage,
-                    )
+                self.navigate_settings_section(client, &interaction, section)
                     .await;
-                    return;
-                }
-                if !is_valid_settings_section(section) {
-                    reply_ephemeral(client.as_ref(), &interaction, "Unknown settings section.")
-                        .await;
-                    return;
-                }
-                self.respond_settings_section(
-                    client,
-                    &interaction,
-                    section,
-                    InteractionResponseType::UpdateMessage,
-                )
-                .await;
+            }
+            "nav_select" => {
+                let section = data
+                    .values
+                    .first()
+                    .map(|s| s.trim().to_lowercase())
+                    .unwrap_or_default();
+                self.navigate_settings_section(client, &interaction, &section)
+                    .await;
             }
             "mod_ch" => {
                 if let Some(ch_id) = data
@@ -728,6 +726,118 @@ impl SetupService {
         }
     }
 
+    async fn navigate_settings_section(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        interaction: &Interaction,
+        section: &str,
+    ) {
+        if section == "logging" {
+            self.open_log_panel(
+                client,
+                interaction,
+                InteractionResponseType::UpdateMessage,
+            )
+            .await;
+            return;
+        }
+        if !is_valid_settings_section(section) {
+            reply_ephemeral(client.as_ref(), interaction, "Unknown settings section.").await;
+            return;
+        }
+        if is_feature_section(section) {
+            self.dispatch_feature_section(client.as_ref(), interaction, section, true)
+                .await;
+            return;
+        }
+        self.respond_settings_section(
+            client,
+            interaction,
+            section,
+            InteractionResponseType::UpdateMessage,
+        )
+        .await;
+    }
+
+    async fn dispatch_feature_section(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        section: &str,
+        update: bool,
+    ) {
+        if matches!(section, "snapshots" | "templates") {
+            let actor_id = invoker_id(interaction);
+            if let Err(err) =
+                check_invoker_admin_or_owner(client, &interaction.guild_id, &actor_id).await
+            {
+                reply_ephemeral(client, interaction, &err).await;
+                return;
+            }
+        }
+
+        let Some(deps) = self.features() else {
+            reply_ephemeral(client, interaction, "That feature module is not configured.").await;
+            return;
+        };
+
+        match section {
+            "security" => {
+                let Some(svc) = deps.security_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_panel_at(client, interaction, "overview", update, "")
+                    .await;
+            }
+            "bypass" => {
+                let Some(svc) = deps.security_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_bypass_panel(client, interaction, None, update, "")
+                    .await;
+            }
+            "escalation" => {
+                let Some(svc) = deps.escalation_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_panel(client, interaction, update, "").await;
+            }
+            "tickets" => {
+                let Some(svc) = deps.ticket_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_manage_panel(client, interaction, update, "").await;
+            }
+            "snapshots" => {
+                let Some(svc) = deps.snapshot_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_panel(client, interaction, update, "").await;
+            }
+            "templates" => {
+                let Some(svc) = deps.template_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_panel(client, interaction, update, "").await;
+            }
+            _ => {
+                reply_ephemeral(client, interaction, "Unknown settings section.").await;
+            }
+        }
+    }
+
     async fn respond_settings_section(
         &self,
         client: Arc<dyn DiscordClient>,
@@ -756,12 +866,15 @@ impl SetupService {
             "onboarding" => self.build_settings_onboarding(&cfg),
             "appearance" => self.build_settings_appearance(&cfg),
             "profile" => self.build_settings_profile(&cfg),
-            _ => self.build_settings_overview(
-                client.as_ref(),
-                &interaction.guild_id,
-                &cfg,
-                log_cfg.as_ref(),
-            ),
+            _ => {
+                self.build_settings_overview(
+                    client.as_ref(),
+                    &interaction.guild_id,
+                    &cfg,
+                    log_cfg.as_ref(),
+                )
+                .await
+            }
         };
 
         apply_guild_theme(
@@ -796,7 +909,7 @@ impl SetupService {
         }
     }
 
-    fn build_settings_overview(
+    async fn build_settings_overview(
         &self,
         client: &dyn DiscordClient,
         guild_id: &str,
@@ -900,6 +1013,84 @@ impl SetupService {
             });
         }
 
+        if let Some(deps) = self.features() {
+            let (mut enabled_modules, mut bypass_count, mut lockdown_active, mut esc_enabled) =
+                (0usize, 0usize, false, false);
+            if let Some(sec_repo) = deps.security_repo.as_ref() {
+                if let Ok(sec) = sec_repo.get_settings(guild_id).await {
+                    for on in [
+                        sec.honeypot_enabled,
+                        sec.link_filter_enabled,
+                        sec.file_filter_enabled,
+                        sec.anti_raid_enabled,
+                        sec.anti_nuke_enabled,
+                        sec.webhook_protection_enabled,
+                    ] {
+                        if on {
+                            enabled_modules += 1;
+                        }
+                    }
+                    lockdown_active = sec.lockdown_active;
+                    esc_enabled = sec.escalation_enabled;
+                }
+                if let Ok(entries) = sec_repo.list_whitelist(guild_id).await {
+                    bypass_count = entries.len();
+                }
+            }
+
+            let tier_count = if let Some(esc_repo) = deps.escalation_repo.as_ref() {
+                esc_repo.list_tiers(guild_id).await.map(|t| t.len()).unwrap_or(0)
+            } else {
+                0
+            };
+
+            let ticket_cat_count = if let Some(tkt_repo) = deps.tickets_repo.as_ref() {
+                tkt_repo
+                    .list_categories(guild_id)
+                    .await
+                    .map(|c| c.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+
+            let (snap_count, snap_limit) = if let Some(snap_repo) = deps.snapshots_repo.as_ref() {
+                let count = snap_repo.list(guild_id).await.map(|s| s.len()).unwrap_or(0);
+                (count, snap_repo.global_limit())
+            } else {
+                (0, 0)
+            };
+
+            let lockdown_str = if lockdown_active {
+                "🔴 Lockdown ACTIVE"
+            } else {
+                "🟢 Normal"
+            };
+            fields.push(EmbedField {
+                name: "Security & Protection".to_string(),
+                value: format!(
+                    "Modules: **{enabled_modules}/6** ON | Bypass: **{bypass_count}**\nStatus: {lockdown_str}"
+                ),
+                inline: true,
+            });
+            fields.push(EmbedField {
+                name: "Escalation & Tickets".to_string(),
+                value: format!(
+                    "Escalation: {} ({tier_count} tiers)\nTicket Categories: **{ticket_cat_count}**",
+                    status_badge(esc_enabled)
+                ),
+                inline: true,
+            });
+            fields.push(EmbedField {
+                name: "Snapshots & Templates".to_string(),
+                value: format!(
+                    "Snapshots: **{snap_count}/{snap_limit}**\nTemplates: **{}** built-in",
+                    all_templates().len()
+                ),
+                inline: true,
+            });
+        }
+
         let embed = Embed {
             title: format!("{} Settings — Overview", self.bot_name),
             description: desc,
@@ -907,7 +1098,7 @@ impl SetupService {
             ..Default::default()
         };
 
-        let components = vec![ActionRow {
+        let mut components = vec![ActionRow {
             components: vec![
                 Component::Button {
                     label: "Moderation".to_string(),
@@ -946,6 +1137,103 @@ impl SetupService {
                 },
             ],
         }];
+
+        if self.features().is_some() {
+            components.push(ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::String,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}nav_select"),
+                    placeholder: "Open Protection & Management panel...".to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: vec![
+                        SelectOption {
+                            label: "Security & Filters".to_string(),
+                            value: "security".to_string(),
+                            description: "Filters, anti-raid, anti-nuke, quarantine & jail"
+                                .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "Security Bypass".to_string(),
+                            value: "bypass".to_string(),
+                            description: "Manage role and user bypass/whitelist entries"
+                                .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "Escalation".to_string(),
+                            value: "escalation".to_string(),
+                            description: "Points, decay rate, rule weights & punishment tiers"
+                                .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "Support Tickets".to_string(),
+                            value: "tickets".to_string(),
+                            description: "Categories, modal forms & ticket panel publisher"
+                                .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "Server Snapshots".to_string(),
+                            value: "snapshots".to_string(),
+                            description: "Create, inspect, restore & configure quotas (Admin)"
+                                .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "Server Templates".to_string(),
+                            value: "templates".to_string(),
+                            description: "Preview and apply built-in server blueprints (Admin)"
+                                .to_string(),
+                            default: false,
+                        },
+                    ],
+                    channel_types: Vec::new(),
+                    disabled: false,
+                }],
+            });
+            components.push(ActionRow {
+                components: vec![
+                    Component::Button {
+                        label: "Security".to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:security"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: "Bypass".to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:bypass"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: "Escalation".to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:escalation"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: "Tickets".to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:tickets"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: "Snapshots".to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:snapshots"),
+                        disabled: false,
+                        url: None,
+                    },
+                ],
+            });
+        }
 
         (embed, components)
     }
@@ -1242,11 +1530,18 @@ impl SetupService {
     }
 }
 
+fn is_feature_section(section: &str) -> bool {
+    matches!(
+        section,
+        "security" | "bypass" | "escalation" | "tickets" | "snapshots" | "templates"
+    )
+}
+
 fn is_valid_settings_section(section: &str) -> bool {
     matches!(
         section,
         "overview" | "moderation" | "onboarding" | "appearance" | "profile" | "logging"
-    )
+    ) || is_feature_section(section)
 }
 
 pub(crate) fn modal_field_values(rows: &[Vec<ModalInputValue>]) -> HashMap<String, String> {

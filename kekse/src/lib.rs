@@ -166,7 +166,7 @@ pub fn build_app_with_config(
 
     let api_queue = Arc::new(ApiQueue::default());
     let suppression = Arc::new(ActiveOperationGuard::new());
-    let confirmations = Arc::new(ConfirmationService::new(confirmations_repo));
+    let confirmations = Arc::new(ConfirmationService::new(confirmations_repo).with_guilds(guilds.clone()));
 
     let log_svc = Arc::new(LoggingService::new(
         logs.clone(),
@@ -188,7 +188,7 @@ pub fn build_app_with_config(
         Some(log_svc.clone()),
     );
     onboarding::register(&router, guilds.clone());
-    setup::register_with_logs(&router, guilds.clone(), Some(logs.clone()), bot_name);
+    let setup_svc = setup::register_with_logs(&router, guilds.clone(), Some(logs.clone()), bot_name);
     rules::register(&router, rules.clone(), guilds.clone());
 
     let quarantine_svc = quarantine::register(
@@ -199,7 +199,7 @@ pub fn build_app_with_config(
         Some(suppression.clone()),
         audit.clone(),
     );
-    let escalation_svc = escalation::register(
+    let escalation_svc = escalation::register_with_theme(
         &router,
         security_repo.clone(),
         escalation_repo.clone(),
@@ -207,6 +207,8 @@ pub fn build_app_with_config(
         mod_svc.clone(),
         Some(quarantine_svc.clone()),
         audit.clone(),
+        guilds.clone(),
+        crate::bot::DEFAULT_EMBED_COLOR,
     );
     let (snapshot_svc, template_svc) = snapshot::register(
         &router,
@@ -247,6 +249,18 @@ pub fn build_app_with_config(
         security_repo.clone(),
         audit,
     );
+
+    setup_svc.attach_features(setup::SetupFeatureDeps {
+        security_repo: Some(security_repo.clone()),
+        security_svc: Some(security_svc.clone()),
+        escalation_repo: Some(escalation_repo.clone()),
+        escalation_svc: Some(escalation_svc.clone()),
+        tickets_repo: Some(tickets_repo.clone()),
+        ticket_svc: Some(ticket_svc.clone()),
+        snapshots_repo: Some(snapshots_repo.clone()),
+        snapshot_svc: Some(snapshot_svc.clone()),
+        template_svc: Some(template_svc.clone()),
+    });
 
     WiredApp {
         router,
@@ -302,12 +316,15 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         cfg.discord.api_max_backoff,
     ));
     let suppression = Arc::new(ActiveOperationGuard::new());
-    let confirmations = Arc::new(ConfirmationService::with_config(
-        confirmations_repo,
-        Arc::new(Utc::now),
-        cfg.discord.confirmation_ttl,
-        cfg.discord.default_embed_color,
-    ));
+    let confirmations = Arc::new(
+        ConfirmationService::with_config(
+            confirmations_repo,
+            Arc::new(Utc::now),
+            cfg.discord.confirmation_ttl,
+            cfg.discord.default_embed_color,
+        )
+        .with_guilds(guilds.clone()),
+    );
 
     let log_svc = Arc::new(LoggingService::with_runtime_config(
         logs.clone(),
@@ -338,7 +355,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         &cfg.moderation,
         cfg.discord.default_embed_color,
     );
-    setup::register_with_config(
+    let setup_svc = setup::register_with_config(
         &router,
         guilds.clone(),
         Some(logs.clone()),
@@ -361,7 +378,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         audit.clone(),
         &cfg.security,
     );
-    let escalation_svc = escalation::register(
+    let escalation_svc = escalation::register_with_theme(
         &router,
         security_repo.clone(),
         escalation_repo.clone(),
@@ -369,6 +386,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         mod_svc.clone(),
         Some(quarantine_svc.clone()),
         audit.clone(),
+        guilds.clone(),
+        cfg.discord.default_embed_color,
     );
     let (snapshot_svc, template_svc) = snapshot::register_with_config(
         &router,
@@ -416,6 +435,18 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         &cfg.tickets,
         cfg.discord.default_embed_color,
     );
+
+    setup_svc.attach_features(setup::SetupFeatureDeps {
+        security_repo: Some(security_repo.clone()),
+        security_svc: Some(security_svc.clone()),
+        escalation_repo: Some(escalation_repo.clone()),
+        escalation_svc: Some(escalation_svc.clone()),
+        tickets_repo: Some(tickets_repo.clone()),
+        ticket_svc: Some(ticket_svc.clone()),
+        snapshots_repo: Some(snapshots_repo.clone()),
+        snapshot_svc: Some(snapshot_svc.clone()),
+        template_svc: Some(template_svc.clone()),
+    });
 
     WiredApp {
         router,
