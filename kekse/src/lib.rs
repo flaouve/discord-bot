@@ -446,14 +446,17 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         &cfg.tickets,
         cfg.discord.default_embed_color,
     );
-    let feedback_svc = feedback::register_with_config(
-        &router,
-        feedback_repo.clone(),
-        guilds.clone(),
-        &cfg.bot_name,
-        &cfg.feedback.bot_feedback_channel_id,
-        cfg.discord.default_embed_color,
+    let feedback_svc = Arc::new(
+        FeedbackService::new_with_config(
+            feedback_repo.clone(),
+            guilds.clone(),
+            &cfg.bot_name,
+            &cfg.feedback.bot_feedback_channel_id,
+            cfg.discord.default_embed_color,
+        )
+        .with_bot_owner_id(&cfg.feedback.bot_owner_id),
     );
+    feedback::register_service(&router, feedback_svc.clone());
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),

@@ -4,7 +4,9 @@ use tracing::warn;
 
 mod panel;
 
-pub use panel::{build_chooser_response, build_feedback_modal, build_submission_embed};
+pub use panel::{
+    build_chooser_response, build_feedback_modal, build_owner_dm_embed, build_submission_embed,
+};
 
 use crate::bot::{
     has_permission, reply_ephemeral, truncate_runes, CommandDef, DiscordClient, Interaction,
@@ -25,6 +27,7 @@ pub struct FeedbackService {
     guilds: Arc<GuildRepo>,
     bot_name: String,
     bot_feedback_channel_id: String,
+    bot_owner_id: String,
     default_embed_color: u32,
 }
 
@@ -51,8 +54,14 @@ impl FeedbackService {
                 trimmed_name.to_string()
             },
             bot_feedback_channel_id: bot_feedback_channel_id.into().trim().to_string(),
+            bot_owner_id: String::new(),
             default_embed_color,
         }
+    }
+
+    pub fn with_bot_owner_id(mut self, bot_owner_id: impl Into<String>) -> Self {
+        self.bot_owner_id = bot_owner_id.into().trim().to_string();
+        self
     }
 
     pub async fn handle_feedback_cmd(
@@ -196,7 +205,7 @@ impl FeedbackService {
                         client.as_ref(),
                         &interaction,
                         &format!(
-                            "Your feedback (#{}) was saved. Note: no feedback channel is configured for this server yet.",
+                            "Thank you for your feedback! Feedback #{} has been saved. No feedback channel is configured yet.",
                             record.id
                         ),
                     )
@@ -216,7 +225,7 @@ impl FeedbackService {
                             client.as_ref(),
                             &interaction,
                             &format!(
-                                "Feedback #{} submitted and posted to <#{channel_id}>.",
+                                "Thank you for your feedback! Feedback #{} has been sent to <#{channel_id}>.",
                                 record.id
                             ),
                         )
@@ -234,7 +243,7 @@ impl FeedbackService {
                             client.as_ref(),
                             &interaction,
                             &format!(
-                                "Your feedback (#{}) was saved, but delivery to <#{channel_id}> failed.",
+                                "Thank you for your feedback! Feedback #{} has been saved, but delivery to <#{channel_id}> failed.",
                                 record.id
                             ),
                         )
@@ -243,53 +252,82 @@ impl FeedbackService {
                 }
             }
             FeedbackTarget::Bot => {
-                let channel_id = self.bot_feedback_channel_id.as_str();
-                if channel_id.is_empty() {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Your bot feedback (#{}) was saved. Thank you!", record.id),
-                    )
-                    .await;
-                    return;
+                let mut delivered = false;
+
+                let resolved_owner_id = if !self.bot_owner_id.is_empty() {
+                    Some(self.bot_owner_id.clone())
+                } else {
+                    match client.bot_owner_id().await {
+                        Ok(id) => id.filter(|s| !s.trim().is_empty()),
+                        Err(err) => {
+                            warn!(
+                                feedback_id = record.id,
+                                error = %err,
+                                "failed to resolve bot owner id for feedback DM"
+                            );
+                            None
+                        }
+                    }
+                };
+
+                if let Some(owner_id) = resolved_owner_id {
+                    let guild_name = if record.guild_id.is_empty() {
+                        String::new()
+                    } else {
+                        client.guild_name(&record.guild_id)
+                    };
+                    let dm_embed = build_owner_dm_embed(
+                        &record,
+                        &self.bot_name,
+                        &guild_name,
+                        self.default_embed_color,
+                    );
+                    match client.user_dm_send_embed(&owner_id, dm_embed).await {
+                        Ok(()) => delivered = true,
+                        Err(err) => {
+                            warn!(
+                                feedback_id = record.id,
+                                owner_id,
+                                error = %err,
+                                "failed to DM bot owner for feedback"
+                            );
+                        }
+                    }
                 }
 
-                let embed = build_submission_embed(
-                    &record,
-                    &self.bot_name,
-                    &guild_theme,
-                    self.default_embed_color,
-                );
-                match client.channel_message_send_embed(channel_id, embed).await {
-                    Ok(()) => {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
-                                "Feedback #{} saved and sent to the bot team. Thank you!",
-                                record.id
-                            ),
-                        )
-                        .await;
-                    }
-                    Err(err) => {
-                        warn!(
-                            feedback_id = record.id,
-                            channel_id,
-                            error = %err,
-                            "failed to deliver bot feedback embed"
-                        );
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
-                                "Your bot feedback (#{}) was saved, but delivery to the bot team channel failed.",
-                                record.id
-                            ),
-                        )
-                        .await;
+                let channel_id = self.bot_feedback_channel_id.as_str();
+                if !channel_id.is_empty() {
+                    let embed = build_submission_embed(
+                        &record,
+                        &self.bot_name,
+                        &guild_theme,
+                        self.default_embed_color,
+                    );
+                    match client.channel_message_send_embed(channel_id, embed).await {
+                        Ok(()) => delivered = true,
+                        Err(err) => {
+                            warn!(
+                                feedback_id = record.id,
+                                channel_id,
+                                error = %err,
+                                "failed to deliver bot feedback embed"
+                            );
+                        }
                     }
                 }
+
+                let reply = if delivered {
+                    format!(
+                        "Thank you for your feedback! Feedback #{} has been sent to the {} team.",
+                        record.id, self.bot_name
+                    )
+                } else {
+                    format!(
+                        "Thank you for your feedback! Feedback #{} has been saved.",
+                        record.id
+                    )
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &reply).await;
             }
         }
     }
@@ -423,6 +461,10 @@ pub fn register_with_config(
         bot_feedback_channel_id,
         default_embed_color,
     ));
+    register_service(router, svc)
+}
+
+pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<FeedbackService> {
 
     let cmd_svc = svc.clone();
     router.register_command(

@@ -261,6 +261,7 @@ impl Default for SnapshotsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FeedbackConfig {
     pub bot_feedback_channel_id: String,
+    pub bot_owner_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -605,6 +606,7 @@ fn build_config_from_env() -> Result<Config, ConfigError> {
 
     let feedback = FeedbackConfig {
         bot_feedback_channel_id: env_or_empty("BOT_FEEDBACK_CHANNEL_ID").trim().to_string(),
+        bot_owner_id: env_or_empty("BOT_OWNER_ID").trim().to_string(),
     };
 
     Ok(Config {

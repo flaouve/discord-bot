@@ -426,6 +426,20 @@ pub trait DiscordClient: Send + Sync {
     ) -> Result<crate::snapshot::DiscordTemplateData, DiscordError> {
         Err(DiscordError::NilSession)
     }
+
+    async fn bot_owner_id(&self) -> Result<Option<String>, DiscordError> {
+        Ok(None)
+    }
+
+    async fn user_dm_send_embed(
+        &self,
+        _user_id: &str,
+        _embed: Embed,
+    ) -> Result<(), DiscordError> {
+        Err(DiscordError::Api(
+            "user_dm_send_embed not implemented".to_string(),
+        ))
+    }
 }
 
 #[cfg(test)]

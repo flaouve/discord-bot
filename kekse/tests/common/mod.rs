@@ -52,6 +52,12 @@ pub struct RecordedEmbed {
 }
 
 #[derive(Debug, Clone)]
+pub struct RecordedUserDm {
+    pub user_id: String,
+    pub embed: Embed,
+}
+
+#[derive(Debug, Clone)]
 pub struct RecordedComplexMessage {
     pub channel_id: String,
     pub data: MessageSend,
@@ -142,6 +148,9 @@ pub struct RecordedNickname {
 #[derive(Debug, Default)]
 pub struct FakeClientState {
     pub bot_user_id: String,
+    pub bot_owner_id: Option<String>,
+    pub bot_owner_id_error: Option<DiscordError>,
+    pub fail_user_dm: Option<DiscordError>,
     pub next_id_seq: u64,
     pub guild_names: HashMap<String, String>,
     pub channel_names: HashMap<String, String>,
@@ -186,6 +195,7 @@ pub struct FakeClientState {
     pub followups: Vec<RecordedFollowup>,
     pub messages: Vec<RecordedMessage>,
     pub embeds: Vec<RecordedEmbed>,
+    pub user_dms: Vec<RecordedUserDm>,
     pub complex_messages: Vec<RecordedComplexMessage>,
     pub attachment_messages: Vec<RecordedAttachmentMessage>,
     pub sent_attachments: Vec<RecordedMultiAttachmentMessage>,
@@ -250,6 +260,10 @@ impl FakeClient {
 
     pub fn embeds(&self) -> Vec<RecordedEmbed> {
         self.state.lock().unwrap().embeds.clone()
+    }
+
+    pub fn user_dms(&self) -> Vec<RecordedUserDm> {
+        self.state.lock().unwrap().user_dms.clone()
     }
 
     pub fn complex_messages(&self) -> Vec<RecordedComplexMessage> {
@@ -1113,5 +1127,25 @@ impl DiscordClient for FakeClient {
             .get(code)
             .cloned()
             .unwrap_or_else(|| Err(DiscordError::Api(format!("Template not found: {code}"))))
+    }
+
+    async fn bot_owner_id(&self) -> Result<Option<String>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        if let Some(err) = &st.bot_owner_id_error {
+            return Err(err.clone());
+        }
+        Ok(st.bot_owner_id.clone())
+    }
+
+    async fn user_dm_send_embed(&self, user_id: &str, embed: Embed) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        if let Some(err) = &st.fail_user_dm {
+            return Err(err.clone());
+        }
+        st.user_dms.push(RecordedUserDm {
+            user_id: user_id.to_string(),
+            embed,
+        });
+        Ok(())
     }
 }

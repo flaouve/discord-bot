@@ -15,6 +15,7 @@ use kekse_bot::feedback::FEEDBACK_MODAL_PREFIX;
 const GUILD_ID: &str = "100000000000000070";
 const BOT_ID: &str = "100000000000000071";
 const ADMIN_ID: &str = "100000000000000072";
+const OWNER_ID: &str = "100000000000000099";
 const BOT_FB_CHANNEL: &str = "200000000000000071";
 
 fn slash_cmd(name: &str, options: Vec<CommandOption>) -> Interaction {
@@ -147,6 +148,7 @@ fn test_config(bot_feedback_channel_id: &str) -> Config {
         bot_name: "Kekse".to_string(),
         feedback: FeedbackConfig {
             bot_feedback_channel_id: bot_feedback_channel_id.to_string(),
+            bot_owner_id: String::new(),
         },
         ..Default::default()
     }
@@ -183,6 +185,27 @@ async fn build_app_from_config_forwards_bot_feedback_channel_id() {
     assert_eq!(embeds.len(), 1, "expected embed posted to bot feedback channel");
     assert_eq!(embeds[0].channel_id, BOT_FB_CHANNEL);
     assert!(embeds[0].embed.description.contains("Steps to reproduce"));
+}
+
+#[tokio::test]
+async fn build_app_from_config_forwards_bot_owner_id() {
+    let db = open_memory_db();
+    let mut cfg = test_config("");
+    cfg.feedback.bot_owner_id = OWNER_ID.to_string();
+    let app = build_app_from_config(db, &cfg);
+    let client = Arc::new(FakeClient::new(BOT_ID));
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            bot_feedback_modal_submit("Owner DM", "Forwarded via config"),
+        )
+        .await;
+
+    let dms = client.user_dms();
+    assert_eq!(dms.len(), 1, "expected DM embed sent to configured bot_owner_id");
+    assert_eq!(dms[0].user_id, OWNER_ID);
+    assert!(dms[0].embed.description.contains("Forwarded via config"));
 }
 
 #[tokio::test]

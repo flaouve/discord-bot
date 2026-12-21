@@ -1,8 +1,8 @@
 use crate::bot::{
     apply_guild_theme, channel_status, has_permission, reply_ephemeral, sanitize_embed_bounds,
     truncate_runes, ActionRow, ButtonStyle, ChannelType, Component, DiscordClient, Embed,
-    EmbedField, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
-    Permissions, SelectMenuKind, TextInputStyle, EPHEMERAL_FLAG,
+    EmbedField, EmbedFooter, Interaction, InteractionResponse, InteractionResponseData,
+    InteractionResponseType, Permissions, SelectMenuKind, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::store::{FeedbackRecord, FeedbackTarget, GuildSettings};
 
@@ -167,6 +167,65 @@ pub fn build_submission_embed(
         &guild_theme.embed_footer,
         default_color,
     );
+    sanitize_embed_bounds(&mut embed);
+    embed
+}
+
+pub fn build_owner_dm_embed(
+    record: &FeedbackRecord,
+    bot_name: &str,
+    guild_name: &str,
+    default_color: u32,
+) -> Embed {
+    let sender = if record.username.is_empty() {
+        format!("<@{}>", record.user_id)
+    } else {
+        record.username.clone()
+    };
+    let origin = if record.guild_id.is_empty() {
+        "Direct Message".to_string()
+    } else if !guild_name.trim().is_empty() {
+        format!("{} ({})", guild_name.trim(), record.guild_id)
+    } else {
+        format!("Server ({})", record.guild_id)
+    };
+
+    let mut fields = vec![
+        EmbedField {
+            name: "From".to_string(),
+            value: if record.username.is_empty() {
+                format!("<@{}>", record.user_id)
+            } else {
+                format!("<@{}> ({})", record.user_id, record.username)
+            },
+            inline: true,
+        },
+        EmbedField {
+            name: "Origin".to_string(),
+            value: origin,
+            inline: true,
+        },
+    ];
+
+    if !record.subject.is_empty() {
+        fields.push(EmbedField {
+            name: "Topic".to_string(),
+            value: truncate_runes(&record.subject, 1024),
+            inline: false,
+        });
+    }
+
+    let mut embed = Embed {
+        title: truncate_runes(&format!("New Bot Feedback from {sender}"), 256),
+        description: truncate_runes(&record.content, 4096),
+        fields,
+        footer: Some(EmbedFooter {
+            text: truncate_runes(&format!("{bot_name} • Feedback #{}", record.id), 2048),
+            ..Default::default()
+        }),
+        color: Some(default_color),
+        ..Default::default()
+    };
     sanitize_embed_bounds(&mut embed);
     embed
 }

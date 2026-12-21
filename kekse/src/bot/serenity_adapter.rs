@@ -1047,6 +1047,32 @@ impl DiscordClient for SerenityAdapter {
         self.fetch_discord_template_with_base("https://discord.com/api/v10", code)
             .await
     }
+
+    async fn bot_owner_id(&self) -> Result<Option<String>, DiscordError> {
+        let http = self.http()?;
+        let info = http
+            .get_current_application_info()
+            .await
+            .map_err(|e| self.map_err(e))?;
+        if let Some(owner) = info.owner {
+            return Ok(Some(owner.id.get().to_string()));
+        }
+        Ok(info.team.map(|t| t.owner_user_id.get().to_string()))
+    }
+
+    async fn user_dm_send_embed(&self, user_id: &str, embed: Embed) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let uid = parse_user_id(user_id)?;
+        let dm = uid
+            .create_dm_channel(http)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        let builder = CreateMessage::new().embed(to_serenity_embed(embed));
+        dm.send_message(http, builder)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
 }
 
 fn ts_to_chrono(ts: Timestamp) -> DateTime<Utc> {

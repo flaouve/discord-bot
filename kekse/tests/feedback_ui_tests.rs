@@ -9,9 +9,10 @@ use kekse_bot::bot::{
     ModalInputValue, ModalSubmitData, Permissions, Router, SelectMenuKind, TextInputStyle, User,
     DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
+use kekse_bot::bot::DiscordError;
 use kekse_bot::feedback::{
-    register_with_config, FeedbackService, FEEDBACK_MGR_UI_PREFIX, FEEDBACK_MODAL_PREFIX,
-    FEEDBACK_UI_PREFIX,
+    register_service, register_with_config, FeedbackService, FEEDBACK_MGR_UI_PREFIX,
+    FEEDBACK_MODAL_PREFIX, FEEDBACK_UI_PREFIX,
 };
 use kekse_bot::store::{FeedbackRepo, FeedbackTarget, GuildRepo, GuildSettings, NewFeedback};
 
@@ -19,6 +20,7 @@ const GUILD_ID: &str = "100000000000000050";
 const BOT_ID: &str = "100000000000000051";
 const ADMIN_ID: &str = "100000000000000052";
 const USER_ID: &str = "100000000000000053";
+const OWNER_ID: &str = "100000000000000099";
 const CH_SERVER_FB: &str = "200000000000000050";
 const CH_BOT_FB: &str = "200000000000000051";
 
@@ -398,13 +400,23 @@ async fn server_feedback_modal_with_channel_persists_posts_embed_and_confirms() 
     let resp = last_response(&h.client);
     let data = resp.data.unwrap();
     assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(
+        data.content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {}",
+        data.content
+    );
     assert!(data.content.contains(&format!("#{}", saved[0].id)));
     assert!(data.content.contains(&format!("<#{CH_SERVER_FB}>")));
+    assert!(
+        h.client.user_dms().is_empty(),
+        "server feedback must not DM bot owner"
+    );
 }
 
 #[tokio::test]
 async fn server_feedback_modal_without_channel_still_saves_and_notes_unconfigured() {
     let h = setup_harness("", "").await;
+    h.client.state.lock().unwrap().bot_owner_id = Some(OWNER_ID.to_string());
 
     h.router
         .handle_interaction(
@@ -423,10 +435,19 @@ async fn server_feedback_modal_without_channel_still_saves_and_notes_unconfigure
     let saved = h.feedback.list_by_guild(GUILD_ID, 10).await.unwrap();
     assert_eq!(saved.len(), 1);
     assert!(h.client.state.lock().unwrap().embeds.is_empty());
+    assert!(
+        h.client.user_dms().is_empty(),
+        "server feedback must not DM bot owner"
+    );
 
     let resp = last_response(&h.client);
     let data = resp.data.unwrap();
     assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(
+        data.content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {}",
+        data.content
+    );
     assert!(data.content.contains("saved"));
     assert!(data.content.to_lowercase().contains("no feedback channel"));
 }
@@ -461,9 +482,14 @@ async fn bot_feedback_modal_with_and_without_channel() {
     let resp = last_response(&h.client);
     let data = resp.data.unwrap();
     assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(data.content.to_lowercase().contains("bot team"));
+    assert!(
+        data.content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {}",
+        data.content
+    );
+    assert!(data.content.to_lowercase().contains("kekse team"));
 
-    // Without configured bot channel
+    // Without configured bot channel or owner
     let h2 = setup_harness("", "").await;
     h2.router
         .handle_interaction(
@@ -487,7 +513,200 @@ async fn bot_feedback_modal_with_and_without_channel() {
     let resp2 = last_response(&h2.client);
     let data2 = resp2.data.unwrap();
     assert_eq!(data2.flags, EPHEMERAL_FLAG);
+    assert!(
+        data2.content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {}",
+        data2.content
+    );
     assert!(data2.content.to_lowercase().contains("saved"));
+}
+
+#[tokio::test]
+async fn bot_feedback_dms_resolved_owner_with_embed() {
+    let h = setup_harness("", "").await;
+    h.client.state.lock().unwrap().bot_owner_id = Some(OWNER_ID.to_string());
+    h.client
+        .state
+        .lock()
+        .unwrap()
+        .guild_names
+        .insert(GUILD_ID.to_string(), "Kekse Test Guild".to_string());
+
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            modal_submit_ix(
+                GUILD_ID,
+                USER_ID,
+                "alice",
+                &format!("{FEEDBACK_MODAL_PREFIX}submit:bot"),
+                "Bug report",
+                "Found a small bug in /help.",
+            ),
+        )
+        .await;
+
+    let saved = h.feedback.list_bot(10).await.unwrap();
+    assert_eq!(saved.len(), 1);
+
+    let dms = h.client.user_dms();
+    assert_eq!(dms.len(), 1, "expected 1 DM embed sent to bot owner");
+    assert_eq!(dms[0].user_id, OWNER_ID);
+    let embed = &dms[0].embed;
+    assert!(
+        embed.title.contains("alice"),
+        "expected owner DM embed title to identify sender, got: {}",
+        embed.title
+    );
+    assert!(embed.description.contains("Found a small bug in /help."));
+    let from_field = embed
+        .fields
+        .iter()
+        .find(|f| f.name == "From")
+        .expect("expected From field");
+    assert!(from_field.value.contains(&format!("<@{USER_ID}>")));
+    let topic_field = embed
+        .fields
+        .iter()
+        .find(|f| f.name == "Topic" || f.name == "Subject")
+        .expect("expected Topic/Subject field");
+    assert!(topic_field.value.contains("Bug report"));
+    let footer = embed
+        .footer
+        .as_ref()
+        .expect("expected footer with feedback ID");
+    assert!(footer.text.contains(&format!("#{}", saved[0].id)));
+
+    let resp = last_response(&h.client);
+    let data = resp.data.unwrap();
+    assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(data.content.contains("Thank you for your feedback!"));
+    assert!(data.content.to_lowercase().contains("kekse team"));
+}
+
+#[tokio::test]
+async fn bot_feedback_uses_explicit_bot_owner_id_override() {
+    let db = open_memory_db();
+    let feedback = Arc::new(FeedbackRepo::new(db.clone()));
+    let guilds = Arc::new(GuildRepo::new(db));
+    let client = Arc::new(FakeClient::new(BOT_ID));
+    client.state.lock().unwrap().bot_owner_id_error =
+        Some(DiscordError::Api("should not be called".to_string()));
+
+    let router = Arc::new(Router::new());
+    let svc = Arc::new(
+        FeedbackService::new_with_config(feedback.clone(), guilds, "Kekse", "", DEFAULT_EMBED_COLOR)
+            .with_bot_owner_id(OWNER_ID),
+    );
+    register_service(&router, svc);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            modal_submit_ix(
+                "",
+                USER_ID,
+                "override-user",
+                &format!("{FEEDBACK_MODAL_PREFIX}submit:bot"),
+                "Suggestion",
+                "Love this bot!",
+            ),
+        )
+        .await;
+
+    let dms = client.user_dms();
+    assert_eq!(dms.len(), 1);
+    assert_eq!(dms[0].user_id, OWNER_ID);
+    assert!(dms[0].embed.description.contains("Love this bot!"));
+}
+
+#[tokio::test]
+async fn bot_feedback_delivers_to_both_owner_dm_and_channel() {
+    let h = setup_harness("", CH_BOT_FB).await;
+    h.client.state.lock().unwrap().bot_owner_id = Some(OWNER_ID.to_string());
+
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            modal_submit_ix(
+                GUILD_ID,
+                USER_ID,
+                "both-user",
+                &format!("{FEEDBACK_MODAL_PREFIX}submit:bot"),
+                "Feature",
+                "Please add cookies.",
+            ),
+        )
+        .await;
+
+    let dms = h.client.user_dms();
+    assert_eq!(dms.len(), 1);
+    assert_eq!(dms[0].user_id, OWNER_ID);
+
+    let embeds = h.client.embeds();
+    assert_eq!(embeds.len(), 1);
+    assert_eq!(embeds[0].channel_id, CH_BOT_FB);
+}
+
+#[tokio::test]
+async fn bot_feedback_handles_owner_dm_failure_gracefully() {
+    // Failure with no channel configured -> saved message with thank-you
+    let h = setup_harness("", "").await;
+    {
+        let mut st = h.client.state.lock().unwrap();
+        st.bot_owner_id = Some(OWNER_ID.to_string());
+        st.fail_user_dm = Some(DiscordError::Api("Cannot send messages to this user".to_string()));
+    }
+
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            modal_submit_ix(
+                GUILD_ID,
+                USER_ID,
+                "dm-fail-user",
+                &format!("{FEEDBACK_MODAL_PREFIX}submit:bot"),
+                "Issue",
+                "DM disabled test.",
+            ),
+        )
+        .await;
+
+    assert_eq!(h.feedback.count_bot().await.unwrap(), 1);
+    let resp = last_response(&h.client);
+    let data = resp.data.unwrap();
+    assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(data.content.contains("Thank you for your feedback!"));
+    assert!(data.content.to_lowercase().contains("saved"));
+
+    // Failure with channel configured -> still mentions delivery to team
+    let h2 = setup_harness("", CH_BOT_FB).await;
+    {
+        let mut st = h2.client.state.lock().unwrap();
+        st.bot_owner_id = Some(OWNER_ID.to_string());
+        st.fail_user_dm = Some(DiscordError::Api("Cannot send messages to this user".to_string()));
+    }
+
+    h2.router
+        .handle_interaction(
+            h2.client.clone(),
+            modal_submit_ix(
+                GUILD_ID,
+                USER_ID,
+                "dm-fail-ch-user",
+                &format!("{FEEDBACK_MODAL_PREFIX}submit:bot"),
+                "Issue",
+                "DM disabled with channel.",
+            ),
+        )
+        .await;
+
+    assert_eq!(h2.feedback.count_bot().await.unwrap(), 1);
+    assert_eq!(h2.client.embeds().len(), 1);
+    let resp2 = last_response(&h2.client);
+    let data2 = resp2.data.unwrap();
+    assert!(data2.content.contains("Thank you for your feedback!"));
+    assert!(data2.content.to_lowercase().contains("kekse team"));
 }
 
 #[tokio::test]
