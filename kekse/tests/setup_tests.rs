@@ -177,18 +177,14 @@ fn assert_embed_bounds(label: &str, e: &Embed) {
         .as_ref()
         .unwrap_or_else(|| panic!("{label}: expected embed with footer"));
     assert!(
-        footer.text.len() <= 2048 && footer.text.chars().count() <= 2048,
-        "{label}: footer exceeds 2048 limit: bytes={} runes={}",
-        footer.text.len(),
+        footer.text.chars().count() <= 2048,
+        "{label}: footer exceeds 2048 char limit: runes={}",
         footer.text.chars().count()
     );
-    let mut total = e.title.len() + e.description.len() + footer.text.len();
-    for f in &e.fields {
-        total += f.name.len() + f.value.len();
-    }
+    let total = kekse_bot::bot::embed::embed_total_chars(e);
     assert!(
         total <= 6000,
-        "{label}: total embed length {total} exceeds 6000"
+        "{label}: total embed char count {total} exceeds 6000"
     );
 }
 

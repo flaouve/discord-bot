@@ -167,6 +167,18 @@ async fn role_toggle_adds_and_removes_role() {
             }),
             ..Default::default()
         }),
+        message: Some(Message {
+            components: vec![ActionRow {
+                components: vec![Component::Button {
+                    label: "Role".to_string(),
+                    style: kekse_bot::bot::ButtonStyle::Primary,
+                    custom_id: "role_toggle:1001".to_string(),
+                    url: None,
+                    disabled: false,
+                }],
+            }],
+            ..Default::default()
+        }),
         data: InteractionData::MessageComponent(MessageComponentData {
             custom_id: "role_toggle:1001".to_string(),
             component_type: 2,
@@ -222,6 +234,18 @@ async fn role_toggle_handles_discord_error_gracefully() {
             }),
             ..Default::default()
         }),
+        message: Some(Message {
+            components: vec![ActionRow {
+                components: vec![Component::Button {
+                    label: "Role".to_string(),
+                    style: kekse_bot::bot::ButtonStyle::Primary,
+                    custom_id: "role_toggle:1001".to_string(),
+                    url: None,
+                    disabled: false,
+                }],
+            }],
+            ..Default::default()
+        }),
         data: InteractionData::MessageComponent(MessageComponentData {
             custom_id: "role_toggle:1001".to_string(),
             component_type: 2,
@@ -242,6 +266,39 @@ async fn role_toggle_handles_discord_error_gracefully() {
         "expected error message in response, got {:?}",
         data.content
     );
+}
+
+#[tokio::test]
+async fn role_toggle_without_message_is_rejected_fail_closed() {
+    let (router, _, client) = setup_test_env();
+
+    let interaction = Interaction {
+        kind: InteractionType::MessageComponent,
+        guild_id: "guild-1".to_string(),
+        member: Some(Member {
+            user: Some(User {
+                id: "user-99".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        message: None,
+        data: InteractionData::MessageComponent(MessageComponentData {
+            custom_id: "role_toggle:1001".to_string(),
+            component_type: 2,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router.handle_interaction(client.clone(), interaction).await;
+
+    assert!(client.role_adds().is_empty(), "must not add role without panel message");
+    let responses = client.responses();
+    assert_eq!(responses.len(), 1);
+    let data = responses[0].resp.data.as_ref().unwrap();
+    assert_eq!(data.flags, EPHEMERAL_FLAG);
+    assert!(data.content.to_lowercase().contains("no longer valid"));
 }
 
 #[tokio::test]

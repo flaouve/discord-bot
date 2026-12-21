@@ -988,7 +988,14 @@ impl TicketService {
         {
             Ok(rec) => rec,
             Err(err) => {
-                let _ = client.guild_channel_delete(&channel.id).await;
+                if let Err(del_err) = client.guild_channel_delete(&channel.id).await {
+                    warn!(
+                        guild_id,
+                        channel_id = %channel.id,
+                        error = %del_err,
+                        "failed to roll back orphaned ticket channel after DB insert error"
+                    );
+                }
                 return Err(match err {
                     StoreError::Validation(msg) => msg,
                     other => format!("Failed to record ticket in database: {other}"),

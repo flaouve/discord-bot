@@ -146,6 +146,8 @@ pub struct TemplateApplyPayload {
     pub template_key: String,
     #[serde(default)]
     pub custom_code: Option<String>,
+    #[serde(default)]
+    pub custom_template: Option<DiscordTemplateData>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -400,6 +402,7 @@ impl TemplateService {
         let payload_json = match serde_json::to_string(&TemplateApplyPayload {
             template_key: format!("custom:{code}"),
             custom_code: Some(code.clone()),
+            custom_template: Some(template.clone()),
         }) {
             Ok(j) => j,
             Err(err) => {
@@ -504,18 +507,31 @@ impl TemplateService {
                 }
             };
 
-            let template = match client.fetch_discord_template(&normalized_code).await {
-                Ok(t) => t,
-                Err(err) => {
+            let template = if let Some(previewed) = payload.custom_template.clone() {
+                if previewed.code != normalized_code {
                     let _ = client
                         .interaction_response_edit(
                             &interaction,
-                            &format!(
-                                "Failed to fetch Discord template `{normalized_code}`: {err}"
-                            ),
+                            "Custom template preview mismatch; aborted for safety.",
                         )
                         .await;
                     return;
+                }
+                previewed
+            } else {
+                match client.fetch_discord_template(&normalized_code).await {
+                    Ok(t) => t,
+                    Err(err) => {
+                        let _ = client
+                            .interaction_response_edit(
+                                &interaction,
+                                &format!(
+                                    "Failed to fetch Discord template `{normalized_code}`: {err}"
+                                ),
+                            )
+                            .await;
+                        return;
+                    }
                 }
             };
 

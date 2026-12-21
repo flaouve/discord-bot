@@ -246,6 +246,21 @@ pub fn registrable_domain(host: &str) -> String {
 pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
+    damerau_levenshtein_chars(&ac, &bc)
+}
+
+fn damerau_levenshtein_bounded(a: &str, b: &str, max_dist: usize) -> usize {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let n = ac.len();
+    let m = bc.len();
+    if n.abs_diff(m) > max_dist || n > 253 || m > 253 {
+        return n.max(m);
+    }
+    damerau_levenshtein_chars(&ac, &bc)
+}
+
+fn damerau_levenshtein_chars(ac: &[char], bc: &[char]) -> usize {
     let n = ac.len();
     let m = bc.len();
     if n == 0 {
@@ -350,6 +365,14 @@ pub fn check_content_links_with_config(
             }
         }
     }
+    for bare in extract_bare_domains(&cleaned) {
+        if !urls
+            .iter()
+            .any(|u| u.host == bare.host && u.path == bare.path)
+        {
+            urls.push(bare);
+        }
+    }
 
     for url in urls {
         let host_lower = url.host.to_lowercase();
@@ -452,7 +475,7 @@ fn check_host_phishing_or_homograph_with_extras(
             let sk_reg = registrable_domain(&skeleton);
             if PROTECTED_DOMAINS
                 .iter()
-                .any(|&p| sk_reg == p || damerau_levenshtein(&sk_reg, p) <= 2)
+                .any(|&p| sk_reg == p || damerau_levenshtein_bounded(&sk_reg, p, 2) <= 2)
             {
                 return Some(LinkCheckOutcome::block(
                     LinkViolationKind::PunycodeOrHomograph,
@@ -542,7 +565,7 @@ fn check_host_phishing_or_homograph_with_extras(
 
     // 7. Damerau-Levenshtein 1..=2 against protected registrable domains
     for &prot in PROTECTED_DOMAINS {
-        let dist = damerau_levenshtein(&reg, prot);
+        let dist = damerau_levenshtein_bounded(&reg, prot, 2);
         if (1..=2).contains(&dist) {
             return Some(LinkCheckOutcome::block(
                 LinkViolationKind::Typosquatting,
@@ -577,7 +600,7 @@ fn matches_protected_brand<'a>(reg: &str, extra_protected_brands: &'a [String]) 
     let label_len = brand_label.chars().count();
     if label_len >= 5 {
         for &brand in PROTECTED_BRANDS {
-            if damerau_levenshtein(brand_label, brand) <= 2 {
+            if damerau_levenshtein_bounded(brand_label, brand, 2) <= 2 {
                 return Some(brand);
             }
         }
@@ -592,7 +615,7 @@ fn matches_protected_brand<'a>(reg: &str, extra_protected_brands: &'a [String]) 
             if brand_label == brand {
                 return Some(brand);
             }
-        } else if label_len >= 5 && damerau_levenshtein(brand_label, brand) <= 2 {
+        } else if label_len >= 5 && damerau_levenshtein_bounded(brand_label, brand, 2) <= 2 {
             return Some(brand);
         }
     }
@@ -652,7 +675,15 @@ fn has_mixed_script_label(host: &str) -> bool {
 fn confusable_to_ascii(input: &str) -> String {
     input
         .chars()
-        .map(|c| match c {
+        .map(|c| {
+            // Normalize fullwidth ASCII (U+FF01..=U+FF5E) to standard ASCII
+            let c = if ('\u{FF01}'..='\u{FF5E}').contains(&c) {
+                char::from_u32(c as u32 - 0xFEE0).unwrap_or(c)
+            } else {
+                c
+            };
+            let c = c.to_ascii_lowercase();
+            match c {
             // Cyrillic lowercase & uppercase confusables
             'а' | 'А' | 'ɑ' | 'α' | 'Α' => 'a',
             'в' | 'В' | 'β' | 'Β' => 'b',
@@ -679,6 +710,7 @@ fn confusable_to_ascii(input: &str) -> String {
             'у' | 'У' | 'ү' | 'Ү' => 'y',
             'ᴢ' | 'ζ' | 'Ζ' => 'z',
             other => other,
+            }
         })
         .collect()
 }
@@ -687,7 +719,8 @@ fn check_malicious_url_path_with_extras(
     path: &str,
     extra_dangerous_extensions: &[String],
 ) -> Option<String> {
-    let clean_path = path.split(['?', '#']).next().unwrap_or("");
+    let normalized_path = path.replace('\\', "/");
+    let clean_path = normalized_path.split(['?', '#']).next().unwrap_or("");
     let last_segment = clean_path.rsplit('/').next().unwrap_or("").trim();
     if last_segment.is_empty() {
         return None;
@@ -900,6 +933,98 @@ fn extract_urls(text: &str) -> Vec<ParsedUrl> {
     out
 }
 
+const NON_URL_BARE_EXTENSIONS: &[&str] = &[
+    "txt", "md", "rst", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "pdf", "rs",
+    "js", "ts", "tsx", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp", "cs", "rb", "php",
+    "json", "toml", "yaml", "yml", "xml", "csv", "tsv", "log", "ini", "cfg", "conf", "env",
+    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "mp3", "wav", "ogg", "mp4", "mkv", "avi", "mov",
+    "webm", "flac", "css", "scss", "html", "htm", "sql", "db", "lock", "bak", "tmp",
+];
+
+fn extract_bare_domains(text: &str) -> Vec<ParsedUrl> {
+    let mut out = Vec::new();
+    for raw_tok in text.split_whitespace() {
+        let tok = raw_tok
+            .trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '*' | '_' | '`' | '~' | '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ','
+                        | ';' | '!'
+                )
+            })
+            .trim_end_matches(['.', ':', '?']);
+        if tok.is_empty() {
+            continue;
+        }
+        let lower = tok.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            continue;
+        }
+        // Normalize scheme-relative URLs (//host/path) and fullwidth dots (\u{FF0E}).
+        let normalized_tok = tok.strip_prefix("//").unwrap_or(tok).replace('\u{FF0E}', ".");
+        let (authority, path) = match normalized_tok.find(['/', '\\', '?', '#']) {
+            Some(idx) => (&normalized_tok[..idx], &normalized_tok[idx..]),
+            None => (normalized_tok.as_str(), ""),
+        };
+        if authority.is_empty() {
+            continue;
+        }
+        // For bare userinfo traps like `discord.com@dlscord.gift/free`, inspect the host after '@';
+        // skip plain email addresses (no path and no suspicious scheme-relative prefix).
+        let (has_suspicious_userinfo, host_and_port) = match authority.rsplit_once('@') {
+            Some((_, host_part)) if !path.is_empty() || tok.starts_with("//") => (true, host_part),
+            Some(_) => continue,
+            None => (false, authority),
+        };
+        let host_no_port = host_and_port.split(':').next().unwrap_or(host_and_port);
+        if !host_no_port.contains('.')
+            || host_no_port.starts_with('.')
+            || host_no_port.ends_with('.')
+        {
+            continue;
+        }
+        let labels: Vec<&str> = host_no_port.split('.').collect();
+        if labels.len() < 2
+            || labels.iter().any(|l| {
+                l.is_empty()
+                    || l.starts_with('-')
+                    || l.ends_with('-')
+                    || !l
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || (!c.is_ascii() && c.is_alphabetic()))
+            })
+        {
+            continue;
+        }
+        let Some(tld_raw) = labels.last() else {
+            continue;
+        };
+        let tld_len = tld_raw.chars().count();
+        if !(2..=24).contains(&tld_len)
+            || !tld_raw
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || (!c.is_ascii() && c.is_alphabetic()))
+        {
+            continue;
+        }
+        let tld_lower = tld_raw.to_ascii_lowercase();
+        if path.is_empty() && NON_URL_BARE_EXTENSIONS.contains(&tld_lower.as_str()) {
+            continue;
+        }
+        let host = host_no_port.to_lowercase();
+        if host.len() > 253 {
+            continue;
+        }
+        out.push(ParsedUrl {
+            raw: tok.to_string(),
+            host,
+            path: path.to_string(),
+            has_suspicious_userinfo,
+        });
+    }
+    out
+}
+
 fn parse_http_url(raw: &str) -> Option<ParsedUrl> {
     let trimmed = raw.trim().trim_matches(['<', '>']);
     let lower = trimmed.to_ascii_lowercase();
@@ -911,7 +1036,7 @@ fn parse_http_url(raw: &str) -> Option<ParsedUrl> {
         return None;
     };
 
-    let (authority, path) = match after_scheme.find(['/', '?', '#']) {
+    let (authority, path) = match after_scheme.find(['/', '\\', '?', '#']) {
         Some(idx) => (&after_scheme[..idx], &after_scheme[idx..]),
         None => (after_scheme, ""),
     };
@@ -1121,5 +1246,95 @@ impl LinkFilterService {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod security_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn backslash_delimiter_splits_host_and_path() {
+        let mut settings = SecuritySettings::default_for("1");
+        settings.link_filter_enabled = true;
+        settings.malicious_url_ext_block_enabled = true;
+        let out = check_content_links(r"https://example.com\payload.exe", &settings);
+        assert!(out.blocked, "backslash path to .exe should be blocked");
+
+        let out_phish = check_content_links(r"https://evil.com\discord.com", &settings);
+        let parsed = parse_http_url(r"https://evil.com\discord.com").expect("parse url");
+        assert_eq!(parsed.host, "evil.com");
+        assert_eq!(parsed.path, r"\discord.com");
+        assert!(!out_phish.blocked || out_phish.category != LinkViolationKind::None);
+    }
+
+    #[test]
+    fn fullwidth_homograph_domain_is_blocked() {
+        let mut settings = SecuritySettings::default_for("1");
+        settings.link_filter_enabled = true;
+        settings.phishing_block_enabled = true;
+        // Fullwidth "ｄｉｓｃｏｒｄ-ｎｉｔｒｏ.ｃｏｍ"
+        let out = check_content_links("https://\u{FF44}\u{FF49}\u{FF53}\u{FF43}\u{FF4F}\u{FF52}\u{FF44}-\u{FF4E}\u{FF49}\u{FF54}\u{FF52}\u{FF4F}.\u{FF43}\u{FF4F}\u{FF4D}/free", &settings);
+        assert!(out.blocked, "fullwidth discord-nitro domain should be blocked");
+    }
+
+    #[test]
+    fn damerau_levenshtein_bounded_early_returns() {
+        assert_eq!(damerau_levenshtein_bounded("discord.com", &"a".repeat(2000), 2), 2000);
+        assert_eq!(damerau_levenshtein_bounded("disc0rd.com", "discord.com", 2), 1);
+    }
+
+    #[test]
+    fn bare_phishing_and_blocked_domains_are_detected() {
+        let mut settings = SecuritySettings::default_for("1");
+        settings.link_filter_enabled = true;
+        settings.phishing_block_enabled = true;
+        settings.custom_blocked_domains = vec!["evil.example".to_string()];
+
+        let phishing = check_content_links("claim now at dlscord.gift/free", &settings);
+        assert!(phishing.blocked, "bare phishing domain should be blocked");
+
+        let blocked = check_content_links("visit evil.example/payload", &settings);
+        assert!(blocked.blocked, "bare custom-blocked domain should be blocked");
+    }
+
+    #[test]
+    fn normal_filenames_and_versions_are_not_flagged_as_bare_domains() {
+        let mut settings = SecuritySettings::default_for("1");
+        settings.link_filter_enabled = true;
+        settings.phishing_block_enabled = true;
+        settings.malicious_url_ext_block_enabled = true;
+
+        let safe = check_content_links(
+            "Updated main.rs, README.md, config.toml, photo.png to v1.2 (e.g. 3.14).",
+            &settings,
+        );
+        assert!(!safe.blocked, "normal filenames/versions must not be blocked: {:?}", safe);
+
+        let allowed = check_content_links("See https://discord.com for details", &settings);
+        assert!(!allowed.blocked, "legitimate discord.com link must be allowed");
+
+        let email = check_content_links("contact user@example.com for help", &settings);
+        assert!(!email.blocked, "plain email address must not be flagged");
+    }
+
+    #[test]
+    fn bare_domain_evasions_scheme_relative_userinfo_fullwidth_dot_are_blocked() {
+        let mut settings = SecuritySettings::default_for("1");
+        settings.link_filter_enabled = true;
+        settings.phishing_block_enabled = true;
+
+        assert!(
+            check_content_links("//dlscord.gift/free", &settings).blocked,
+            "scheme-relative phishing URL should be blocked"
+        );
+        assert!(
+            check_content_links("discord.com@dlscord.gift/free", &settings).blocked,
+            "bare userinfo phishing URL should be blocked"
+        );
+        assert!(
+            check_content_links("\u{FF44}\u{FF4C}\u{FF53}\u{FF43}\u{FF4F}\u{FF52}\u{FF44}\u{FF0E}\u{FF47}\u{FF49}\u{FF46}\u{FF54}", &settings).blocked,
+            "fullwidth-dot bare phishing domain should be blocked"
+        );
     }
 }

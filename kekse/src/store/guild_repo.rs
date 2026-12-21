@@ -164,7 +164,7 @@ impl GuildRepo {
         {
             let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
             self.write_gen.fetch_add(1, Ordering::Release);
-            guard.insert(settings.guild_id.clone(), settings);
+            guard.remove(&settings.guild_id);
         }
 
         Ok(())

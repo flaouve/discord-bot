@@ -1,7 +1,7 @@
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::{SqliteDb, StoreError};
+use super::{parse_json_or_warn, SqliteDb, StoreError};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TicketCategory {
@@ -471,7 +471,7 @@ impl TicketRepo {
         self.db
             .call_mut(move |conn| {
                 let changed = conn.execute(
-                    "UPDATE tickets SET claimed_by = ?1 WHERE guild_id = ?2 AND id = ?3 AND status = 'open'",
+                    "UPDATE tickets SET claimed_by = ?1 WHERE guild_id = ?2 AND id = ?3 AND status = 'open' AND claimed_by = ''",
                     params![claimer, gid, ticket_id],
                 )?;
                 Ok(changed > 0)
@@ -524,10 +524,15 @@ fn map_category_row(row: &rusqlite::Row<'_>) -> Result<TicketCategory, rusqlite:
         slug: row.get(2)?,
         name: row.get(3)?,
         description: row.get(4)?,
-        staff_role_ids: serde_json::from_str(&staff_json).unwrap_or_default(),
+        staff_role_ids: parse_json_or_warn(
+            "ticket_categories",
+            "staff_role_ids",
+            &staff_json,
+            Vec::new,
+        ),
         log_channel_id: row.get(6)?,
         parent_category_id: row.get(7)?,
-        questions: serde_json::from_str(&questions_json).unwrap_or_default(),
+        questions: parse_json_or_warn("ticket_categories", "questions", &questions_json, Vec::new),
         enabled: row.get::<_, i64>(9)? != 0,
         created_at_ms: row.get(10)?,
     })
@@ -543,7 +548,7 @@ fn map_ticket_row(row: &rusqlite::Row<'_>) -> Result<TicketRecord, rusqlite::Err
         channel_id: row.get(4)?,
         opener_id: row.get(5)?,
         status: row.get(6)?,
-        form_answers: serde_json::from_str(&answers_json).unwrap_or_default(),
+        form_answers: parse_json_or_warn("tickets", "form_answers", &answers_json, Vec::new),
         claimed_by: row.get(8)?,
         closed_by: row.get(9)?,
         transcript: row.get(10)?,

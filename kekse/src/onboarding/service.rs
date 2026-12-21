@@ -312,7 +312,25 @@ impl OnboardingService {
         }
 
         if !settings.autorole_id.is_empty() {
-            if let Err(err) = client
+            let role_unsafe = match client
+                .role_info(&event.guild_id, &settings.autorole_id)
+                .await
+            {
+                Ok(role) => {
+                    role.id == event.guild_id
+                        || role.managed
+                        || is_dangerous_role_permission(role.permissions)
+                }
+                Err(_) => false,
+            };
+            if role_unsafe {
+                tracing::warn!(
+                    guild_id = %event.guild_id,
+                    user_id = %user.id,
+                    role_id = %settings.autorole_id,
+                    "skipping unsafe autorole assignment"
+                );
+            } else if let Err(err) = client
                 .guild_member_role_add(&event.guild_id, &user.id, &settings.autorole_id)
                 .await
             {
@@ -345,11 +363,13 @@ impl OnboardingService {
             reply_ephemeral(client, interaction, "invalid role button").await;
             return;
         }
-        if let Some(msg) = interaction.message.as_ref() {
-            if !message_has_button_custom_id(msg, custom_id) {
-                reply_ephemeral(client, interaction, "This role button is no longer valid.").await;
-                return;
-            }
+        let Some(msg) = interaction.message.as_ref() else {
+            reply_ephemeral(client, interaction, "This role button is no longer valid.").await;
+            return;
+        };
+        if !message_has_button_custom_id(msg, custom_id) {
+            reply_ephemeral(client, interaction, "This role button is no longer valid.").await;
+            return;
         }
         if validate_role_safety(client, &interaction.guild_id, role_id)
             .await
@@ -552,57 +572,8 @@ fn parse_role_list(raw: &str) -> Result<Vec<String>, String> {
 }
 
 fn enforce_onboarding_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_runes(&embed.title, 256);
-    embed.description = truncate_runes(&embed.description, 4096);
-    embed.fields.truncate(25);
-    for f in &mut embed.fields {
-        f.name = truncate_runes(&f.name, 256);
-        f.value = truncate_runes(&f.value, 1024);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, 2048);
-    }
-
-    fn total_chars(embed: &Embed) -> usize {
-        let mut total = embed.title.chars().count() + embed.description.chars().count();
-        for f in &embed.fields {
-            total += f.name.chars().count() + f.value.chars().count();
-        }
-        if let Some(footer) = &embed.footer {
-            total += footer.text.chars().count();
-        }
-        total
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before - after);
-    }
-
-    let mut excess = total_chars(embed).saturating_sub(6000);
-    if excess == 0 {
-        return;
-    }
-
-    trim_chars(&mut embed.description, &mut excess);
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.value, &mut excess);
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.name, &mut excess);
-    }
-    trim_chars(&mut embed.title, &mut excess);
+    crate::bot::embed::sanitize_embed_bounds_with_order(
+        embed,
+        crate::bot::embed::EmbedTrimOrder::DescriptionFirst,
+    );
 }

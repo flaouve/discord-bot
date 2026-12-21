@@ -18,8 +18,6 @@ pub const RULES_MODAL_PREFIX: &str = "rules_modal:";
 const MAX_SELECT_OPTIONS: usize = 25;
 const MAX_EMBED_TITLE_CHARS: usize = 256;
 const MAX_EMBED_DESCRIPTION_CHARS: usize = 4096;
-const MAX_EMBED_FOOTER_CHARS: usize = 2048;
-const MAX_EMBED_TOTAL_CHARS: usize = 6000;
 
 #[derive(Clone, Debug)]
 pub struct RulesService {
@@ -618,43 +616,10 @@ fn build_manage_panel(
 }
 
 fn enforce_rules_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_runes(&embed.title, MAX_EMBED_TITLE_CHARS);
-    embed.description = truncate_runes(&embed.description, MAX_EMBED_DESCRIPTION_CHARS);
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, MAX_EMBED_FOOTER_CHARS);
-    }
-
-    fn total_chars(embed: &Embed) -> usize {
-        let mut total = embed.title.chars().count() + embed.description.chars().count();
-        for f in &embed.fields {
-            total += f.name.chars().count() + f.value.chars().count();
-        }
-        if let Some(footer) = &embed.footer {
-            total += footer.text.chars().count();
-        }
-        total
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before - after);
-    }
-
-    let mut excess = total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
-    if excess == 0 {
-        return;
-    }
-    trim_chars(&mut embed.description, &mut excess);
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    trim_chars(&mut embed.title, &mut excess);
+    crate::bot::embed::sanitize_embed_bounds_with_order(
+        embed,
+        crate::bot::embed::EmbedTrimOrder::DescriptionFirst,
+    );
 }
 
 fn truncate_rule_label(s: &str, max_len: usize) -> String {

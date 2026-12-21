@@ -266,7 +266,6 @@ pub fn build_app_with_config(
         snapshots_repo: Some(snapshots_repo.clone()),
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
-        feedback_repo: Some(feedback_repo.clone()),
         feedback_svc: Some(feedback_svc.clone()),
     });
 
@@ -468,7 +467,6 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         snapshots_repo: Some(snapshots_repo.clone()),
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
-        feedback_repo: Some(feedback_repo.clone()),
         feedback_svc: Some(feedback_svc.clone()),
     });
 
@@ -569,11 +567,28 @@ pub async fn run(cfg: config::Config) -> Result<(), Box<dyn std::error::Error + 
     };
 
     cancel.cancel();
-    let _ = expiry_done.await;
-    let _ = snapshot_done.await;
-    let _ = log_done.await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    await_worker_shutdown("ban_expiry", expiry_done, deadline).await;
+    await_worker_shutdown("snapshot_periodic", snapshot_done, deadline).await;
+    await_worker_shutdown("log_dispatcher", log_done, deadline).await;
 
     client_res
+}
+
+async fn await_worker_shutdown(
+    name: &str,
+    handle: tokio::task::JoinHandle<()>,
+    deadline: tokio::time::Instant,
+) {
+    match tokio::time::timeout_at(deadline, handle).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            tracing::error!(worker = name, error = %err, "background worker exited abnormally during shutdown");
+        }
+        Err(_) => {
+            tracing::warn!(worker = name, "background worker did not finish before shutdown deadline");
+        }
+    }
 }
 
 #[cfg(unix)]

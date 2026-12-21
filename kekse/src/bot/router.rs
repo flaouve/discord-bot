@@ -574,12 +574,7 @@ impl Router {
 
     pub async fn handle_member_add(&self, client: Arc<dyn DiscordClient>, event: GuildMemberAdd) {
         let handlers = { self.read_state().member_add.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "member_add", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "member_add", |e| &e.guild_id).await;
     }
 
     pub async fn handle_message_create(
@@ -588,12 +583,7 @@ impl Router {
         event: GuildMessageEvent,
     ) {
         let handlers = { self.read_state().message_create.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "message_create", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "message_create", |e| &e.guild_id).await;
     }
 
     pub async fn handle_message_update(
@@ -602,12 +592,7 @@ impl Router {
         event: GuildMessageUpdateEvent,
     ) {
         let handlers = { self.read_state().message_update.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "message_update", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "message_update", |e| &e.guild_id).await;
     }
 
     pub async fn handle_webhook_update(
@@ -616,12 +601,7 @@ impl Router {
         event: WebhookUpdateEvent,
     ) {
         let handlers = { self.read_state().webhook_update.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "webhook_update", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "webhook_update", |e| &e.guild_id).await;
     }
 
     pub async fn handle_channel_create(
@@ -630,12 +610,7 @@ impl Router {
         event: ChannelCreateEvent,
     ) {
         let handlers = { self.read_state().channel_create.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "channel_create", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "channel_create", |e| &e.guild_id).await;
     }
 
     pub async fn handle_channel_delete(
@@ -644,22 +619,12 @@ impl Router {
         event: ChannelDeleteEvent,
     ) {
         let handlers = { self.read_state().channel_delete.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "channel_delete", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "channel_delete", |e| &e.guild_id).await;
     }
 
     pub async fn handle_role_delete(&self, client: Arc<dyn DiscordClient>, event: RoleDeleteEvent) {
         let handlers = { self.read_state().role_delete.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "role_delete", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "role_delete", |e| &e.guild_id).await;
     }
 
     pub async fn handle_guild_ban_add(
@@ -668,12 +633,7 @@ impl Router {
         event: GuildBanAddEvent,
     ) {
         let handlers = { self.read_state().guild_ban_add.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "guild_ban_add", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "guild_ban_add", |e| &e.guild_id).await;
     }
 
     pub async fn handle_member_remove(
@@ -682,12 +642,7 @@ impl Router {
         event: GuildMemberRemoveEvent,
     ) {
         let handlers = { self.read_state().member_remove.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "member_remove", &guild_id).await;
-        }
+        dispatch_concurrent(handlers, client, event, "member_remove", |e| &e.guild_id).await;
     }
 
     pub async fn handle_audit_log_entry(
@@ -696,11 +651,48 @@ impl Router {
         event: AuditLogEntryInfo,
     ) {
         let handlers = { self.read_state().audit_log_entry.clone() };
-        for h in handlers {
-            let client_c = client.clone();
-            let ev_c = event.clone();
-            let guild_id = ev_c.guild_id.clone();
-            run_isolated(move || h(client_c, ev_c), "audit_log_entry", &guild_id).await;
+        dispatch_concurrent(handlers, client, event, "audit_log_entry", |e| &e.guild_id).await;
+    }
+}
+
+type EventHandlerFn<E> =
+    Arc<dyn Fn(Arc<dyn DiscordClient>, E) -> BoxFuture<'static, ()> + Send + Sync>;
+
+async fn dispatch_concurrent<E, G>(
+    handlers: Vec<EventHandlerFn<E>>,
+    client: Arc<dyn DiscordClient>,
+    event: E,
+    kind: &'static str,
+    guild_of: G,
+) where
+    E: Clone + Send + 'static,
+    G: Fn(&E) -> &str,
+{
+    if handlers.is_empty() {
+        return;
+    }
+    if handlers.len() == 1 {
+        let h = handlers.into_iter().next().unwrap();
+        let guild_id = guild_of(&event).to_string();
+        run_isolated(move || h(client, event), kind, &guild_id).await;
+        return;
+    }
+    let guild_id = guild_of(&event).to_string();
+    let mut joins = Vec::with_capacity(handlers.len());
+    for h in handlers {
+        let client_c = client.clone();
+        let ev_c = event.clone();
+        joins.push(tokio::spawn(async move {
+            h(client_c, ev_c).await;
+        }));
+    }
+    for handle in joins {
+        if let Err(join_err) = handle.await {
+            if join_err.is_panic() {
+                error!(kind, guild_id = %guild_id, "panic recovered in handler");
+            } else {
+                error!(kind, guild_id = %guild_id, error = %join_err, "handler task failed");
+            }
         }
     }
 }
@@ -742,4 +734,58 @@ pub fn has_permission(member: Option<&Member>, perm: u64) -> bool {
     };
     (m.permissions & perm) == perm
         || (m.permissions & Permissions::ADMINISTRATOR) == Permissions::ADMINISTRATOR
+}
+
+#[cfg(test)]
+mod concurrent_dispatch_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Barrier;
+
+    #[tokio::test]
+    async fn message_create_handlers_run_concurrently() {
+        let router = Router::new();
+        let barrier = Arc::new(Barrier::new(2));
+        let done_a = Arc::new(AtomicBool::new(false));
+        let done_b = Arc::new(AtomicBool::new(false));
+
+        let b1 = barrier.clone();
+        let d1 = done_a.clone();
+        router.register_message_create(move |_client, _ev| {
+            let b1 = b1.clone();
+            let d1 = d1.clone();
+            Box::pin(async move {
+                b1.wait().await;
+                d1.store(true, Ordering::SeqCst);
+            })
+        });
+
+        let b2 = barrier.clone();
+        let d2 = done_b.clone();
+        router.register_message_create(move |_client, _ev| {
+            let b2 = b2.clone();
+            let d2 = d2.clone();
+            Box::pin(async move {
+                b2.wait().await;
+                d2.store(true, Ordering::SeqCst);
+            })
+        });
+
+        let client: Arc<dyn DiscordClient> =
+            Arc::new(crate::bot::serenity_adapter::SerenityAdapter::empty());
+        let ev = GuildMessageEvent {
+            guild_id: "g1".to_string(),
+            ..Default::default()
+        };
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            router.handle_message_create(client, ev),
+        )
+        .await
+        .expect("concurrent handlers must both reach barrier without deadlocking");
+
+        assert!(done_a.load(Ordering::SeqCst));
+        assert!(done_b.load(Ordering::SeqCst));
+    }
 }

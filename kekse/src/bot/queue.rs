@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 use tracing::warn;
 
 use super::client::DiscordError;
@@ -11,6 +11,7 @@ use super::client::DiscordError;
 pub const DEFAULT_STEP_DELAY: Duration = Duration::from_millis(350);
 pub const DEFAULT_MAX_RETRIES: usize = 4;
 pub const DEFAULT_MAX_BACKOFF: Duration = Duration::from_secs(30);
+pub const DEFAULT_MAX_WAITERS: usize = 256;
 const LOCK_MAP_PRUNE_THRESHOLD: usize = 1024;
 
 #[derive(Debug, Default)]
@@ -75,6 +76,7 @@ impl Drop for SuppressionGuard {
 #[derive(Debug)]
 pub struct ApiQueue {
     guild_locks: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    waiter_limit: Arc<Semaphore>,
     step_delay: Duration,
     max_retries: usize,
     max_backoff: Duration,
@@ -106,10 +108,16 @@ impl ApiQueue {
     ) -> Self {
         Self {
             guild_locks: StdMutex::new(HashMap::new()),
+            waiter_limit: Arc::new(Semaphore::new(DEFAULT_MAX_WAITERS)),
             step_delay,
             max_retries,
             max_backoff,
         }
+    }
+
+    pub fn with_max_waiters(mut self, max_waiters: usize) -> Self {
+        self.waiter_limit = Arc::new(Semaphore::new(max_waiters.max(1)));
+        self
     }
 
     pub fn step_delay(&self) -> Duration {
@@ -146,6 +154,10 @@ impl ApiQueue {
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, DiscordError>>,
     {
+        let _waiter_permit = self.waiter_limit.clone().try_acquire_owned().map_err(|_| {
+            warn!(guild_id, "api queue waiter limit reached; shedding load");
+            DiscordError::Api("API queue overloaded; please retry shortly.".to_string())
+        })?;
         let lock = self.guild_mutex(guild_id);
         let _permit = lock.lock().await;
 
@@ -264,5 +276,38 @@ mod tests {
             .await;
         assert_eq!(res, Ok(42));
         assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn api_queue_sheds_load_when_max_waiters_exceeded() {
+        let queue = Arc::new(ApiQueue::for_tests().with_max_waiters(1));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        let q1 = Arc::clone(&queue);
+        let s1 = Arc::clone(&started);
+        let r1 = Arc::clone(&release);
+        let hold = tokio::spawn(async move {
+            q1.run("guild-1", || {
+                let s1 = Arc::clone(&s1);
+                let r1 = Arc::clone(&r1);
+                async move {
+                    s1.notify_one();
+                    r1.notified().await;
+                    Ok(())
+                }
+            })
+            .await
+        });
+
+        started.notified().await;
+        let overflow = queue.run("guild-1", || async { Ok(()) }).await;
+        assert!(
+            matches!(overflow, Err(DiscordError::Api(ref msg)) if msg.contains("overloaded")),
+            "expected queue overload error, got {overflow:?}"
+        );
+
+        release.notify_one();
+        hold.await.unwrap().unwrap();
     }
 }

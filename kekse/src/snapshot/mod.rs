@@ -391,11 +391,23 @@ impl SnapshotService {
     }
 
     pub async fn run_periodic_tick(&self, client: Arc<dyn DiscordClient>) -> usize {
+        let cancel = CancellationToken::new();
+        self.run_periodic_tick_with_cancel(client, &cancel).await
+    }
+
+    pub async fn run_periodic_tick_with_cancel(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        cancel: &CancellationToken,
+    ) -> usize {
         let guild_ids = client.cached_guild_ids();
         let mut created = 0usize;
         let now_ms = (self.clock)().timestamp_millis();
 
         for guild_id in guild_ids {
+            if cancel.is_cancelled() {
+                break;
+            }
             if guild_id.is_empty() {
                 continue;
             }
@@ -427,6 +439,9 @@ impl SnapshotService {
             ];
 
             for (period, quota, interval_ms) in schedule {
+                if cancel.is_cancelled() {
+                    break;
+                }
                 if quota <= 0 {
                     continue;
                 }
@@ -489,7 +504,8 @@ impl SnapshotService {
                 return;
             }
 
-            svc.run_periodic_tick(client.clone()).await;
+            svc.run_periodic_tick_with_cancel(client.clone(), &cancel)
+                .await;
 
             let mut ticker = tokio::time::interval(effective_interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -503,7 +519,8 @@ impl SnapshotService {
                         if cancel.is_cancelled() {
                             return;
                         }
-                        svc.run_periodic_tick(client.clone()).await;
+                        svc.run_periodic_tick_with_cancel(client.clone(), &cancel)
+                .await;
                     }
                 }
             }

@@ -25,6 +25,7 @@ pub struct AntiRaidService {
     clock: ClockFn,
     max_tracked_guilds: usize,
     join_windows: Arc<Mutex<HashMap<String, VecDeque<DateTime<Utc>>>>>,
+    lockdown_locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl AntiRaidService {
@@ -52,7 +53,23 @@ impl AntiRaidService {
             clock,
             max_tracked_guilds: MAX_TRACKED_GUILDS,
             join_windows: Arc::new(Mutex::new(HashMap::new())),
+            lockdown_locks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn lockdown_guild_lock(&self, guild_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut guard = self
+            .lockdown_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() > self.max_tracked_guilds {
+            guard.retain(|_, l| Arc::strong_count(l) > 1);
+        }
+        Arc::clone(
+            guard
+                .entry(guild_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 
     pub fn with_security_config(mut self, cfg: &SecurityConfig) -> Self {
@@ -392,6 +409,9 @@ impl AntiRaidService {
         actor_id: &str,
         reason: &str,
     ) -> Result<String, String> {
+        let lock = self.lockdown_guild_lock(guild_id);
+        let _lock_guard = lock.lock().await;
+
         check_bot_guild_permissions(client.as_ref(), guild_id, Permissions::MANAGE_CHANNELS)
             .await?;
 
@@ -544,6 +564,9 @@ impl AntiRaidService {
         guild_id: &str,
         actor_id: &str,
     ) -> Result<String, String> {
+        let lock = self.lockdown_guild_lock(guild_id);
+        let _lock_guard = lock.lock().await;
+
         let mut settings = self
             .security
             .get_settings(guild_id)

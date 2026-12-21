@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tracing::warn;
 
@@ -20,6 +22,10 @@ pub const FEEDBACK_MGR_UI_PREFIX: &str = "feedback_mgr_ui:";
 
 const MAX_SUBJECT_LEN: usize = 100;
 const MAX_CONTENT_LEN: usize = 1500;
+const FEEDBACK_COOLDOWN: Duration = Duration::from_secs(60);
+const FEEDBACK_HOURLY_WINDOW: Duration = Duration::from_secs(3600);
+const FEEDBACK_HOURLY_LIMIT: usize = 5;
+const FEEDBACK_MAX_TRACKED_USERS: usize = 4096;
 
 #[derive(Clone)]
 pub struct FeedbackService {
@@ -29,6 +35,7 @@ pub struct FeedbackService {
     bot_feedback_channel_id: String,
     bot_owner_id: String,
     default_embed_color: u32,
+    rate_limiter: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
 }
 
 impl FeedbackService {
@@ -56,7 +63,38 @@ impl FeedbackService {
             bot_feedback_channel_id: bot_feedback_channel_id.into().trim().to_string(),
             bot_owner_id: String::new(),
             default_embed_color,
+            rate_limiter: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn check_and_record_rate_limit(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
+        let mut guard = self.rate_limiter.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() > FEEDBACK_MAX_TRACKED_USERS {
+            guard.retain(|_, q| {
+                q.back()
+                    .is_some_and(|t| now.saturating_duration_since(*t) < FEEDBACK_HOURLY_WINDOW)
+            });
+        }
+        let q = guard.entry(user_id.to_string()).or_default();
+        while q
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= FEEDBACK_HOURLY_WINDOW)
+        {
+            q.pop_front();
+        }
+        if let Some(last) = q.back() {
+            let elapsed = now.saturating_duration_since(*last);
+            if elapsed < FEEDBACK_COOLDOWN {
+                return Err(FEEDBACK_COOLDOWN - elapsed);
+            }
+        }
+        if q.len() >= FEEDBACK_HOURLY_LIMIT {
+            let oldest = q.front().copied().unwrap_or(now);
+            let elapsed = now.saturating_duration_since(oldest);
+            return Err(FEEDBACK_HOURLY_WINDOW.saturating_sub(elapsed));
+        }
+        q.push_back(now);
+        Ok(())
     }
 
     pub fn with_bot_owner_id(mut self, bot_owner_id: impl Into<String>) -> Self {
@@ -164,6 +202,19 @@ impl FeedbackService {
         let user_id = user.map(|u| u.id.clone()).unwrap_or_default();
         let username = user.map(|u| u.username.clone()).unwrap_or_default();
 
+        if !user_id.is_empty() {
+            if let Err(wait) = self.check_and_record_rate_limit(&user_id, Instant::now()) {
+                let secs = wait.as_secs().max(1);
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Please wait {secs}s before submitting more feedback."),
+                )
+                .await;
+                return;
+            }
+        }
+
         let record = match self
             .feedback
             .create(NewFeedback {
@@ -178,27 +229,43 @@ impl FeedbackService {
         {
             Ok(rec) => rec,
             Err(err) => {
+                warn!(guild_id = %interaction.guild_id, error = %err, "failed to save feedback");
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    &format!("Failed to save feedback: {err}"),
+                    "Failed to save feedback. Please try again later.",
                 )
                 .await;
                 return;
             }
         };
 
-        let guild_theme = if !interaction.guild_id.is_empty() {
-            self.guilds
-                .get(&interaction.guild_id)
-                .await
-                .unwrap_or_default()
+        let (guild_theme, guild_lookup_failed) = if !interaction.guild_id.is_empty() {
+            match self.guilds.get(&interaction.guild_id).await {
+                Ok(s) => (s, false),
+                Err(err) => {
+                    warn!(guild_id = %interaction.guild_id, error = %err, "failed to load guild settings for feedback delivery");
+                    (GuildSettings::default(), true)
+                }
+            }
         } else {
-            GuildSettings::default()
+            (GuildSettings::default(), false)
         };
 
         match target {
             FeedbackTarget::Server => {
+                if guild_lookup_failed {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        &format!(
+                            "Thank you for your feedback! Feedback #{} has been saved, but server settings could not be loaded for channel delivery.",
+                            record.id
+                        ),
+                    )
+                    .await;
+                    return;
+                }
                 let channel_id = guild_theme.feedback_channel_id.trim();
                 if channel_id.is_empty() {
                     reply_ephemeral(
@@ -370,60 +437,56 @@ impl FeedbackService {
                     .await;
                     return;
                 };
-                let mut settings = self
-                    .guilds
-                    .get(&interaction.guild_id)
-                    .await
-                    .unwrap_or_else(|_| GuildSettings {
-                        guild_id: interaction.guild_id.clone(),
-                        ..Default::default()
-                    });
-                settings.feedback_channel_id = channel_id.clone();
-                if let Err(err) = self.guilds.upsert(settings).await {
+                if !crate::bot::permissions::is_valid_snowflake(channel_id) {
                     self.open_manage_panel(
                         client.as_ref(),
                         &interaction,
                         true,
-                        &format!("Failed to save feedback channel: {err}"),
+                        "Invalid feedback channel ID.",
                     )
                     .await;
                     return;
                 }
-                self.open_manage_panel(
+                match client.channel_guild_id(channel_id).await {
+                    Ok(owner_guild) if owner_guild == interaction.guild_id => {}
+                    Ok(_) => {
+                        self.open_manage_panel(
+                            client.as_ref(),
+                            &interaction,
+                            true,
+                            "Selected channel does not belong to this server.",
+                        )
+                        .await;
+                        return;
+                    }
+                    Err(crate::bot::DiscordError::NilSession) => {}
+                    Err(err) => {
+                        warn!(
+                            guild_id = %interaction.guild_id,
+                            channel_id = %channel_id,
+                            error = %err,
+                            "failed to verify feedback channel ownership"
+                        );
+                        self.open_manage_panel(
+                            client.as_ref(),
+                            &interaction,
+                            true,
+                            "Could not verify the selected channel belongs to this server.",
+                        )
+                        .await;
+                        return;
+                    }
+                }
+                self.update_feedback_channel(
                     client.as_ref(),
                     &interaction,
-                    true,
-                    &format!("Set feedback channel to <#{channel_id}>."),
+                    Some(channel_id.clone()),
                 )
                 .await;
             }
             "clear_ch" => {
-                let mut settings = self
-                    .guilds
-                    .get(&interaction.guild_id)
-                    .await
-                    .unwrap_or_else(|_| GuildSettings {
-                        guild_id: interaction.guild_id.clone(),
-                        ..Default::default()
-                    });
-                settings.feedback_channel_id.clear();
-                if let Err(err) = self.guilds.upsert(settings).await {
-                    self.open_manage_panel(
-                        client.as_ref(),
-                        &interaction,
-                        true,
-                        &format!("Failed to clear feedback channel: {err}"),
-                    )
+                self.update_feedback_channel(client.as_ref(), &interaction, None)
                     .await;
-                    return;
-                }
-                self.open_manage_panel(
-                    client.as_ref(),
-                    &interaction,
-                    true,
-                    "Cleared feedback channel.",
-                )
-                .await;
             }
             _ => {
                 reply_ephemeral(
@@ -434,6 +497,52 @@ impl FeedbackService {
                 .await;
             }
         }
+    }
+
+    async fn update_feedback_channel(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        new_channel_id: Option<String>,
+    ) {
+        let mut settings = match self.guilds.get(&interaction.guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                warn!(guild_id = %interaction.guild_id, error = %err, "failed to load guild settings");
+                self.open_manage_panel(
+                    client,
+                    interaction,
+                    true,
+                    "Failed to load server settings. No changes were made.",
+                )
+                .await;
+                return;
+            }
+        };
+        let notice = match new_channel_id {
+            Some(ch) => {
+                let msg = format!("Set feedback channel to <#{ch}>.");
+                settings.feedback_channel_id = ch;
+                msg
+            }
+            None => {
+                settings.feedback_channel_id.clear();
+                "Cleared feedback channel.".to_string()
+            }
+        };
+        if let Err(err) = self.guilds.upsert(settings).await {
+            warn!(guild_id = %interaction.guild_id, error = %err, "failed to save feedback channel");
+            self.open_manage_panel(
+                client,
+                interaction,
+                true,
+                "Failed to save feedback channel. Please try again later.",
+            )
+            .await;
+            return;
+        }
+        self.open_manage_panel(client, interaction, true, &notice)
+            .await;
     }
 }
 

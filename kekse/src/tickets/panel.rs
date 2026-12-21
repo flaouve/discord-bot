@@ -684,6 +684,18 @@ impl TicketService {
                 .await;
             return;
         };
+        if !crate::bot::permissions::is_valid_snowflake(role_id)
+            || role_id == &interaction.guild_id
+        {
+            self.open_category_editor(
+                client,
+                interaction,
+                &cat,
+                "Invalid staff role selected (`@everyone` is not allowed).",
+            )
+            .await;
+            return;
+        }
         let notice = if let Some(pos) = cat.staff_role_ids.iter().position(|r| r == role_id) {
             cat.staff_role_ids.remove(pos);
             format!("Removed <@&{role_id}> from staff roles.")

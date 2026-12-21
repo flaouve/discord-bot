@@ -123,7 +123,7 @@ impl FeedbackRepo {
             LIMIT ?2
         "#;
 
-        let limit_i64 = limit as i64;
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         self.db
             .call(move |conn| {
                 let mut stmt = conn.prepare(QUERY)?;
@@ -150,7 +150,7 @@ impl FeedbackRepo {
             LIMIT ?1
         "#;
 
-        let limit_i64 = limit as i64;
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         self.db
             .call(move |conn| {
                 let mut stmt = conn.prepare(QUERY)?;
@@ -179,7 +179,7 @@ impl FeedbackRepo {
         self.db
             .call(move |conn| {
                 let count: i64 = conn.query_row(QUERY, [gid], |row| row.get(0))?;
-                Ok(count as usize)
+                Ok(usize::try_from(count).unwrap_or(0))
             })
             .await
     }
@@ -192,7 +192,7 @@ impl FeedbackRepo {
         self.db
             .call(move |conn| {
                 let count: i64 = conn.query_row(QUERY, [], |row| row.get(0))?;
-                Ok(count as usize)
+                Ok(usize::try_from(count).unwrap_or(0))
             })
             .await
     }

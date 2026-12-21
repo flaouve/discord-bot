@@ -565,6 +565,17 @@ impl ModerationService {
         client: Arc<dyn DiscordClient>,
         now: DateTime<Utc>,
     ) -> Result<usize, ModerationError> {
+        let cancel = CancellationToken::new();
+        self.process_expired_bans_with_cancel(client, now, &cancel)
+            .await
+    }
+
+    pub async fn process_expired_bans_with_cancel(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        now: DateTime<Utc>,
+        cancel: &CancellationToken,
+    ) -> Result<usize, ModerationError> {
         let timed_bans = self.timed_bans.as_ref().ok_or_else(|| {
             ModerationError("timed bans repository is not configured".to_string())
         })?;
@@ -576,6 +587,9 @@ impl ModerationService {
 
         let mut processed = 0usize;
         for ban in expired {
+            if cancel.is_cancelled() {
+                break;
+            }
             if let Some(audit) = &self.audit {
                 audit.mark_mod_action(&ban.guild_id, &ban.user_id, "unban");
             }
@@ -658,7 +672,10 @@ impl ModerationService {
                 return;
             }
 
-            if let Err(err) = svc.process_expired_bans(client.clone(), Utc::now()).await {
+            if let Err(err) = svc
+                .process_expired_bans_with_cancel(client.clone(), Utc::now(), &cancel)
+                .await
+            {
                 if !cancel.is_cancelled() {
                     warn!(error = %err, "timed ban expiry sweep failed");
                 }
@@ -677,7 +694,10 @@ impl ModerationService {
                         if cancel.is_cancelled() {
                             return;
                         }
-                        if let Err(err) = svc.process_expired_bans(client.clone(), Utc::now()).await {
+                        if let Err(err) = svc
+                .process_expired_bans_with_cancel(client.clone(), Utc::now(), &cancel)
+                .await
+            {
                             if !cancel.is_cancelled() {
                                 warn!(error = %err, "timed ban expiry sweep failed");
                             }
@@ -1098,57 +1118,5 @@ fn parse_timeout_duration(raw: &str) -> Result<Duration, ModerationError> {
 }
 
 fn enforce_modlog_embed_bounds(embed: &mut Embed) {
-    embed.title = truncate_runes(&embed.title, 256);
-    embed.description = truncate_runes(&embed.description, 4096);
-    embed.fields.truncate(25);
-    for f in &mut embed.fields {
-        f.name = truncate_runes(&f.name, 256);
-        f.value = truncate_runes(&f.value, 1024);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_runes(&footer.text, 2048);
-    }
-
-    fn total_chars(embed: &Embed) -> usize {
-        let mut total = embed.title.chars().count() + embed.description.chars().count();
-        for f in &embed.fields {
-            total += f.name.chars().count() + f.value.chars().count();
-        }
-        if let Some(footer) = &embed.footer {
-            total += footer.text.chars().count();
-        }
-        total
-    }
-
-    fn trim_chars(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.chars().count();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_runes(s, target);
-        let after = s.chars().count();
-        *excess = excess.saturating_sub(before - after);
-    }
-
-    let mut excess = total_chars(embed).saturating_sub(6000);
-    if excess == 0 {
-        return;
-    }
-
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.value, &mut excess);
-        if excess == 0 {
-            break;
-        }
-        trim_chars(&mut f.name, &mut excess);
-    }
-    trim_chars(&mut embed.description, &mut excess);
-    if let Some(footer) = &mut embed.footer {
-        trim_chars(&mut footer.text, &mut excess);
-    }
-    trim_chars(&mut embed.title, &mut excess);
+    crate::bot::embed::sanitize_embed_bounds(embed);
 }

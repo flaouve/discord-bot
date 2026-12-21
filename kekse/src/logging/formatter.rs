@@ -71,17 +71,9 @@ fn normalize_field_name(n: &str) -> String {
     truncate_text(n, MAX_EMBED_FIELD_NAME_CHARS)
 }
 
-/// Computes the total character count Discord enforces against the 6000-char embed limit:
-/// `title.len() + description.len() + sum(field.name.len() + field.value.len()) + footer.text.len()`.
+/// Computes the total Unicode scalar (character) count Discord enforces against the 6000-char embed limit.
 pub fn embed_total_chars(embed: &Embed) -> usize {
-    let mut total = embed.title.len() + embed.description.len();
-    for f in &embed.fields {
-        total += f.name.len() + f.value.len();
-    }
-    if let Some(footer) = &embed.footer {
-        total += footer.text.len();
-    }
-    total
+    crate::bot::embed::embed_total_chars(embed)
 }
 
 /// Converts `entry` into a themed `Embed` obeying all Discord field and total character limits.
@@ -136,8 +128,8 @@ pub fn render_embed_with_color(
         default_embed_color,
     );
     if let Some(footer) = &mut embed.footer {
-        if footer.text.len() > MAX_EMBED_FOOTER_CHARS {
-            footer.text = truncate_text(&footer.text, MAX_EMBED_FOOTER_CHARS);
+        if footer.text.chars().count() > MAX_EMBED_FOOTER_CHARS {
+            footer.text = crate::bot::embed::truncate_runes(&footer.text, MAX_EMBED_FOOTER_CHARS);
         }
     }
 
@@ -146,95 +138,7 @@ pub fn render_embed_with_color(
 }
 
 fn enforce_embed_limit(embed: &mut Embed) {
-    let mut excess = embed_total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
-    if excess == 0 {
-        return;
-    }
-
-    // Trim from the largest field values first (keeping at least "-").
-    while excess > 0 {
-        let mut longest_idx: Option<usize> = None;
-        let mut longest_len: usize = 1;
-        for (i, f) in embed.fields.iter().enumerate() {
-            if f.value.len() > longest_len {
-                longest_len = f.value.len();
-                longest_idx = Some(i);
-            }
-        }
-        let Some(idx) = longest_idx else {
-            break;
-        };
-
-        let f = &mut embed.fields[idx];
-        let target = f.value.len().saturating_sub(excess).max(1);
-        let mut trimmed = truncate_text(&f.value, target);
-        if trimmed.is_empty() {
-            trimmed = "-".to_string();
-        }
-        let reduced = if trimmed.len() >= f.value.len() {
-            f.value = "-".to_string();
-            longest_len - 1
-        } else {
-            let r = f.value.len() - trimmed.len();
-            f.value = trimmed;
-            r
-        };
-        if reduced == 0 {
-            break;
-        }
-        excess = excess.saturating_sub(reduced);
-    }
-
-    // If still over budget, trim description.
-    if excess > 0 && !embed.description.is_empty() {
-        let target = embed.description.len().saturating_sub(excess);
-        if target == 0 {
-            embed.description.clear();
-        } else {
-            embed.description = truncate_text(&embed.description, target);
-        }
-        excess = embed_total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
-    }
-
-    // If still over budget, trim footer then title, and drop trailing fields as last resort.
-    if excess > 0 {
-        let clear_footer = if let Some(footer) = &mut embed.footer {
-            if !footer.text.is_empty() {
-                let target = footer.text.len().saturating_sub(excess);
-                if target == 0 {
-                    true
-                } else {
-                    footer.text = truncate_text(&footer.text, target);
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if clear_footer {
-            embed.footer = None;
-        }
-        excess = embed_total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
-    }
-
-    if excess > 0 && !embed.title.is_empty() {
-        let target = embed.title.len().saturating_sub(excess);
-        if target == 0 {
-            embed.title.clear();
-        } else {
-            embed.title = truncate_text(&embed.title, target);
-        }
-        excess = embed_total_chars(embed).saturating_sub(MAX_EMBED_TOTAL_CHARS);
-    }
-
-    while excess > 0 {
-        let Some(last) = embed.fields.pop() else {
-            break;
-        };
-        excess = excess.saturating_sub(last.name.len() + last.value.len());
-    }
+    crate::bot::embed::sanitize_embed_bounds(embed);
 }
 
 /// Formats `entry` as a plain-text message truncated safely to `<= 2000` bytes

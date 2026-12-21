@@ -644,9 +644,9 @@ pub fn render_simple_html(ctx: &TranscriptContext<'_>) -> String {
     );
 
     if let Some(warning) = ctx.fetch_warning.filter(|w| !w.trim().is_empty()) {
-        let _ = write!(
+        let _ = writeln!(
             html,
-            "  <div class=\"warning-banner\"><strong>Notice:</strong> {}</div>\n",
+            "  <div class=\"warning-banner\"><strong>Notice:</strong> {}</div>",
             escape_html(warning)
         );
     }
@@ -655,9 +655,9 @@ pub fn render_simple_html(ctx: &TranscriptContext<'_>) -> String {
     if !qas.is_empty() {
         html.push_str("  <section class=\"card\">\n    <h2>Form Submission</h2>\n    <div class=\"table-wrap\"><table><thead><tr><th>Question</th><th>Answer</th></tr></thead><tbody>\n");
         for (q, a) in qas {
-            let _ = write!(
+            let _ = writeln!(
                 html,
-                "      <tr><td><strong>{}</strong></td><td>{}</td></tr>\n",
+                "      <tr><td><strong>{}</strong></td><td>{}</td></tr>",
                 escape_html(&q),
                 if a.trim().is_empty() {
                     "—".to_string()
@@ -684,9 +684,9 @@ pub fn render_simple_html(ctx: &TranscriptContext<'_>) -> String {
             if !p.nickname.is_empty() {
                 sub_parts.push(format!("Nick: {}", escape_html(&p.nickname)));
             }
-            let _ = write!(
+            let _ = writeln!(
                 html,
-                "      <tr><td><div class=\"user-cell\">{avatar}<div><div><strong>{}</strong></div><div class=\"sub-meta\">{}</div></div></div></td><td><span class=\"kind-badge kind-{}\">{}</span></td><td><div class=\"role-list\">{}</div></td><td>{}</td></tr>\n",
+                "      <tr><td><div class=\"user-cell\">{avatar}<div><div><strong>{}</strong></div><div class=\"sub-meta\">{}</div></div></div></td><td><span class=\"kind-badge kind-{}\">{}</span></td><td><div class=\"role-list\">{}</div></td><td>{}</td></tr>",
                 escape_html(&p.display_name),
                 sub_parts.join(" · "),
                 p.kind.css_key(),
@@ -1199,9 +1199,9 @@ pub fn render_rich_html(ctx: &TranscriptContext<'_>) -> String {
     );
 
     if let Some(warning) = ctx.fetch_warning.filter(|w| !w.trim().is_empty()) {
-        let _ = write!(
+        let _ = writeln!(
             html,
-            "  <div class=\"warning-banner\"><strong>Fetch Warning:</strong> {}</div>\n",
+            "  <div class=\"warning-banner\"><strong>Fetch Warning:</strong> {}</div>",
             escape_html(warning)
         );
     }
@@ -1210,9 +1210,9 @@ pub fn render_rich_html(ctx: &TranscriptContext<'_>) -> String {
     if !qas.is_empty() {
         html.push_str("  <section class=\"panel\">\n    <h2 class=\"panel-title\"><span>Form Submission</span></h2>\n    <div class=\"qa-grid\">\n");
         for (q, a) in qas {
-            let _ = write!(
+            let _ = writeln!(
                 html,
-                "      <div class=\"qa-card\"><div class=\"qa-q\">{}</div><p class=\"qa-a\">{}</p></div>\n",
+                "      <div class=\"qa-card\"><div class=\"qa-q\">{}</div><p class=\"qa-a\">{}</p></div>",
                 escape_html(&q),
                 if a.trim().is_empty() {
                     "—".to_string()
@@ -1239,9 +1239,9 @@ pub fn render_rich_html(ctx: &TranscriptContext<'_>) -> String {
             if !p.nickname.is_empty() {
                 handle_parts.push(format!("Nick: {}", escape_html(&p.nickname)));
             }
-            let _ = write!(
+            let _ = writeln!(
                 html,
-                "      <button type=\"button\" class=\"participant-card kind-{}\" data-user-id=\"{}\"><div class=\"p-top\">{avatar}<div class=\"p-info\"><div class=\"p-name\">{}</div><div class=\"p-handle\">{}</div></div></div><div class=\"p-meta\"><span class=\"kind-badge kind-{}\">{}</span><span class=\"count-pill\">{} msg</span></div><div class=\"role-list\">{}</div></button>\n",
+                "      <button type=\"button\" class=\"participant-card kind-{}\" data-user-id=\"{}\"><div class=\"p-top\">{avatar}<div class=\"p-info\"><div class=\"p-name\">{}</div><div class=\"p-handle\">{}</div></div></div><div class=\"p-meta\"><span class=\"kind-badge kind-{}\">{}</span><span class=\"count-pill\">{} msg</span></div><div class=\"role-list\">{}</div></button>",
                 p.kind.css_key(),
                 escape_html(&p.user_id),
                 escape_html(&p.display_name),

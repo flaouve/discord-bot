@@ -8,12 +8,11 @@ use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
 use crate::escalation::EscalationService;
 use crate::feedback::FeedbackService;
-use crate::logging::truncate_text;
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    EscalationRepo, FeedbackRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings,
-    SecurityRepo, SnapshotRepo, TicketRepo,
+    EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings, SecurityRepo,
+    SnapshotRepo, TicketRepo,
 };
 use crate::tickets::TicketService;
 
@@ -28,7 +27,6 @@ pub struct SetupFeatureDeps {
     pub snapshots_repo: Option<Arc<SnapshotRepo>>,
     pub snapshot_svc: Option<Arc<SnapshotService>>,
     pub template_svc: Option<Arc<TemplateService>>,
-    pub feedback_repo: Option<Arc<FeedbackRepo>>,
     pub feedback_svc: Option<Arc<FeedbackService>>,
 }
 
@@ -347,57 +345,8 @@ pub const MAX_EMBED_FOOTER_LEN: usize = 2048;
 pub const MAX_EMBED_TOTAL_LEN: usize = 6000;
 
 pub(crate) fn sanitize_embed_bounds(embed: &mut Embed) {
-    embed.fields.truncate(25);
-    embed.title = truncate_text(&embed.title, MAX_EMBED_TITLE_LEN);
-    embed.description = truncate_text(&embed.description, MAX_EMBED_DESC_LEN);
-    for f in &mut embed.fields {
-        f.name = truncate_text(&f.name, MAX_EMBED_FIELD_NAME);
-        f.value = truncate_text(&f.value, MAX_EMBED_FIELD_VAL);
-    }
-    if let Some(footer) = &mut embed.footer {
-        footer.text = truncate_text(&footer.text, MAX_EMBED_FOOTER_LEN);
-    }
-
-    let mut excess = embed_total_len(embed).saturating_sub(MAX_EMBED_TOTAL_LEN);
-    if excess == 0 {
-        return;
-    }
-
-    fn trim_field(s: &mut String, excess: &mut usize) {
-        if *excess == 0 || s.is_empty() {
-            return;
-        }
-        let before = s.len();
-        let target = before.saturating_sub(*excess);
-        *s = truncate_text(s, target);
-        let after = s.len();
-        *excess = excess.saturating_sub(before - after);
-    }
-
-    if let Some(footer) = &mut embed.footer {
-        trim_field(&mut footer.text, &mut excess);
-    }
-    trim_field(&mut embed.description, &mut excess);
-    for f in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
-        }
-        trim_field(&mut f.value, &mut excess);
-        if excess == 0 {
-            break;
-        }
-        trim_field(&mut f.name, &mut excess);
-    }
-    trim_field(&mut embed.title, &mut excess);
-}
-
-pub(crate) fn embed_total_len(embed: &Embed) -> usize {
-    let mut total = embed.title.len() + embed.description.len();
-    for f in &embed.fields {
-        total += f.name.len() + f.value.len();
-    }
-    if let Some(footer) = &embed.footer {
-        total += footer.text.len();
-    }
-    total
+    crate::bot::embed::sanitize_embed_bounds_with_order(
+        embed,
+        crate::bot::embed::EmbedTrimOrder::DescriptionFirst,
+    );
 }

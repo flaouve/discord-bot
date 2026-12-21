@@ -97,7 +97,43 @@ pub fn append_footer_note(embed: &mut Embed, note: &str) {
     });
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedTrimOrder {
+    FieldsFirst,
+    DescriptionFirst,
+}
+
+pub fn embed_total_chars(embed: &Embed) -> usize {
+    embed.title.chars().count()
+        + embed.description.chars().count()
+        + embed
+            .fields
+            .iter()
+            .map(|f| f.name.chars().count() + f.value.chars().count())
+            .sum::<usize>()
+        + embed
+            .footer
+            .as_ref()
+            .map(|f| f.text.chars().count())
+            .unwrap_or(0)
+}
+
+fn trim_chars_from(s: &mut String, excess: &mut usize) {
+    if *excess == 0 || s.is_empty() {
+        return;
+    }
+    let before = s.chars().count();
+    let cut = (*excess).min(before);
+    *s = truncate_runes(s, before - cut);
+    let after = s.chars().count();
+    *excess = excess.saturating_sub(before - after);
+}
+
 pub fn sanitize_embed_bounds(embed: &mut Embed) {
+    sanitize_embed_bounds_with_order(embed, EmbedTrimOrder::FieldsFirst);
+}
+
+pub fn sanitize_embed_bounds_with_order(embed: &mut Embed, order: EmbedTrimOrder) {
     const MAX_TITLE: usize = 256;
     const MAX_DESC: usize = 4096;
     const MAX_FIELDS: usize = 25;
@@ -117,68 +153,104 @@ pub fn sanitize_embed_bounds(embed: &mut Embed) {
         footer.text = truncate_runes(&footer.text, MAX_FOOTER);
     }
 
-    let embed_total = |e: &Embed| -> usize {
-        e.title.chars().count()
-            + e.description.chars().count()
-            + e.fields
-                .iter()
-                .map(|f| f.name.chars().count() + f.value.chars().count())
-                .sum::<usize>()
-            + e.footer.as_ref().map(|f| f.text.chars().count()).unwrap_or(0)
-    };
-
-    if embed_total(embed) <= MAX_TOTAL {
+    let total = embed_total_chars(embed);
+    if total <= MAX_TOTAL {
         return;
     }
 
-    let mut excess = embed_total(embed) - MAX_TOTAL;
+    let mut excess = total - MAX_TOTAL;
 
-    // 1. Trim field values from the back while keeping names intact.
-    for field in embed.fields.iter_mut().rev() {
-        if excess == 0 {
-            break;
+    match order {
+        EmbedTrimOrder::FieldsFirst => {
+            for field in embed.fields.iter_mut().rev() {
+                if excess == 0 {
+                    break;
+                }
+                trim_chars_from(&mut field.value, &mut excess);
+            }
+            while excess > 0 && !embed.fields.is_empty() {
+                let f = embed.fields.pop().unwrap();
+                let freed = f.name.chars().count() + f.value.chars().count();
+                excess = excess.saturating_sub(freed);
+            }
+            trim_chars_from(&mut embed.description, &mut excess);
+            if let Some(footer) = &mut embed.footer {
+                trim_chars_from(&mut footer.text, &mut excess);
+            }
+            trim_chars_from(&mut embed.title, &mut excess);
         }
-        let len = field.value.chars().count();
-        if len > 0 {
-            let cut = excess.min(len);
-            field.value = truncate_runes(&field.value, len - cut);
-            let new_len = field.value.chars().count();
-            excess = excess.saturating_sub(len - new_len);
-        }
-    }
-
-    // 2. Drop fields from the back if still over budget.
-    while excess > 0 && !embed.fields.is_empty() {
-        let f = embed.fields.pop().unwrap();
-        let freed = f.name.chars().count() + f.value.chars().count();
-        excess = excess.saturating_sub(freed);
-    }
-
-    // 3. Trim description if still over budget.
-    if excess > 0 {
-        let len = embed.description.chars().count();
-        let cut = excess.min(len);
-        embed.description = truncate_runes(&embed.description, len - cut);
-        let new_len = embed.description.chars().count();
-        excess = excess.saturating_sub(len - new_len);
-    }
-
-    // 4. Trim footer if still over budget.
-    if excess > 0 {
-        if let Some(footer) = &mut embed.footer {
-            let len = footer.text.chars().count();
-            let cut = excess.min(len);
-            footer.text = truncate_runes(&footer.text, len - cut);
-            let new_len = footer.text.chars().count();
-            excess = excess.saturating_sub(len - new_len);
+        EmbedTrimOrder::DescriptionFirst => {
+            trim_chars_from(&mut embed.description, &mut excess);
+            if let Some(footer) = &mut embed.footer {
+                trim_chars_from(&mut footer.text, &mut excess);
+            }
+            for field in embed.fields.iter_mut().rev() {
+                if excess == 0 {
+                    break;
+                }
+                trim_chars_from(&mut field.value, &mut excess);
+                if excess == 0 {
+                    break;
+                }
+                trim_chars_from(&mut field.name, &mut excess);
+            }
+            trim_chars_from(&mut embed.title, &mut excess);
         }
     }
+}
 
-    // 5. Trim title as last resort.
-    if excess > 0 {
-        let len = embed.title.chars().count();
-        let cut = excess.min(len);
-        embed.title = truncate_runes(&embed.title, len - cut);
+#[cfg(test)]
+mod embed_bounds_tests {
+    use super::*;
+    use crate::bot::types::EmbedField;
+
+    #[test]
+    fn sanitize_embed_bounds_counts_unicode_chars_not_bytes() {
+        // 3000 German umlauts = 3000 chars, 6000 UTF-8 bytes; must not be truncated prematurely.
+        let mut embed = Embed {
+            title: "Ü".repeat(200),
+            description: "ä".repeat(3000),
+            fields: vec![EmbedField {
+                name: "Field".to_string(),
+                value: "ö".repeat(1000),
+                inline: false,
+            }],
+            footer: Some(EmbedFooter {
+                text: "ß".repeat(1500),
+                icon_url: String::new(),
+            }),
+            ..Default::default()
+        };
+        let before = embed_total_chars(&embed);
+        assert_eq!(before, 5705);
+        sanitize_embed_bounds(&mut embed);
+        assert_eq!(embed_total_chars(&embed), 5705);
+    }
+
+    #[test]
+    fn sanitize_embed_bounds_description_first_preserves_fields() {
+        let mut embed = Embed {
+            title: "T".repeat(200),
+            description: "D".repeat(4000),
+            fields: vec![
+                EmbedField {
+                    name: "F1".to_string(),
+                    value: "A".repeat(1000),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "F2".to_string(),
+                    value: "B".repeat(1000),
+                    inline: false,
+                },
+            ],
+            ..Default::default()
+        };
+        sanitize_embed_bounds_with_order(&mut embed, EmbedTrimOrder::DescriptionFirst);
+        assert!(embed_total_chars(&embed) <= 6000);
+        assert_eq!(embed.fields[0].value.chars().count(), 1000);
+        assert_eq!(embed.fields[1].value.chars().count(), 1000);
+        assert!(embed.description.chars().count() < 4000);
     }
 }
 

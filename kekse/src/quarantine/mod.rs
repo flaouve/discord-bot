@@ -840,10 +840,19 @@ impl QuarantineService {
                     }
                 }
 
-                let _ = self
+                if let Err(err) = self
                     .security
                     .delete_restricted(guild_id, user_id, kind.as_str())
-                    .await;
+                    .await
+                {
+                    warn!(
+                        guild_id,
+                        user_id,
+                        kind = kind.as_str(),
+                        error = %err,
+                        "failed to delete restricted member row after full release"
+                    );
+                }
             } else {
                 let mut failed_channels = Vec::new();
                 let mut first_ch_err: Option<String> = None;
@@ -946,7 +955,15 @@ impl QuarantineService {
                     let mut remaining = rec.clone();
                     remaining.saved_roles = failed_roles;
                     remaining.overwritten_channel_ids = failed_channels;
-                    let _ = self.security.upsert_restricted(remaining).await;
+                    if let Err(err) = self.security.upsert_restricted(remaining).await {
+                        warn!(
+                            guild_id,
+                            user_id,
+                            kind = kind.as_str(),
+                            error = %err,
+                            "failed to persist remaining restricted member state after partial release"
+                        );
+                    }
                     let detail = match (remaining_roles_count, remaining_ch_count) {
                         (r, c) if r > 0 && c > 0 => format!(
                             "Failed to restore {r} saved role(s) and remove {c} channel overwrite(s) for <@{user_id}>: {}; {}",
@@ -965,10 +982,19 @@ impl QuarantineService {
                     return Err(detail);
                 }
 
-                let _ = self
+                if let Err(err) = self
                     .security
                     .delete_restricted(guild_id, user_id, kind.as_str())
-                    .await;
+                    .await
+                {
+                    warn!(
+                        guild_id,
+                        user_id,
+                        kind = kind.as_str(),
+                        error = %err,
+                        "failed to delete restricted member row after full release"
+                    );
+                }
             }
         }
 

@@ -118,6 +118,14 @@ pub fn build_feedback_modal(target: FeedbackTarget) -> InteractionResponse {
     }
 }
 
+fn format_feedback_sender(record: &FeedbackRecord) -> String {
+    if record.username.is_empty() {
+        format!("<@{}>", record.user_id)
+    } else {
+        format!("<@{}> ({})", record.user_id, record.username)
+    }
+}
+
 pub fn build_submission_embed(
     record: &FeedbackRecord,
     bot_name: &str,
@@ -131,11 +139,7 @@ pub fn build_submission_embed(
 
     let mut fields = vec![EmbedField {
         name: "From".to_string(),
-        value: if record.username.is_empty() {
-            format!("<@{}>", record.user_id)
-        } else {
-            format!("<@{}> ({})", record.user_id, record.username)
-        },
+        value: format_feedback_sender(record),
         inline: true,
     }];
 
@@ -193,11 +197,7 @@ pub fn build_owner_dm_embed(
     let mut fields = vec![
         EmbedField {
             name: "From".to_string(),
-            value: if record.username.is_empty() {
-                format!("<@{}>", record.user_id)
-            } else {
-                format!("<@{}> ({})", record.user_id, record.username)
-            },
+            value: format_feedback_sender(record),
             inline: true,
         },
         EmbedField {
@@ -248,18 +248,27 @@ impl FeedbackService {
             return;
         }
 
-        let settings = self
-            .guilds
-            .get(&interaction.guild_id)
-            .await
-            .unwrap_or_default();
-        let count = match self.feedback.count_by_guild(&interaction.guild_id).await {
-            Ok(c) => c,
+        let settings = match self.guilds.get(&interaction.guild_id).await {
+            Ok(s) => s,
             Err(err) => {
+                tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to load guild settings for feedback panel");
                 reply_ephemeral(
                     client,
                     interaction,
-                    &format!("Failed to load feedback entries: {err}"),
+                    "Failed to load server settings. Please try again later.",
+                )
+                .await;
+                return;
+            }
+        };
+        let count = match self.feedback.count_by_guild(&interaction.guild_id).await {
+            Ok(c) => c,
+            Err(err) => {
+                tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to count feedback entries");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    "Failed to load feedback entries. Please try again later.",
                 )
                 .await;
                 return;
@@ -272,10 +281,11 @@ impl FeedbackService {
         {
             Ok(list) => list,
             Err(err) => {
+                tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to list feedback entries");
                 reply_ephemeral(
                     client,
                     interaction,
-                    &format!("Failed to load feedback entries: {err}"),
+                    "Failed to load feedback entries. Please try again later.",
                 )
                 .await;
                 return;
@@ -299,7 +309,12 @@ impl FeedbackService {
             .iter()
             .map(|entry| {
                 let heading = if entry.subject.is_empty() {
-                    format!("#{} — {}", entry.id, entry.username)
+                    let who = if entry.username.trim().is_empty() {
+                        format!("<@{}>", entry.user_id)
+                    } else {
+                        entry.username.clone()
+                    };
+                    format!("#{} — {who}", entry.id)
                 } else {
                     format!("#{} — {}", entry.id, entry.subject)
                 };

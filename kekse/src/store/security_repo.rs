@@ -5,7 +5,7 @@ use std::sync::RwLock;
 use rusqlite::{params, OptionalExtension, ToSql};
 use serde::{Deserialize, Serialize};
 
-use super::{SqliteDb, StoreError};
+use super::{parse_json_or_warn, SqliteDb, StoreError};
 
 pub const DEFAULT_ALLOWED_EXTENSIONS: &[&str] = &[".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
@@ -328,13 +328,24 @@ impl SecurityRepo {
                             masked_link_block_enabled: row.get::<_, i64>(9)? != 0,
                             malicious_url_ext_block_enabled: row.get::<_, i64>(10)? != 0,
                             link_action: row.get(11)?,
-                            custom_blocked_domains: serde_json::from_str(&blocked_json)
-                                .unwrap_or_default(),
-                            custom_allowed_domains: serde_json::from_str(&allowed_json)
-                                .unwrap_or_default(),
+                            custom_blocked_domains: parse_json_or_warn(
+                                "security_settings",
+                                "custom_blocked_domains",
+                                &blocked_json,
+                                Vec::new,
+                            ),
+                            custom_allowed_domains: parse_json_or_warn(
+                                "security_settings",
+                                "custom_allowed_domains",
+                                &allowed_json,
+                                Vec::new,
+                            ),
                             file_filter_enabled: row.get::<_, i64>(14)? != 0,
-                            allowed_extensions: serde_json::from_str(&exts_json).unwrap_or_else(
-                                |_| {
+                            allowed_extensions: parse_json_or_warn(
+                                "security_settings",
+                                "allowed_extensions",
+                                &exts_json,
+                                || {
                                     DEFAULT_ALLOWED_EXTENSIONS
                                         .iter()
                                         .map(|s| (*s).to_string())
@@ -349,8 +360,12 @@ impl SecurityRepo {
                             anti_raid_action: row.get(21)?,
                             anti_raid_timeout_secs: row.get(22)?,
                             lockdown_active: row.get::<_, i64>(23)? != 0,
-                            lockdown_channel_states: serde_json::from_str(&lockdown_json)
-                                .unwrap_or_default(),
+                            lockdown_channel_states: parse_json_or_warn(
+                                "security_settings",
+                                "lockdown_channel_states",
+                                &lockdown_json,
+                                Vec::new,
+                            ),
                             anti_nuke_enabled: row.get::<_, i64>(25)? != 0,
                             webhook_protection_enabled: row.get::<_, i64>(26)? != 0,
                             webhook_spam_mention_limit: row.get(27)?,
@@ -366,10 +381,19 @@ impl SecurityRepo {
                             kick_window_secs: row.get(37)?,
                             anti_nuke_auto_restore: row.get::<_, i64>(38)? != 0,
                             quarantine_role_id: row.get(39)?,
-                            quarantine_channel_ids: serde_json::from_str(&q_ch_json)
-                                .unwrap_or_default(),
+                            quarantine_channel_ids: parse_json_or_warn(
+                                "security_settings",
+                                "quarantine_channel_ids",
+                                &q_ch_json,
+                                Vec::new,
+                            ),
                             jail_role_id: row.get(41)?,
-                            jail_channel_ids: serde_json::from_str(&j_ch_json).unwrap_or_default(),
+                            jail_channel_ids: parse_json_or_warn(
+                                "security_settings",
+                                "jail_channel_ids",
+                                &j_ch_json,
+                                Vec::new,
+                            ),
                             escalation_enabled: row.get::<_, i64>(43)? != 0,
                             escalation_decay_per_day: row.get(44)?,
                             default_filter_rule_number: row.get(45)?,
@@ -551,7 +575,7 @@ impl SecurityRepo {
         {
             let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
             self.write_gen.fetch_add(1, Ordering::Release);
-            guard.insert(settings.guild_id.clone(), settings);
+            guard.remove(&settings.guild_id);
         }
 
         Ok(())
@@ -872,12 +896,18 @@ impl SecurityRepo {
 fn map_restricted_row(row: &rusqlite::Row<'_>) -> Result<RestrictedMember, rusqlite::Error> {
     let roles_json: String = row.get(3)?;
     let ch_json: String = row.get(4)?;
+    let saved_roles = serde_json::from_str(&roles_json).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(err))
+    })?;
+    let overwritten_channel_ids = serde_json::from_str(&ch_json).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(err))
+    })?;
     Ok(RestrictedMember {
         guild_id: row.get(0)?,
         user_id: row.get(1)?,
         kind: row.get(2)?,
-        saved_roles: serde_json::from_str(&roles_json).unwrap_or_default(),
-        overwritten_channel_ids: serde_json::from_str(&ch_json).unwrap_or_default(),
+        saved_roles,
+        overwritten_channel_ids,
         moderator_id: row.get(5)?,
         reason: row.get(6)?,
         created_at_ms: row.get(7)?,
@@ -1365,6 +1395,30 @@ fn bool_to_int(b: bool) -> i64 {
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod audit_hardening_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn corrupted_restricted_member_json_returns_error() {
+        let db = SqliteDb::open(":memory:").expect("open in-memory db");
+        db.migrate().expect("migrate");
+        db.call_mut(|conn| {
+            conn.execute(
+                "INSERT INTO restricted_members (guild_id, user_id, kind, saved_roles_json, overwritten_channel_ids_json, moderator_id, reason, created_at_ms)
+                 VALUES ('100', '200', 'quarantine', '{not-json', '[]', '300', 'test', 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("insert corrupted row");
+        let repo = SecurityRepo::new(db);
+        let res = repo.get_restricted("100", "200", "quarantine").await;
+        assert!(res.is_err(), "corrupted saved_roles_json must fail loudly");
     }
 }
 

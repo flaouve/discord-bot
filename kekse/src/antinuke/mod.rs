@@ -57,6 +57,23 @@ struct AntiNukeState {
     webhook_messages: HashMap<(String, String), VecDeque<TrackedWebhookMessage>>,
 }
 
+struct WebhookDrainResult {
+    msg_count: usize,
+    total_mentions: usize,
+    tracked: Vec<(String, String)>,
+}
+
+struct WebhookRecordParams<'a> {
+    event: &'a GuildMessageEvent,
+    webhook_id: &'a str,
+    mention_hits: usize,
+    now: DateTime<Utc>,
+    window_secs: i64,
+    max_tracked_windows: usize,
+    mention_limit: usize,
+    msg_limit: usize,
+}
+
 impl AntiNukeState {
     #[allow(clippy::too_many_arguments)]
     fn try_mark_seen(
@@ -141,53 +158,48 @@ impl AntiNukeState {
         }
     }
 
-    fn record_webhook_message(
+    fn record_webhook_and_drain_if_triggered(
         &mut self,
-        event: &GuildMessageEvent,
-        webhook_id: &str,
-        mention_hits: usize,
-        now: DateTime<Utc>,
-        window_secs: i64,
-        max_tracked_windows: usize,
-    ) -> (usize, usize) {
-        let cap = max_tracked_windows.max(1);
+        params: WebhookRecordParams<'_>,
+    ) -> Option<WebhookDrainResult> {
+        let cap = params.max_tracked_windows.max(1);
         if self.webhook_messages.len() > cap {
-            let cutoff = now - ChronoDuration::minutes(5);
+            let cutoff = params.now - ChronoDuration::minutes(5);
             self.webhook_messages
                 .retain(|_, q| q.back().is_some_and(|m| m.ts >= cutoff));
         }
-        let window = ChronoDuration::seconds(window_secs.max(1));
-        let cutoff = now - window;
-        let key = (event.guild_id.clone(), webhook_id.to_string());
-        let q = self.webhook_messages.entry(key).or_default();
+        let window = ChronoDuration::seconds(params.window_secs.max(1));
+        let cutoff = params.now - window;
+        let key = (params.event.guild_id.clone(), params.webhook_id.to_string());
+        let q = self.webhook_messages.entry(key.clone()).or_default();
         while q.front().is_some_and(|m| m.ts < cutoff) {
             q.pop_front();
         }
         q.push_back(TrackedWebhookMessage {
-            ts: now,
-            channel_id: event.channel_id.clone(),
-            message_id: event.id.clone(),
-            mention_hits,
+            ts: params.now,
+            channel_id: params.event.channel_id.clone(),
+            message_id: params.event.id.clone(),
+            mention_hits: params.mention_hits,
         });
         let msg_count = q.len();
         let total_mentions: usize = q.iter().map(|m| m.mention_hits).sum();
-        (msg_count, total_mentions)
-    }
-
-    fn drain_webhook_messages(
-        &mut self,
-        guild_id: &str,
-        webhook_id: &str,
-    ) -> Vec<(String, String)> {
-        let key = (guild_id.to_string(), webhook_id.to_string());
-        self.webhook_messages
+        if total_mentions < params.mention_limit && msg_count < params.msg_limit {
+            return None;
+        }
+        let tracked = self
+            .webhook_messages
             .remove(&key)
             .map(|q| {
                 q.into_iter()
                     .map(|m| (m.channel_id, m.message_id))
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        Some(WebhookDrainResult {
+            msg_count,
+            total_mentions,
+            tracked,
+        })
     }
 }
 
@@ -481,29 +493,28 @@ impl AntiNukeService {
             count_everyone_here(&event.content).max(if event.mention_everyone { 1 } else { 0 });
         let now = (self.clock)();
 
-        let (msg_count, total_mentions) = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.record_webhook_message(
-                event,
-                webhook_id,
-                mention_hits,
-                now,
-                settings.webhook_spam_window_secs,
-                self.max_tracked_windows,
-            )
-        };
-
         let mention_limit =
             usize::try_from(settings.webhook_spam_mention_limit.max(1)).unwrap_or(1);
         let msg_limit = usize::try_from(settings.webhook_spam_msg_limit.max(1)).unwrap_or(1);
 
-        if total_mentions < mention_limit && msg_count < msg_limit {
-            return false;
-        }
-
-        let tracked = {
+        let Some(WebhookDrainResult {
+            msg_count,
+            total_mentions,
+            tracked,
+        }) = ({
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.drain_webhook_messages(&event.guild_id, webhook_id)
+            guard.record_webhook_and_drain_if_triggered(WebhookRecordParams {
+                event,
+                webhook_id,
+                mention_hits,
+                now,
+                window_secs: settings.webhook_spam_window_secs,
+                max_tracked_windows: self.max_tracked_windows,
+                mention_limit,
+                msg_limit,
+            })
+        }) else {
+            return false;
         };
 
         let mut by_channel: HashMap<String, Vec<String>> = HashMap::new();

@@ -21,7 +21,7 @@ pub struct DurationError(pub String);
 
 /// Parses a positive duration composed of one or more `<integer><unit>` segments
 /// where unit is `w` (7d), `d` (24h), `h`, `m`, or `s` (case-insensitive, trimmed).
-/// Enforces 64-bit signed nanosecond bounds matching Go's `time.Duration`.
+/// Enforces 64-bit signed nanosecond bounds matching Go's `maximum supported range`.
 pub fn parse_duration(raw: &str) -> Result<Duration, DurationError> {
     let s = raw.trim().as_bytes();
     if s.is_empty() {
@@ -40,7 +40,7 @@ pub fn parse_duration(raw: &str) -> Result<Duration, DurationError> {
             let digit = (s[i] - b'0') as i64;
             if val > (i64::MAX - digit) / 10 {
                 return Err(DurationError(format!(
-                    "{INVALID_DURATION_MSG}: value overflows time.Duration"
+                    "{INVALID_DURATION_MSG}: value overflows maximum supported range"
                 )));
             }
             val = val * 10 + digit;
@@ -63,13 +63,13 @@ pub fn parse_duration(raw: &str) -> Result<Duration, DurationError> {
 
         if val > i64::MAX / unit_ns {
             return Err(DurationError(format!(
-                "{INVALID_DURATION_MSG}: value overflows time.Duration"
+                "{INVALID_DURATION_MSG}: value overflows maximum supported range"
             )));
         }
         let seg = val * unit_ns;
         if total_ns > i64::MAX - seg {
             return Err(DurationError(format!(
-                "{INVALID_DURATION_MSG}: total overflows time.Duration"
+                "{INVALID_DURATION_MSG}: total overflows maximum supported range"
             )));
         }
         total_ns += seg;

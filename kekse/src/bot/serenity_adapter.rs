@@ -56,15 +56,28 @@ use super::types::{
 pub struct SerenityAdapter {
     cache: Option<Arc<Cache>>,
     http: Option<Arc<Http>>,
+    template_http: reqwest::Client,
     bot_user_id: RwLock<String>,
     default_retry_after_ms: u64,
 }
+
+fn build_template_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("DiscordBot (kekse-bot, 0.1)")
+        .build()
+        .expect("failed to build template HTTP client")
+}
+
+const MAX_TEMPLATE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 impl SerenityAdapter {
     pub fn empty() -> Self {
         Self {
             cache: None,
             http: None,
+            template_http: build_template_http_client(),
             bot_user_id: RwLock::new(String::new()),
             default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
@@ -74,6 +87,7 @@ impl SerenityAdapter {
         Self {
             cache: Some(cache),
             http: None,
+            template_http: build_template_http_client(),
             bot_user_id: RwLock::new(String::new()),
             default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
@@ -83,6 +97,7 @@ impl SerenityAdapter {
         Self {
             cache: Some(cache),
             http: Some(http),
+            template_http: build_template_http_client(),
             bot_user_id: RwLock::new(String::new()),
             default_retry_after_ms: DEFAULT_RETRY_AFTER_MS,
         }
@@ -116,14 +131,9 @@ impl SerenityAdapter {
         code: &str,
     ) -> Result<DiscordTemplateData, DiscordError> {
         let normalized_code = parse_template_code(code).map_err(DiscordError::Api)?;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .user_agent("DiscordBot (kekse-bot, 0.1)")
-            .build()
-            .map_err(|e| DiscordError::Api(format!("Failed to build HTTP client: {e}")))?;
-
         let url = format!("{base_url}/guilds/templates/{normalized_code}");
-        let resp = client
+        let mut resp = self
+            .template_http
             .get(&url)
             .send()
             .await
@@ -142,8 +152,27 @@ impl SerenityAdapter {
             )));
         }
 
-        let body = resp.text().await.map_err(|e| {
+        if let Some(len) = resp.content_length() {
+            if len > MAX_TEMPLATE_RESPONSE_BYTES as u64 {
+                return Err(DiscordError::Api(
+                    "Discord template response exceeds maximum allowed size (2 MiB).".to_string(),
+                ));
+            }
+        }
+
+        let mut buf = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| {
             DiscordError::Api(format!("Failed to read Discord template response: {e}"))
+        })? {
+            if buf.len().saturating_add(chunk.len()) > MAX_TEMPLATE_RESPONSE_BYTES {
+                return Err(DiscordError::Api(
+                    "Discord template response exceeds maximum allowed size (2 MiB).".to_string(),
+                ));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8(buf).map_err(|e| {
+            DiscordError::Api(format!("Discord template response is not valid UTF-8: {e}"))
         })?;
         parse_discord_template_json(&body).map_err(DiscordError::Api)
     }
@@ -678,8 +707,30 @@ impl DiscordClient for SerenityAdapter {
                     .await
                     .map_err(|e| self.map_err(e))?;
             } else if cid.delete_messages(http, chunk).await.is_err() {
+                let mut last_err: Option<DiscordError> = None;
+                let mut failed_count = 0usize;
                 for &mid in chunk {
-                    let _ = http.delete_message(cid, mid, None).await;
+                    if let Err(err) = http.delete_message(cid, mid, None).await {
+                        let mapped = self.map_err(err);
+                        if !mapped.is_not_found() {
+                            failed_count += 1;
+                            warn!(
+                                channel_id = %channel_id,
+                                message_id = %mid,
+                                error = %mapped,
+                                "bulk-delete fallback failed for message"
+                            );
+                            last_err = Some(mapped);
+                        }
+                    }
+                }
+                if let Some(err) = last_err {
+                    warn!(
+                        channel_id = %channel_id,
+                        failed_count,
+                        "bulk-delete fallback finished with errors"
+                    );
+                    return Err(err);
                 }
             }
         }

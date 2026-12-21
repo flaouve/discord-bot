@@ -38,6 +38,20 @@ use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use rusqlite::{Connection, OpenFlags, Transaction};
 use thiserror::Error;
 
+pub(crate) fn parse_json_or_warn<T, F>(table: &str, column: &str, raw: &str, fallback: F) -> T
+where
+    T: serde::de::DeserializeOwned,
+    F: FnOnce() -> T,
+{
+    match serde_json::from_str(raw) {
+        Ok(val) => val,
+        Err(err) => {
+            tracing::warn!(table, column, error = %err, "malformed JSON in SQLite column, using fallback");
+            fallback()
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("rule not found")]
