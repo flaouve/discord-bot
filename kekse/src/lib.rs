@@ -2,6 +2,7 @@ pub mod antinuke;
 pub mod bot;
 pub mod config;
 pub mod escalation;
+pub mod feedback;
 pub mod logging;
 pub mod moderation;
 pub mod onboarding;

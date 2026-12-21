@@ -132,7 +132,7 @@ impl Router {
             return;
         }
 
-        let guild_only = def.name != "help";
+        let guild_only = !matches!(def.name.as_str(), "help" | "feedback");
         if guild_only {
             if def.dm_permission.is_none() {
                 def.dm_permission = Some(false);

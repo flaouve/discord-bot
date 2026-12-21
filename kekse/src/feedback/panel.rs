@@ -1,0 +1,339 @@
+use crate::bot::{
+    apply_guild_theme, channel_status, has_permission, reply_ephemeral, sanitize_embed_bounds,
+    truncate_runes, ActionRow, ButtonStyle, ChannelType, Component, DiscordClient, Embed,
+    EmbedField, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    Permissions, SelectMenuKind, TextInputStyle, EPHEMERAL_FLAG,
+};
+use crate::store::{FeedbackRecord, FeedbackTarget, GuildSettings};
+
+use super::{FeedbackService, FEEDBACK_MGR_UI_PREFIX, FEEDBACK_MODAL_PREFIX, FEEDBACK_UI_PREFIX};
+
+const BACK_TO_SETTINGS_ID: &str = "settings_ui:nav:overview";
+const RECENT_ENTRIES_LIMIT: usize = 5;
+
+pub fn build_chooser_response(
+    bot_name: &str,
+    in_guild: bool,
+    theme: &GuildSettings,
+    default_color: u32,
+) -> InteractionResponse {
+    let mut description = if in_guild {
+        format!(
+            "Choose whether your feedback is for this **server** or for **{bot_name}** (the bot)."
+        )
+    } else {
+        format!(
+            "Direct messages only support bot feedback. Click **Bot Feedback** below to send feedback about **{bot_name}**."
+        )
+    };
+    if !in_guild {
+        description.push_str("\n\nServer feedback is only available inside a server.");
+    }
+
+    let mut embed = Embed {
+        title: "Send Feedback".to_string(),
+        description,
+        ..Default::default()
+    };
+    apply_guild_theme(&mut embed, &theme.embed_color, &theme.embed_footer, default_color);
+    sanitize_embed_bounds(&mut embed);
+
+    let components = vec![ActionRow {
+        components: vec![
+            Component::Button {
+                custom_id: format!("{FEEDBACK_UI_PREFIX}choose:server"),
+                label: "Server Feedback".to_string(),
+                style: ButtonStyle::Primary,
+                disabled: !in_guild,
+                url: None,
+            },
+            Component::Button {
+                custom_id: format!("{FEEDBACK_UI_PREFIX}choose:bot"),
+                label: "Bot Feedback".to_string(),
+                style: ButtonStyle::Secondary,
+                disabled: false,
+                url: None,
+            },
+        ],
+    }];
+
+    InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(InteractionResponseData {
+            embeds: vec![embed],
+            components,
+            flags: EPHEMERAL_FLAG,
+            ..Default::default()
+        }),
+    }
+}
+
+pub fn build_feedback_modal(target: FeedbackTarget) -> InteractionResponse {
+    let (target_key, title, message_placeholder) = match target {
+        FeedbackTarget::Server => (
+            "server",
+            "Server Feedback",
+            "Share your suggestion, issue, or comment for this server...",
+        ),
+        FeedbackTarget::Bot => (
+            "bot",
+            "Bot Feedback",
+            "Share a bug report, feature idea, or comment about the bot...",
+        ),
+    };
+
+    InteractionResponse {
+        kind: InteractionResponseType::Modal,
+        data: Some(InteractionResponseData {
+            custom_id: format!("{FEEDBACK_MODAL_PREFIX}submit:{target_key}"),
+            title: title.to_string(),
+            components: vec![
+                ActionRow {
+                    components: vec![Component::TextInput {
+                        custom_id: "subject".to_string(),
+                        label: "Subject (optional)".to_string(),
+                        style: TextInputStyle::Short,
+                        placeholder: "Short summary".to_string(),
+                        value: String::new(),
+                        required: false,
+                        min_length: None,
+                        max_length: Some(100),
+                    }],
+                },
+                ActionRow {
+                    components: vec![Component::TextInput {
+                        custom_id: "message".to_string(),
+                        label: "Feedback".to_string(),
+                        style: TextInputStyle::Paragraph,
+                        placeholder: message_placeholder.to_string(),
+                        value: String::new(),
+                        required: true,
+                        min_length: Some(1),
+                        max_length: Some(1500),
+                    }],
+                },
+            ],
+            ..Default::default()
+        }),
+    }
+}
+
+pub fn build_submission_embed(
+    record: &FeedbackRecord,
+    bot_name: &str,
+    guild_theme: &GuildSettings,
+    default_color: u32,
+) -> Embed {
+    let title = match record.target {
+        FeedbackTarget::Server => format!("Server Feedback #{}", record.id),
+        FeedbackTarget::Bot => format!("{bot_name} Bot Feedback #{}", record.id),
+    };
+
+    let mut fields = vec![EmbedField {
+        name: "From".to_string(),
+        value: if record.username.is_empty() {
+            format!("<@{}>", record.user_id)
+        } else {
+            format!("<@{}> ({})", record.user_id, record.username)
+        },
+        inline: true,
+    }];
+
+    if record.target == FeedbackTarget::Bot && !record.guild_id.is_empty() {
+        fields.push(EmbedField {
+            name: "Guild ID".to_string(),
+            value: record.guild_id.clone(),
+            inline: true,
+        });
+    }
+
+    if !record.subject.is_empty() {
+        fields.push(EmbedField {
+            name: "Subject".to_string(),
+            value: truncate_runes(&record.subject, 1024),
+            inline: false,
+        });
+    }
+
+    let mut embed = Embed {
+        title,
+        description: truncate_runes(&record.content, 4096),
+        fields,
+        ..Default::default()
+    };
+    apply_guild_theme(
+        &mut embed,
+        &guild_theme.embed_color,
+        &guild_theme.embed_footer,
+        default_color,
+    );
+    sanitize_embed_bounds(&mut embed);
+    embed
+}
+
+impl FeedbackService {
+    pub async fn open_manage_panel(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        update: bool,
+        notice: &str,
+    ) {
+        if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
+            reply_ephemeral(
+                client,
+                interaction,
+                "You need Manage Server permission to manage feedback.",
+            )
+            .await;
+            return;
+        }
+
+        let settings = self
+            .guilds
+            .get(&interaction.guild_id)
+            .await
+            .unwrap_or_default();
+        let count = match self.feedback.count_by_guild(&interaction.guild_id).await {
+            Ok(c) => c,
+            Err(err) => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    &format!("Failed to load feedback entries: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
+        let recent = match self
+            .feedback
+            .list_by_guild(&interaction.guild_id, RECENT_ENTRIES_LIMIT)
+            .await
+        {
+            Ok(list) => list,
+            Err(err) => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    &format!("Failed to load feedback entries: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
+
+        let mut desc = String::new();
+        if !notice.trim().is_empty() {
+            desc.push_str(&format!("> {}\n\n", notice.trim()));
+        }
+        desc.push_str(&format!(
+            "Channel: {}\nSaved entries: **{}**",
+            channel_status(&settings.feedback_channel_id, "Not configured"),
+            count
+        ));
+        if recent.is_empty() {
+            desc.push_str("\n\nNo server feedback submitted yet.");
+        }
+
+        let fields: Vec<EmbedField> = recent
+            .iter()
+            .map(|entry| {
+                let heading = if entry.subject.is_empty() {
+                    format!("#{} — {}", entry.id, entry.username)
+                } else {
+                    format!("#{} — {}", entry.id, entry.subject)
+                };
+                let body = if entry.subject.is_empty() {
+                    entry.content.clone()
+                } else {
+                    format!("From <@{}>: {}", entry.user_id, entry.content)
+                };
+                EmbedField {
+                    name: truncate_runes(&heading, 256),
+                    value: truncate_runes(&body, 1024),
+                    inline: false,
+                }
+            })
+            .collect();
+
+        let mut embed = Embed {
+            title: "Feedback — Manager".to_string(),
+            description: desc,
+            fields,
+            ..Default::default()
+        };
+        apply_guild_theme(
+            &mut embed,
+            &settings.embed_color,
+            &settings.embed_footer,
+            self.default_embed_color,
+        );
+        sanitize_embed_bounds(&mut embed);
+
+        let rows = vec![
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}set_ch"),
+                    placeholder: "Select server feedback channel...".to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildText],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![
+                    Component::Button {
+                        custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}clear_ch"),
+                        label: "Clear Channel".to_string(),
+                        style: ButtonStyle::Danger,
+                        disabled: settings.feedback_channel_id.is_empty(),
+                        url: None,
+                    },
+                    Component::Button {
+                        custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}refresh"),
+                        label: "Refresh".to_string(),
+                        style: ButtonStyle::Secondary,
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        custom_id: BACK_TO_SETTINGS_ID.to_string(),
+                        label: "Back to Settings".to_string(),
+                        style: ButtonStyle::Secondary,
+                        disabled: false,
+                        url: None,
+                    },
+                ],
+            },
+        ];
+
+        respond_panel(client, interaction, update, embed, rows).await;
+    }
+}
+
+async fn respond_panel(
+    client: &dyn DiscordClient,
+    interaction: &Interaction,
+    update: bool,
+    embed: Embed,
+    components: Vec<ActionRow>,
+) {
+    let resp = InteractionResponse {
+        kind: if update {
+            InteractionResponseType::UpdateMessage
+        } else {
+            InteractionResponseType::ChannelMessageWithSource
+        },
+        data: Some(InteractionResponseData {
+            embeds: vec![embed],
+            components,
+            flags: if update { 0 } else { EPHEMERAL_FLAG },
+            ..Default::default()
+        }),
+    };
+    let _ = client.interaction_respond(interaction, resp).await;
+}
