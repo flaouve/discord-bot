@@ -46,7 +46,7 @@ impl SetupService {
                 },
                 EmbedField {
                     name: "Utility".to_string(),
-                    value: "`/help`".to_string(),
+                    value: "`/help` `/feedback`".to_string(),
                     inline: false,
                 },
                 EmbedField {

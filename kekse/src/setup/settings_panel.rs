@@ -832,6 +832,14 @@ impl SetupService {
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
+            "feedback" => {
+                let Some(svc) = deps.feedback_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, "That feature module is not configured.")
+                        .await;
+                    return;
+                };
+                svc.open_manage_panel(client, interaction, update, "").await;
+            }
             _ => {
                 reply_ephemeral(client, interaction, "Unknown settings section.").await;
             }
@@ -1189,6 +1197,14 @@ impl SetupService {
                                 .to_string(),
                             default: false,
                         },
+                        SelectOption {
+                            label: "Feedback".to_string(),
+                            value: "feedback".to_string(),
+                            description:
+                                "Configure feedback channel and review recent submissions"
+                                    .to_string(),
+                            default: false,
+                        },
                     ],
                     channel_types: Vec::new(),
                     disabled: false,
@@ -1533,7 +1549,7 @@ impl SetupService {
 fn is_feature_section(section: &str) -> bool {
     matches!(
         section,
-        "security" | "bypass" | "escalation" | "tickets" | "snapshots" | "templates"
+        "security" | "bypass" | "escalation" | "tickets" | "snapshots" | "templates" | "feedback"
     )
 }
 

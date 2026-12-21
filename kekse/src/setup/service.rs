@@ -7,12 +7,13 @@ use crate::bot::permissions::invoker_id;
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
 use crate::escalation::EscalationService;
+use crate::feedback::FeedbackService;
 use crate::logging::truncate_text;
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings, SecurityRepo,
-    SnapshotRepo, TicketRepo,
+    EscalationRepo, FeedbackRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings,
+    SecurityRepo, SnapshotRepo, TicketRepo,
 };
 use crate::tickets::TicketService;
 
@@ -27,6 +28,8 @@ pub struct SetupFeatureDeps {
     pub snapshots_repo: Option<Arc<SnapshotRepo>>,
     pub snapshot_svc: Option<Arc<SnapshotService>>,
     pub template_svc: Option<Arc<TemplateService>>,
+    pub feedback_repo: Option<Arc<FeedbackRepo>>,
+    pub feedback_svc: Option<Arc<FeedbackService>>,
 }
 
 #[derive(Clone)]

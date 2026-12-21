@@ -31,14 +31,15 @@ use crate::bot::{
     SerenityAdapter, SerenityEventHandler,
 };
 use crate::escalation::EscalationService;
+use crate::feedback::FeedbackService;
 use crate::logging::LoggingService;
 use crate::moderation::ModerationService;
 use crate::quarantine::QuarantineService;
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    ConfirmationRepo, EscalationRepo, GuildRepo, LogRepo, RuleRepo, SecurityRepo, SnapshotRepo,
-    SqliteDb, TicketRepo, TimedBanRepo, WarningRepo,
+    ConfirmationRepo, EscalationRepo, FeedbackRepo, GuildRepo, LogRepo, RuleRepo, SecurityRepo,
+    SnapshotRepo, SqliteDb, TicketRepo, TimedBanRepo, WarningRepo,
 };
 use crate::tickets::TicketService;
 
@@ -75,6 +76,7 @@ pub struct WiredApp {
     pub confirmations: Arc<ConfirmationService>,
     pub snapshots_repo: Arc<SnapshotRepo>,
     pub tickets_repo: Arc<TicketRepo>,
+    pub feedback_repo: Arc<FeedbackRepo>,
     pub api_queue: Arc<ApiQueue>,
     pub suppression: Arc<ActiveOperationGuard>,
     pub log_svc: Arc<LoggingService>,
@@ -86,6 +88,7 @@ pub struct WiredApp {
     pub ticket_svc: Arc<TicketService>,
     pub snapshot_svc: Arc<SnapshotService>,
     pub template_svc: Arc<TemplateService>,
+    pub feedback_svc: Arc<FeedbackService>,
     pub session_max_messages: usize,
 }
 
@@ -163,7 +166,8 @@ pub fn build_app_with_config(
     let escalation_repo = Arc::new(EscalationRepo::new(db.clone()));
     let confirmations_repo = Arc::new(ConfirmationRepo::new(db.clone()));
     let snapshots_repo = Arc::new(SnapshotRepo::new(db.clone()));
-    let tickets_repo = Arc::new(TicketRepo::new(db));
+    let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::default());
     let suppression = Arc::new(ActiveOperationGuard::new());
@@ -250,6 +254,7 @@ pub fn build_app_with_config(
         security_repo.clone(),
         audit,
     );
+    let feedback_svc = feedback::register(&router, feedback_repo.clone(), guilds.clone(), bot_name);
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -261,6 +266,8 @@ pub fn build_app_with_config(
         snapshots_repo: Some(snapshots_repo.clone()),
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
+        feedback_repo: Some(feedback_repo.clone()),
+        feedback_svc: Some(feedback_svc.clone()),
     });
 
     WiredApp {
@@ -275,6 +282,7 @@ pub fn build_app_with_config(
         confirmations,
         snapshots_repo,
         tickets_repo,
+        feedback_repo,
         api_queue,
         suppression,
         log_svc,
@@ -286,6 +294,7 @@ pub fn build_app_with_config(
         ticket_svc,
         snapshot_svc,
         template_svc,
+        feedback_svc,
         session_max_messages: effective_max_messages,
     }
 }
@@ -309,7 +318,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         db.clone(),
         cfg.database.global_snapshot_limit,
     ));
-    let tickets_repo = Arc::new(TicketRepo::new(db));
+    let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::with_runtime_config(
         cfg.discord.api_step_delay,
@@ -436,6 +446,14 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         &cfg.tickets,
         cfg.discord.default_embed_color,
     );
+    let feedback_svc = feedback::register_with_config(
+        &router,
+        feedback_repo.clone(),
+        guilds.clone(),
+        &cfg.bot_name,
+        &cfg.feedback.bot_feedback_channel_id,
+        cfg.discord.default_embed_color,
+    );
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -447,6 +465,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         snapshots_repo: Some(snapshots_repo.clone()),
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
+        feedback_repo: Some(feedback_repo.clone()),
+        feedback_svc: Some(feedback_svc.clone()),
     });
 
     WiredApp {
@@ -461,6 +481,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         confirmations,
         snapshots_repo,
         tickets_repo,
+        feedback_repo,
         api_queue,
         suppression,
         log_svc,
@@ -472,6 +493,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         ticket_svc,
         snapshot_svc,
         template_svc,
+        feedback_svc,
         session_max_messages: effective_max_messages,
     }
 }

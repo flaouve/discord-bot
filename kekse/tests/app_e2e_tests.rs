@@ -222,13 +222,14 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "ticket",
         "snapshot",
         "template",
+        "feedback",
     ] {
         assert!(
             cmds.contains_key(required),
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 25);
+    assert_eq!(cmds.len(), 26);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);
@@ -251,6 +252,7 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "tickets",
         "snapshots",
         "templates",
+        "feedback",
     ] {
         assert!(choices.contains(sec), "missing /settings choice {sec:?}");
     }

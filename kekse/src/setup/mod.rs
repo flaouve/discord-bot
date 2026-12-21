@@ -132,6 +132,10 @@ pub fn register_with_config(
                             name: "Server Templates".to_string(),
                             value: "templates".to_string(),
                         },
+                        CommandChoice {
+                            name: "Feedback".to_string(),
+                            value: "feedback".to_string(),
+                        },
                     ],
                     ..Default::default()
                 }],
