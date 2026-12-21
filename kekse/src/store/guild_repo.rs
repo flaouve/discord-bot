@@ -19,6 +19,7 @@ pub struct GuildSettings {
     pub welcome_title: String,
     pub rules_title: String,
     pub modlog_title: String,
+    pub feedback_channel_id: String,
 }
 
 #[derive(Debug)]
@@ -53,7 +54,7 @@ impl GuildRepo {
 
         const QUERY: &str = r#"
             SELECT guild_id, modlog_channel_id, welcome_channel_id, welcome_message, autorole_id, bot_nickname,
-                   embed_color, embed_footer, welcome_title, rules_title, modlog_title
+                   embed_color, embed_footer, welcome_title, rules_title, modlog_title, feedback_channel_id
             FROM guild_settings
             WHERE guild_id = ?1
         "#;
@@ -77,6 +78,7 @@ impl GuildRepo {
                             welcome_title: row.get(8)?,
                             rules_title: row.get(9)?,
                             modlog_title: row.get(10)?,
+                            feedback_channel_id: row.get(11)?,
                         })
                     })
                     .optional()?;
@@ -118,8 +120,9 @@ impl GuildRepo {
                 embed_footer,
                 welcome_title,
                 rules_title,
-                modlog_title
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                modlog_title,
+                feedback_channel_id
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             ON CONFLICT(guild_id) DO UPDATE SET
                 modlog_channel_id = excluded.modlog_channel_id,
                 welcome_channel_id = excluded.welcome_channel_id,
@@ -130,7 +133,8 @@ impl GuildRepo {
                 embed_footer = excluded.embed_footer,
                 welcome_title = excluded.welcome_title,
                 rules_title = excluded.rules_title,
-                modlog_title = excluded.modlog_title
+                modlog_title = excluded.modlog_title,
+                feedback_channel_id = excluded.feedback_channel_id
         "#;
 
         let db_settings = settings.clone();
@@ -150,6 +154,7 @@ impl GuildRepo {
                         db_settings.welcome_title,
                         db_settings.rules_title,
                         db_settings.modlog_title,
+                        db_settings.feedback_channel_id,
                     ],
                 )?;
                 Ok(())

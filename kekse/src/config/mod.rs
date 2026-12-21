@@ -258,6 +258,11 @@ impl Default for SnapshotsConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FeedbackConfig {
+    pub bot_feedback_channel_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub token: String,
@@ -274,6 +279,7 @@ pub struct Config {
     pub security: SecurityConfig,
     pub tickets: TicketsConfig,
     pub snapshots: SnapshotsConfig,
+    pub feedback: FeedbackConfig,
 }
 
 impl Default for Config {
@@ -293,6 +299,7 @@ impl Default for Config {
             security: SecurityConfig::default(),
             tickets: TicketsConfig::default(),
             snapshots: SnapshotsConfig::default(),
+            feedback: FeedbackConfig::default(),
         }
     }
 }
@@ -596,6 +603,10 @@ fn build_config_from_env() -> Result<Config, ConfigError> {
         )?,
     };
 
+    let feedback = FeedbackConfig {
+        bot_feedback_channel_id: env_or_empty("BOT_FEEDBACK_CHANNEL_ID").trim().to_string(),
+    };
+
     Ok(Config {
         token,
         bot_name,
@@ -611,6 +622,7 @@ fn build_config_from_env() -> Result<Config, ConfigError> {
         security,
         tickets,
         snapshots,
+        feedback,
     })
 }
 

@@ -1,3 +1,4 @@
+pub mod feedback_repo;
 pub mod guild_repo;
 pub mod log_repo;
 pub mod log_types;
@@ -8,6 +9,7 @@ pub mod ticket_repo;
 pub mod timed_ban_repo;
 pub mod warning_repo;
 
+pub use feedback_repo::{FeedbackRecord, FeedbackRepo, FeedbackTarget, NewFeedback};
 pub use guild_repo::{GuildRepo, GuildSettings};
 pub use log_repo::{CategoryConfig, EventConfig, LogRepo, LogSettings};
 pub use log_types::{
@@ -175,6 +177,7 @@ impl SqliteDb {
                 "welcome_title",
                 "rules_title",
                 "modlog_title",
+                "feedback_channel_id",
             ];
             for col in extra_columns {
                 ensure_column(&tx, "guild_settings", col, "TEXT NOT NULL DEFAULT ''")?;
@@ -205,7 +208,8 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         embed_footer TEXT NOT NULL DEFAULT '',
         welcome_title TEXT NOT NULL DEFAULT '',
         rules_title TEXT NOT NULL DEFAULT '',
-        modlog_title TEXT NOT NULL DEFAULT ''
+        modlog_title TEXT NOT NULL DEFAULT '',
+        feedback_channel_id TEXT NOT NULL DEFAULT ''
     );"#,
     r#"CREATE TABLE IF NOT EXISTS warnings (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -412,6 +416,17 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     );"#,
     "CREATE INDEX IF NOT EXISTS idx_tickets_guild_status ON tickets(guild_id, status);",
     "CREATE INDEX IF NOT EXISTS idx_tickets_channel ON tickets(channel_id);",
+    r#"CREATE TABLE IF NOT EXISTS feedback (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target TEXT NOT NULL,
+        guild_id TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_feedback_target_guild ON feedback (target, guild_id, id DESC);",
 ];
 
 fn ensure_column(
