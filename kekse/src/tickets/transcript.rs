@@ -2076,4 +2076,154 @@ mod tests {
             assert!(!html.contains("@import url("));
         }
     }
+
+    #[test]
+    fn escape_html_escapes_all_five_special_chars_and_preserves_unicode() {
+        assert_eq!(escape_html(""), "");
+        assert_eq!(escape_html("plain text 123"), "plain text 123");
+        assert_eq!(
+            escape_html("&<>\"'"),
+            "&amp;&lt;&gt;&quot;&#39;"
+        );
+        assert_eq!(
+            escape_html("Café & <Bäckerei> \"🚀\" 'ok'"),
+            "Café &amp; &lt;Bäckerei&gt; &quot;🚀&quot; &#39;ok&#39;"
+        );
+    }
+
+    #[test]
+    fn sanitize_url_accepts_http_https_and_rejects_unsafe_or_whitespace() {
+        assert_eq!(
+            sanitize_url("https://example.com/a.png"),
+            Some("https://example.com/a.png")
+        );
+        assert_eq!(
+            sanitize_url("http://example.com/path?x=1#y"),
+            Some("http://example.com/path?x=1#y")
+        );
+        assert_eq!(
+            sanitize_url("  HTTPS://EXAMPLE.COM/img.png  "),
+            Some("HTTPS://EXAMPLE.COM/img.png")
+        );
+        assert_eq!(sanitize_url(""), None);
+        assert_eq!(sanitize_url("   \t\n  "), None);
+        assert_eq!(sanitize_url("https://example.com/has space.png"), None);
+        assert_eq!(sanitize_url("https://example.com/a\nb.png"), None);
+        assert_eq!(sanitize_url("https://example.com/a\tb.png"), None);
+        assert_eq!(sanitize_url("https://example.com/a\0b.png"), None);
+        assert_eq!(sanitize_url("javascript:alert(1)"), None);
+        assert_eq!(sanitize_url("data:image/png;base64,abc"), None);
+        assert_eq!(sanitize_url("ftp://example.com/file.png"), None);
+        assert_eq!(sanitize_url("/relative/path.png"), None);
+    }
+
+    #[test]
+    fn format_role_color_hex_handles_zero_padding_and_alpha_mask() {
+        assert_eq!(format_role_color_hex(0), "#99aab5");
+        assert_eq!(format_role_color_hex(0xff00_0000), "#99aab5");
+        assert_eq!(format_role_color_hex(0x0000_0001), "#000001");
+        assert_eq!(format_role_color_hex(0x0000_00ff), "#0000ff");
+        assert_eq!(format_role_color_hex(0x00ab_cdef), "#abcdef");
+        assert_eq!(format_role_color_hex(0xff12_3456), "#123456");
+    }
+
+    #[test]
+    fn compute_initials_handles_multiword_single_unicode_and_empty() {
+        assert_eq!(compute_initials("Alice Wonder"), "AW");
+        assert_eq!(compute_initials("  bob   builder  "), "BB");
+        assert_eq!(compute_initials("alice bob carol"), "AB");
+        assert_eq!(compute_initials("[mod] alice"), "MA");
+        assert_eq!(compute_initials("alice"), "AL");
+        assert_eq!(compute_initials("x"), "X");
+        assert_eq!(compute_initials("über mann"), "ÜM");
+        assert_eq!(compute_initials("ßeta"), "SSE");
+        assert_eq!(compute_initials("café"), "CA");
+        assert_eq!(compute_initials(""), "?");
+        assert_eq!(compute_initials("   "), "?");
+        assert_eq!(compute_initials("..."), "?");
+        assert_eq!(compute_initials("! !"), "?");
+        assert_eq!(compute_initials("! a"), "A");
+    }
+
+    #[test]
+    fn is_image_url_checks_extensions_ignoring_query_and_fragment() {
+        assert!(is_image_url("https://cdn.example.com/a.png"));
+        assert!(is_image_url("https://cdn.example.com/a.JPG"));
+        assert!(is_image_url("https://cdn.example.com/a.jpeg?size=1024&foo=bar"));
+        assert!(is_image_url("https://cdn.example.com/a.gif#preview"));
+        assert!(is_image_url("https://cdn.example.com/a.WebP?v=2#top"));
+        assert!(!is_image_url("https://cdn.example.com/doc.pdf"));
+        assert!(!is_image_url("https://cdn.example.com/vector.svg"));
+        assert!(!is_image_url("https://cdn.example.com/file.png.txt"));
+        assert!(!is_image_url("https://cdn.example.com/doc.pdf?ext=.png"));
+        assert!(!is_image_url("https://cdn.example.com/doc.pdf#.jpg"));
+        assert!(!is_image_url("https://cdn.example.com/noext"));
+    }
+
+    #[test]
+    fn attachment_filename_strips_query_fragment_and_falls_back() {
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/1/2/report.pdf"),
+            "report.pdf"
+        );
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/1/2/shot.png?ex=123&is=456"),
+            "shot.png"
+        );
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/1/2/notes.txt#line10"),
+            "notes.txt"
+        );
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/1/2/data.json?a=1#frag"),
+            "data.json"
+        );
+        assert_eq!(attachment_filename("https://cdn.example.com/dir/"), "attachment");
+        assert_eq!(attachment_filename(""), "attachment");
+        assert_eq!(attachment_filename("?only=query"), "attachment");
+        assert_eq!(attachment_filename("#only-fragment"), "attachment");
+        assert_eq!(attachment_filename("https://cdn.example.com/   "), "attachment");
+    }
+
+    #[test]
+    fn non_empty_returns_first_trimmed_value_or_empty() {
+        assert_eq!(non_empty(&[]), "");
+        assert_eq!(non_empty(&["", "   ", "\t\n"]), "");
+        assert_eq!(non_empty(&["", "  first  ", "second"]), "first");
+        assert_eq!(non_empty(&["alpha", "beta"]), "alpha");
+    }
+
+    #[test]
+    fn form_pairs_uses_category_questions_and_falls_back_for_blank_or_missing() {
+        let mut ticket = sample_ticket();
+        ticket.form_answers = vec![
+            "Billing".to_string(),
+            "INV-42".to_string(),
+            "Extra detail".to_string(),
+        ];
+
+        let mut cat = sample_category();
+        cat.questions = vec!["  Topic  ".to_string(), "   ".to_string()];
+
+        assert_eq!(
+            form_pairs(&ticket, Some(&cat)),
+            vec![
+                ("Topic".to_string(), "Billing"),
+                ("Question 2".to_string(), "INV-42"),
+                ("Question 3".to_string(), "Extra detail"),
+            ]
+        );
+
+        assert_eq!(
+            form_pairs(&ticket, None),
+            vec![
+                ("Question 1".to_string(), "Billing"),
+                ("Question 2".to_string(), "INV-42"),
+                ("Question 3".to_string(), "Extra detail"),
+            ]
+        );
+
+        ticket.form_answers.clear();
+        assert_eq!(form_pairs(&ticket, Some(&cat)), vec![]);
+    }
 }

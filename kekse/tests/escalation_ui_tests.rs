@@ -868,3 +868,117 @@ async fn permission_denied_for_non_manager_and_router_wiring() {
         InteractionResponseType::UpdateMessage
     );
 }
+
+#[tokio::test]
+async fn invalid_config_and_rule_points_modals_do_not_corrupt_state() {
+    let h = setup_harness().await;
+
+    // Seed valid config and rule points first
+    h.esc_svc
+        .handle_escalation_modal(
+            h.client.clone(),
+            modal_ix(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                &format!("{ESC_MODAL_PREFIX}config"),
+                vec![("decay_per_day", "4"), ("default_rule_number", "1")],
+            ),
+        )
+        .await;
+    assert_eq!(
+        last_response(&h.client).kind,
+        InteractionResponseType::UpdateMessage
+    );
+
+    h.esc_svc
+        .handle_escalation_modal(
+            h.client.clone(),
+            modal_ix(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                &format!("{ESC_MODAL_PREFIX}rule_pts:1"),
+                vec![("points", "12")],
+            ),
+        )
+        .await;
+    assert_eq!(
+        last_response(&h.client).kind,
+        InteractionResponseType::UpdateMessage
+    );
+
+    // 1. Submit non-numeric decay_per_day in config modal
+    h.esc_svc
+        .handle_escalation_modal(
+            h.client.clone(),
+            modal_ix(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                &format!("{ESC_MODAL_PREFIX}config"),
+                vec![("decay_per_day", "abc"), ("default_rule_number", "2")],
+            ),
+        )
+        .await;
+    let cfg_err = last_response(&h.client);
+    assert_eq!(
+        cfg_err.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
+    let cfg_err_data = cfg_err.data.as_ref().unwrap();
+    assert_eq!(cfg_err_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(!cfg_err_data.content.is_empty());
+
+    // Existing config remains unchanged
+    let settings = h.security.get_settings(GUILD_ID).await.unwrap();
+    assert_eq!(settings.escalation_decay_per_day, 4);
+    assert_eq!(settings.default_filter_rule_number, Some(1));
+
+    // 2. Submit non-numeric points in rule_pts:1 modal
+    h.esc_svc
+        .handle_escalation_modal(
+            h.client.clone(),
+            modal_ix(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                &format!("{ESC_MODAL_PREFIX}rule_pts:1"),
+                vec![("points", "not_a_number")],
+            ),
+        )
+        .await;
+    let pts_err = last_response(&h.client);
+    assert_eq!(
+        pts_err.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
+    let pts_err_data = pts_err.data.as_ref().unwrap();
+    assert_eq!(pts_err_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(!pts_err_data.content.is_empty());
+
+    // Existing rule points remain unchanged
+    assert_eq!(
+        h.escalation.get_rule_points(GUILD_ID, 1).await.unwrap(),
+        Some(12)
+    );
+
+    // 3. Submit non-numeric points in generic rule_pts modal
+    h.esc_svc
+        .handle_escalation_modal(
+            h.client.clone(),
+            modal_ix(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                &format!("{ESC_MODAL_PREFIX}rule_pts"),
+                vec![("rule_number", "1"), ("points", "xyz")],
+            ),
+        )
+        .await;
+    let gen_err = last_response(&h.client);
+    assert_eq!(
+        gen_err.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
+    assert!(!gen_err.data.as_ref().unwrap().content.is_empty());
+    assert_eq!(
+        h.escalation.get_rule_points(GUILD_ID, 1).await.unwrap(),
+        Some(12)
+    );
+}

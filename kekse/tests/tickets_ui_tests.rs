@@ -832,3 +832,67 @@ async fn non_manager_is_rejected_on_cmd_components_and_modals() {
     assert_eq!(TICKET_MGR_UI_PREFIX, "ticket_ui:mgr:");
     assert_eq!(TICKET_MGR_MODAL_PREFIX, "ticket_modal:mgr:");
 }
+
+#[tokio::test]
+async fn editing_missing_category_falls_back_safely() {
+    let h = setup_harness().await;
+
+    // Attempt to open edit modal for a non-existent category
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            comp_ix(
+                "ticket_ui:mgr:edit_modal:missing-cat",
+                vec![],
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+            ),
+        )
+        .await;
+    let edit_resp = last_response(&h.client);
+    assert!(
+        matches!(
+            edit_resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+                | InteractionResponseType::UpdateMessage
+        ),
+        "unexpected response kind for missing category edit: {:?}",
+        edit_resp.kind
+    );
+    let edit_data = edit_resp.data.expect("expected response data");
+    if edit_resp.kind == InteractionResponseType::ChannelMessageWithSource {
+        assert_eq!(edit_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    }
+    assert!(
+        !edit_data.content.is_empty() || !edit_data.embeds.is_empty(),
+        "expected safe error or overview message for missing category edit"
+    );
+
+    // Attempt to toggle a non-existent category
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            comp_ix(
+                "ticket_ui:mgr:cat_toggle:missing-cat",
+                vec![],
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+            ),
+        )
+        .await;
+    let toggle_resp = last_response(&h.client);
+    assert!(
+        matches!(
+            toggle_resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+                | InteractionResponseType::UpdateMessage
+        ),
+        "unexpected response kind for missing category toggle: {:?}",
+        toggle_resp.kind
+    );
+    let toggle_data = toggle_resp.data.expect("expected response data");
+    assert!(
+        !toggle_data.content.is_empty() || !toggle_data.embeds.is_empty(),
+        "expected safe error or overview message for missing category toggle"
+    );
+}

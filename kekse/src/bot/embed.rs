@@ -188,6 +188,60 @@ mod tests {
     use crate::bot::types::EmbedField;
 
     #[test]
+    fn truncate_runes_handles_zero_short_exact_ellipsis_and_utf8() {
+        assert_eq!(truncate_runes("abcdef", 0), "");
+        assert_eq!(truncate_runes("abc", 3), "abc");
+        assert_eq!(truncate_runes("abcd", 3), "abc");
+        assert_eq!(truncate_runes("abcdef", 5), "ab...");
+        assert_eq!(truncate_runes("🍪🍪🍪🍪🍪", 4), "🍪...");
+    }
+
+    #[test]
+    fn parse_hex_color_validates_format_and_uses_fallback() {
+        let fallback = 0x112233;
+        assert_eq!(parse_hex_color("", fallback), Ok(fallback));
+        assert_eq!(parse_hex_color("   \t\n ", fallback), Ok(fallback));
+        assert_eq!(parse_hex_color("#5865F2", fallback), Ok(0x5865F2));
+        assert_eq!(parse_hex_color("5865f2", fallback), Ok(0x5865F2));
+        assert_eq!(parse_hex_color("#fff", fallback), Err(InvalidHexColorError));
+        assert_eq!(
+            parse_hex_color("#1234567", fallback),
+            Err(InvalidHexColorError)
+        );
+        assert_eq!(
+            parse_hex_color("#GGGGGG", fallback),
+            Err(InvalidHexColorError)
+        );
+    }
+
+    #[test]
+    fn apply_guild_theme_sets_color_footer_fallback_and_truncates() {
+        let fallback = 0xAABBCC;
+
+        let mut themed = Embed::default();
+        apply_guild_theme(&mut themed, "#5865F2", "  Guild footer  ", fallback);
+        assert_eq!(themed.color, Some(0x5865F2));
+        assert_eq!(
+            themed.footer.as_ref().map(|f| f.text.as_str()),
+            Some("Guild footer")
+        );
+
+        let mut invalid = Embed::default();
+        apply_guild_theme(&mut invalid, "not-a-color", "   ", fallback);
+        assert_eq!(invalid.color, Some(fallback));
+        assert!(invalid.footer.is_none());
+
+        let mut truncated = Embed::default();
+        let long_footer = "x".repeat(2100);
+        apply_guild_theme(&mut truncated, "", &long_footer, fallback);
+        assert_eq!(truncated.color, Some(fallback));
+        assert_eq!(
+            truncated.footer.as_ref().map(|f| f.text.chars().count()),
+            Some(2048)
+        );
+    }
+
+    #[test]
     fn status_helpers_format_expected_badges() {
         assert_eq!(status_badge(true), "🟢 ON");
         assert_eq!(status_badge(false), "⚪ OFF");

@@ -917,3 +917,40 @@ async fn template_custom_apply_confirmation_executes_template() {
     assert!(channels.iter().any(|c| c.name == "general"));
     assert!(channels.iter().any(|c| c.name == "Lobby"));
 }
+
+#[tokio::test]
+async fn custom_template_modal_surfaces_fetch_error_cleanly() {
+    let db = open_memory_db();
+    let app = build_app(db.clone(), "Kekse");
+    let client = setup_client();
+    client.state.lock().unwrap().discord_templates.insert(
+        "8Cs5nqcZ8ytv".to_string(),
+        Err(kekse_bot::bot::DiscordError::NotFound {
+            code: 10057,
+            message: "Unknown Guild Template".to_string(),
+        }),
+    );
+    let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
+
+    app.router
+        .handle_interaction(
+            c_dyn,
+            modal_submit(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                &format!("{TEMPLATE_MODAL_PREFIX}custom"),
+                vec![("template_link", "https://discord.new/8Cs5nqcZ8ytv")],
+            ),
+        )
+        .await;
+
+    let data = last_data(&client);
+    assert_eq!(data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(data.embeds.is_empty());
+    assert!(
+        data.content.contains("Failed to load Discord template")
+            && data.content.contains("8Cs5nqcZ8ytv"),
+        "expected template fetch error message, got: {}",
+        data.content
+    );
+}

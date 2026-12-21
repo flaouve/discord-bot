@@ -1660,9 +1660,60 @@ mod tests {
 
     #[tokio::test]
     async fn restricted_kind_roundtrip_smoke() {
+        assert_eq!(
+            RestrictedKind::from_str_opt(RestrictedKind::Quarantine.as_str()),
+            Some(RestrictedKind::Quarantine)
+        );
+        assert_eq!(
+            RestrictedKind::from_str_opt(RestrictedKind::Jail.as_str()),
+            Some(RestrictedKind::Jail)
+        );
+        assert_eq!(RestrictedKind::from_str_opt("unknown"), None);
+
         let db = SqliteDb::open(":memory:").unwrap();
         db.migrate().unwrap();
         let repo = Arc::new(SecurityRepo::new(db));
-        let _svc = QuarantineService::new(repo, None, Arc::new(ApiQueue::for_tests()), None, None);
+        let _svc = QuarantineService::new(
+            repo.clone(),
+            None,
+            Arc::new(ApiQueue::for_tests()),
+            None,
+            None,
+        );
+
+        let entry = RestrictedMember {
+            guild_id: "g-1".to_string(),
+            user_id: "u-1".to_string(),
+            kind: RestrictedKind::Quarantine.as_str().to_string(),
+            saved_roles: vec!["r-1".to_string(), "r-2".to_string()],
+            overwritten_channel_ids: vec!["c-1".to_string()],
+            moderator_id: "mod-1".to_string(),
+            reason: "raid".to_string(),
+            created_at_ms: 1_700_000_000_000,
+        };
+        repo.upsert_restricted(entry.clone()).await.unwrap();
+
+        let fetched = repo
+            .get_restricted("g-1", "u-1", RestrictedKind::Quarantine.as_str())
+            .await
+            .unwrap()
+            .expect("restricted entry should exist after upsert");
+        assert_eq!(fetched.saved_roles, vec!["r-1", "r-2"]);
+        assert_eq!(fetched.overwritten_channel_ids, vec!["c-1"]);
+        assert_eq!(fetched.reason, "raid");
+
+        let list = repo.list_restricted_for_user("g-1", "u-1").await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, RestrictedKind::Quarantine.as_str());
+
+        assert!(repo
+            .delete_restricted("g-1", "u-1", RestrictedKind::Quarantine.as_str())
+            .await
+            .unwrap());
+        assert!(repo
+            .get_restricted("g-1", "u-1", RestrictedKind::Quarantine.as_str())
+            .await
+            .unwrap()
+            .is_none());
     }
 }

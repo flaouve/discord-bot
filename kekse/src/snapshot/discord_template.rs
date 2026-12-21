@@ -421,3 +421,152 @@ where
 
     deserializer.deserialize_any(U64Visitor)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn map_channel_type_maps_all_supported_types_and_rejects_unknown() {
+        assert_eq!(map_channel_type(0), Some(ChannelType::GuildText));
+        assert_eq!(map_channel_type(2), Some(ChannelType::GuildVoice));
+        assert_eq!(map_channel_type(4), Some(ChannelType::GuildCategory));
+        assert_eq!(map_channel_type(5), Some(ChannelType::GuildNews));
+        assert_eq!(map_channel_type(13), Some(ChannelType::GuildStageVoice));
+        assert_eq!(map_channel_type(15), Some(ChannelType::GuildForum));
+        assert_eq!(map_channel_type(16), Some(ChannelType::GuildMedia));
+
+        assert_eq!(map_channel_type(1), None);
+        assert_eq!(map_channel_type(3), None);
+        assert_eq!(map_channel_type(99), None);
+    }
+
+    #[test]
+    fn strip_http_scheme_and_prefix_are_case_insensitive_and_utf8_safe() {
+        assert_eq!(
+            strip_http_scheme("HTTPS://discord.new/abc123"),
+            ("discord.new/abc123", true)
+        );
+        assert_eq!(
+            strip_http_scheme("http://discord.new/abc123"),
+            ("discord.new/abc123", true)
+        );
+        assert_eq!(
+            strip_http_scheme("discord.new/abc123"),
+            ("discord.new/abc123", false)
+        );
+        assert_eq!(strip_http_scheme("🦀🦀🦀🦀"), ("🦀🦀🦀🦀", false));
+        assert_eq!(strip_http_scheme("ééééé"), ("ééééé", false));
+
+        assert_eq!(
+            strip_known_template_prefix("DISCORD.NEW/abc123"),
+            Some("abc123")
+        );
+        assert_eq!(
+            strip_known_template_prefix("Discord.com/template/abc123"),
+            Some("abc123")
+        );
+        assert_eq!(
+            strip_known_template_prefix("discordapp.com/template/abc123"),
+            Some("abc123")
+        );
+        assert_eq!(strip_known_template_prefix("🦀🦀🦀🦀/abc123"), None);
+        assert_eq!(strip_known_template_prefix("éééééééééééé"), None);
+    }
+
+    #[test]
+    fn parse_discord_template_json_sorts_roles_and_categories_and_defaults_everyone_id() {
+        let json = r#"{
+            "code": "tpl123",
+            "name": "Test Template",
+            "description": "desc",
+            "usage_count": 7,
+            "serialized_source_guild": {
+                "name": "My Guild",
+                "roles": [
+                    { "id": "20", "name": "Beta", "position": 2 },
+                    { "id": "10", "name": "Alpha", "position": 2 },
+                    { "id": "5", "name": "Member", "position": 1 }
+                ],
+                "channels": [
+                    { "id": "100", "type": 0, "name": "general", "position": 0 },
+                    { "id": "101", "type": 2, "name": "voice", "position": 1 },
+                    { "id": "102", "type": 4, "name": "Info", "position": 5 },
+                    { "id": "103", "type": 4, "name": "Start", "position": 1 }
+                ]
+            }
+        }"#;
+
+        let parsed = parse_discord_template_json(json).expect("valid template json");
+        assert_eq!(parsed.snapshot.guild_id, "0");
+
+        let role_ids: Vec<&str> = parsed.snapshot.roles.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(role_ids, vec!["5", "10", "20"]);
+
+        let channel_ids: Vec<&str> = parsed
+            .snapshot
+            .channels
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(channel_ids, vec!["103", "102", "100", "101"]);
+    }
+
+    #[test]
+    fn parse_discord_template_json_rejects_negative_and_non_numeric_bitfields() {
+        let negative_json = r#"{
+            "code": "tpl123",
+            "serialized_source_guild": {
+                "name": "Bad Guild",
+                "roles": [
+                    { "id": "1", "name": "Bad", "permissions": -1 }
+                ],
+                "channels": []
+            }
+        }"#;
+        assert!(parse_discord_template_json(negative_json).is_err());
+
+        let non_numeric_json = r#"{
+            "code": "tpl123",
+            "serialized_source_guild": {
+                "name": "Bad Guild",
+                "roles": [
+                    { "id": "1", "name": "Bad", "permissions": "abc" }
+                ],
+                "channels": []
+            }
+        }"#;
+        assert!(parse_discord_template_json(non_numeric_json).is_err());
+    }
+
+    #[test]
+    fn parse_discord_template_json_handles_empty_roles_and_channels_and_empty_string_bitfields() {
+        let empty_json = r#"{
+            "code": "tpl123",
+            "serialized_source_guild": {
+                "name": "Empty Guild",
+                "roles": [],
+                "channels": []
+            }
+        }"#;
+        let empty = parse_discord_template_json(empty_json).expect("valid empty template");
+        assert_eq!(empty.snapshot.guild_id, "0");
+        assert!(empty.snapshot.roles.is_empty());
+        assert!(empty.snapshot.channels.is_empty());
+
+        let empty_perms_json = r#"{
+            "code": "tpl123",
+            "serialized_source_guild": {
+                "name": "Perms Guild",
+                "roles": [
+                    { "id": "1", "name": "Role", "permissions": "" }
+                ],
+                "channels": []
+            }
+        }"#;
+        let parsed =
+            parse_discord_template_json(empty_perms_json).expect("empty string permissions");
+        assert_eq!(parsed.snapshot.roles.len(), 1);
+        assert_eq!(parsed.snapshot.roles[0].permissions, 0);
+    }
+}

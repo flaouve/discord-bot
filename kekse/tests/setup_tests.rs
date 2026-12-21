@@ -1471,6 +1471,15 @@ async fn setup_nil_interaction_data_and_option_guards() {
         },
     )
     .await;
+
+    assert!(
+        client.messages().is_empty(),
+        "guard-rejected interactions must not send channel messages"
+    );
+    assert!(
+        !client.responses().is_empty(),
+        "valid /settings invocation must produce an interaction response"
+    );
 }
 
 #[tokio::test]
