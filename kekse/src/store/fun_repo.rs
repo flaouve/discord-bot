@@ -664,6 +664,59 @@ impl FunRepo {
             .await
     }
 
+    pub async fn claim_confession_for_review(
+        &self,
+        id: i64,
+        guild_id: &str,
+        new_status: &str,
+        reviewer_id: &str,
+    ) -> Result<Option<ConfessionRecord>, StoreError> {
+        let guild_id = require_non_empty(guild_id, "claim_confession_for_review: guild_id")?;
+        let new_status = require_non_empty(new_status, "claim_confession_for_review: new_status")?;
+        let reviewer_id = reviewer_id.trim().to_string();
+
+        const QUERY: &str = r#"
+            UPDATE confessions
+            SET status = ?1, reviewer_id = ?2
+            WHERE id = ?3 AND guild_id = ?4 AND status = 'pending'
+            RETURNING id, guild_id, confession_number, author_id, content, status,
+                      message_id, thread_id, reviewer_id, created_at_ms
+        "#;
+
+        self.db
+            .call_mut(move |conn| {
+                conn.query_row(
+                    QUERY,
+                    params![new_status, reviewer_id, id, guild_id],
+                    map_confession_row,
+                )
+                .optional()
+                .map_err(StoreError::from)
+            })
+            .await
+    }
+
+    pub async fn revert_confession_to_pending(
+        &self,
+        id: i64,
+        guild_id: &str,
+    ) -> Result<bool, StoreError> {
+        let guild_id = require_non_empty(guild_id, "revert_confession_to_pending: guild_id")?;
+
+        const QUERY: &str = r#"
+            UPDATE confessions
+            SET status = 'pending', reviewer_id = ''
+            WHERE id = ?1 AND guild_id = ?2 AND status = 'publishing'
+        "#;
+
+        self.db
+            .call_mut(move |conn| {
+                let changed = conn.execute(QUERY, params![id, guild_id])?;
+                Ok(changed > 0)
+            })
+            .await
+    }
+
     pub async fn update_confession_status_and_message(
         &self,
         id: i64,
