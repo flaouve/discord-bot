@@ -527,6 +527,12 @@ async fn defer_update(client: &dyn DiscordClient, interaction: &Interaction) -> 
     true
 }
 
+async fn send_ephemeral_followup(client: &dyn DiscordClient, interaction: &Interaction, message: &str) {
+    if let Err(err) = client.followup_message_create(interaction, true, message).await {
+        error!(error = %err, "failed to send ephemeral media followup");
+    }
+}
+
 async fn edit_error(client: &dyn DiscordClient, interaction: &Interaction, message: &str) {
     if let Err(err) = client.interaction_response_edit(interaction, message).await {
         error!(error = %err, "failed to edit error response");
@@ -610,18 +616,14 @@ async fn handle_pet(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_petpet_gif(&img_bytes, fps)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
             return;
         }
     };
@@ -674,18 +676,14 @@ async fn handle_wanted(
         }
     };
     let label = source.display_name.clone();
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_wanted_poster(&img_bytes, &label, &bounty, &crime)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render wanted poster: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render wanted poster: {err}")).await;
             return;
         }
     };
@@ -738,18 +736,14 @@ async fn handle_jailpic(
         }
     };
     let label = source.display_name.clone();
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_jail_overlay(&img_bytes, &label, false)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render jail image: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render jail image: {err}")).await;
             return;
         }
     };
@@ -816,18 +810,18 @@ async fn handle_jail_button(
     let avatar_url = match client.user_avatar_url(&target_id).await {
         Ok(u) if !u.trim().is_empty() => u,
         Ok(_) => {
-            edit_error(client.as_ref(), &interaction, "Could not resolve inmate avatar.").await;
+            send_ephemeral_followup(client.as_ref(), &interaction, "Could not resolve inmate avatar.").await;
             return;
         }
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not resolve inmate avatar: {err}")).await;
+            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not resolve inmate avatar: {err}")).await;
             return;
         }
     };
     let img_bytes = match svc.fetcher.fetch_image(&avatar_url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch avatar: {err}")).await;
+            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not fetch avatar: {err}")).await;
             return;
         }
     };
@@ -847,18 +841,14 @@ async fn handle_jail_button(
         "INMATE".to_string()
     };
 
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_jail_overlay(&img_bytes, &label, true)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render bail stamp: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not render bail stamp: {err}")).await;
             return;
         }
     };
@@ -946,7 +936,7 @@ async fn handle_quote_message(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_quote_card(
             &avatar_bytes,
             &quote_text,
@@ -957,13 +947,9 @@ async fn handle_quote_message(
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
             return;
         }
     };
@@ -1051,7 +1037,7 @@ async fn handle_quote_slash(
         }
     };
     let date_str = Utc::now().format("%b %-d, %Y").to_string();
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_quote_card(
             &avatar_bytes,
             &quote_text,
@@ -1062,13 +1048,9 @@ async fn handle_quote_slash(
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
             return;
         }
     };
@@ -1118,18 +1100,14 @@ async fn handle_trigger(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_triggered_gif(&img_bytes)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
             return;
         }
     };
@@ -1199,18 +1177,14 @@ async fn handle_bonkify(
         }
     };
 
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::render_bonkify(&bonker_bytes, &target_bytes)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render bonk image: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not render bonk image: {err}")).await;
             return;
         }
     };
@@ -1261,18 +1235,14 @@ async fn handle_blur(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::apply_blur(&img_bytes, strength)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not blur image: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not blur image: {err}")).await;
             return;
         }
     };
@@ -1323,18 +1293,14 @@ async fn handle_pixelate(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || {
+    let rendered = match helpers::run_bounded_render(move || {
         image_engine::apply_pixelate(&img_bytes, size)
     })
     .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not pixelate image: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not pixelate image: {err}")).await;
             return;
         }
     };
@@ -1384,16 +1350,12 @@ async fn handle_invert(
             return;
         }
     };
-    let rendered = match tokio::task::spawn_blocking(move || image_engine::apply_invert(&img_bytes))
+    let rendered = match helpers::run_bounded_render(move || image_engine::apply_invert(&img_bytes))
         .await
     {
-        Ok(Ok(b)) => b,
-        Ok(Err(err)) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not invert image: {err}")).await;
-            return;
-        }
+        Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Render task failed: {err}")).await;
+            edit_error(client.as_ref(), &interaction, &format!("Could not invert image: {err}")).await;
             return;
         }
     };

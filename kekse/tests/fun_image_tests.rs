@@ -31,7 +31,7 @@ fn make_checkerboard_png(w: u32, h: u32, cell: u32) -> Vec<u8> {
     let mut img = RgbaImage::new(w, h);
     for y in 0..h {
         for x in 0..w {
-            let white = ((x / cell) + (y / cell)) % 2 == 0;
+            let white = ((x / cell) + (y / cell)).is_multiple_of(2);
             let p = if white {
                 Rgba([255, 255, 255, 255])
             } else {

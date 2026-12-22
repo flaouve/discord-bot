@@ -67,6 +67,34 @@ pub fn progress_bar(percent: u8, width: usize) -> String {
     format!("{}{}", "█".repeat(filled), "░".repeat(empty))
 }
 
+use std::sync::{Arc, OnceLock};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const MAX_CONCURRENT_RENDERS: usize = 4;
+
+fn render_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_RENDERS)))
+}
+
+pub fn try_acquire_render_permit() -> Option<OwnedSemaphorePermit> {
+    Arc::clone(render_semaphore()).try_acquire_owned().ok()
+}
+
+pub async fn run_bounded_render<F, T>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    let Some(_permit) = try_acquire_render_permit() else {
+        return Err("Image renderer is busy right now. Please try again in a moment.".to_string());
+    };
+    match tokio::task::spawn_blocking(f).await {
+        Ok(res) => res,
+        Err(err) => Err(format!("Render task failed: {err}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

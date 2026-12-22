@@ -289,7 +289,7 @@ pub fn evaluate_roulette_bet(bet: &str, rolled: u8) -> bool {
         "green" => rolled == 0,
         "red" => rolled != 0 && is_red_number(rolled),
         "black" => rolled != 0 && !is_red_number(rolled),
-        "even" => rolled != 0 && rolled % 2 == 0,
+        "even" => rolled != 0 && rolled.is_multiple_of(2),
         "odd" => rolled != 0 && rolled % 2 == 1,
         _ => false,
     }
@@ -998,8 +998,21 @@ async fn handle_roulette(
         -wager
     };
 
-    let update = match svc.fun_repo.update_roulette_result(&user_id, delta, won).await {
-        Ok(u) => u,
+    let update = match svc
+        .fun_repo
+        .update_roulette_result_checked(&user_id, wager, delta, won)
+        .await
+    {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            reply_ephemeral(
+                client,
+                interaction,
+                "Insufficient balance for that wager. Please try a smaller bet.",
+            )
+            .await;
+            return;
+        }
         Err(err) => {
             error!(error = %err, user_id = %user_id, "failed to update roulette result");
             reply_ephemeral(client, interaction, "Failed to save your roulette spin.").await;
@@ -1020,7 +1033,7 @@ async fn handle_roulette(
     let color = if won { COLOR_WIN } else { COLOR_LOSS };
     let emoji = roulette_emoji(rolled);
     let color_name = roulette_color_name(rolled);
-    let bet_display = format!("{}{}", &bet[..1].to_ascii_uppercase(), &bet[1..]);
+    let bet_display = format!("{}{}", bet[..1].to_ascii_uppercase(), &bet[1..]);
 
     let data = InteractionResponseData {
         embeds: vec![Embed {

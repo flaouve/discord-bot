@@ -469,14 +469,23 @@ impl FunRepo {
                     ));
                 }
 
-                let reverse_exists: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM adoptions WHERE parent_id = ?1 AND child_id = ?2",
+                // Prevent cycles of any length: reject if `parent_id` is already a descendant of `child_id`.
+                let creates_cycle: i64 = tx.query_row(
+                    r#"
+                    WITH RECURSIVE descendants(id) AS (
+                        SELECT child_id FROM adoptions WHERE parent_id = ?1
+                        UNION
+                        SELECT a.child_id FROM adoptions a
+                        INNER JOIN descendants d ON a.parent_id = d.id
+                    )
+                    SELECT COUNT(*) FROM descendants WHERE id = ?2
+                    "#,
                     params![child_id, parent_id],
                     |row| row.get(0),
                 )?;
-                if reverse_exists > 0 {
+                if creates_cycle > 0 {
                     return Err(StoreError::Validation(
-                        "adopt: cannot adopt your own parent".to_string(),
+                        "adopt: cannot adopt your own ancestor".to_string(),
                     ));
                 }
 
@@ -857,6 +866,20 @@ impl FunRepo {
         delta_points: i64,
         won: bool,
     ) -> Result<RouletteUpdate, StoreError> {
+        self.update_roulette_result_checked(user_id, 0, delta_points, won)
+            .await?
+            .ok_or_else(|| {
+                StoreError::Validation("update_roulette_result: unexpected balance rejection".to_string())
+            })
+    }
+
+    pub async fn update_roulette_result_checked(
+        &self,
+        user_id: &str,
+        wager: i64,
+        delta_points: i64,
+        won: bool,
+    ) -> Result<Option<RouletteUpdate>, StoreError> {
         let user_id = require_non_empty(user_id, "update_roulette_result: user_id")?;
         let now_ms = now_millis();
 
@@ -865,6 +888,10 @@ impl FunRepo {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 let mut stats = find_game_stats(&tx, &user_id, ROULETTE_GAME)?
                     .unwrap_or_else(|| default_game_stats(user_id, ROULETTE_GAME.to_string()));
+
+                if wager > 0 && stats.points > 0 && wager > stats.points {
+                    return Ok(None);
+                }
 
                 if won {
                     stats.wins += 1;
@@ -889,10 +916,22 @@ impl FunRepo {
                 upsert_game_stats(&tx, &stats)?;
                 tx.commit()?;
 
-                Ok(RouletteUpdate {
+                Ok(Some(RouletteUpdate {
                     stats,
                     stimulus_granted,
-                })
+                }))
+            })
+            .await
+    }
+
+    pub async fn delete_pending_confession(&self, id: i64) -> Result<bool, StoreError> {
+        self.db
+            .call_mut(move |conn| {
+                let changed = conn.execute(
+                    "DELETE FROM confessions WHERE id = ?1 AND status = 'pending'",
+                    params![id],
+                )?;
+                Ok(changed > 0)
             })
             .await
     }
@@ -910,7 +949,7 @@ fn now_millis() -> i64 {
     Utc::now().timestamp_millis()
 }
 
-fn query_action_totals(
+fn query_key_i64_pairs(
     conn: &Connection,
     query: &str,
     user_id: &str,
@@ -924,18 +963,20 @@ fn query_action_totals(
     Ok(out)
 }
 
+fn query_action_totals(
+    conn: &Connection,
+    query: &str,
+    user_id: &str,
+) -> Result<Vec<(String, i64)>, StoreError> {
+    query_key_i64_pairs(conn, query, user_id)
+}
+
 fn query_id_timestamps(
     conn: &Connection,
     query: &str,
     user_id: &str,
 ) -> Result<Vec<(String, i64)>, StoreError> {
-    let mut stmt = conn.prepare(query)?;
-    let mut rows = stmt.query([user_id])?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next()? {
-        out.push((row.get::<_, String>(0)?, row.get::<_, i64>(1)?));
-    }
-    Ok(out)
+    query_key_i64_pairs(conn, query, user_id)
 }
 
 fn is_married(conn: &Connection, user_id: &str) -> Result<bool, StoreError> {

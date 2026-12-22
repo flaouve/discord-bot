@@ -19,12 +19,21 @@ pub const CONFESS_MOD_PREFIX: &str = "fun_confess_mod:";
 pub const CONFESS_PUB_PREFIX: &str = "fun_confess_pub:";
 pub const CONFESS_REPLY_MODAL_PREFIX: &str = "fun_confess_reply:";
 
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 const CONFESS_EMBED_COLOR: u32 = 0x7B61FF;
-const MAX_CONFESS_LEN: usize = 1500;
+const MAX_CONFESS_LEN: usize = 1000;
+const CONFESS_COOLDOWN: Duration = Duration::from_secs(15);
+const CONFESS_HOURLY_WINDOW: Duration = Duration::from_secs(3600);
+const CONFESS_HOURLY_LIMIT: usize = 10;
+const CONFESS_MAX_TRACKED_USERS: usize = 4096;
 
 pub struct ConfessService {
     fun_repo: Arc<FunRepo>,
     default_embed_color: u32,
+    rate_limiter: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
 }
 
 impl ConfessService {
@@ -32,7 +41,38 @@ impl ConfessService {
         Self {
             fun_repo,
             default_embed_color,
+            rate_limiter: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn check_rate_limit(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
+        let mut guard = self.rate_limiter.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() > CONFESS_MAX_TRACKED_USERS {
+            guard.retain(|_, q| {
+                q.back()
+                    .is_some_and(|t| now.saturating_duration_since(*t) < CONFESS_HOURLY_WINDOW)
+            });
+        }
+        let q = guard.entry(user_id.to_string()).or_default();
+        while q
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= CONFESS_HOURLY_WINDOW)
+        {
+            q.pop_front();
+        }
+        if let Some(last) = q.back() {
+            let elapsed = now.saturating_duration_since(*last);
+            if elapsed < CONFESS_COOLDOWN {
+                return Err(CONFESS_COOLDOWN - elapsed);
+            }
+        }
+        if q.len() >= CONFESS_HOURLY_LIMIT {
+            let oldest = q.front().copied().unwrap_or(now);
+            let elapsed = now.saturating_duration_since(oldest);
+            return Err(CONFESS_HOURLY_WINDOW.saturating_sub(elapsed));
+        }
+        q.push_back(now);
+        Ok(())
     }
 
     async fn handle_confess(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
@@ -152,6 +192,26 @@ impl ConfessService {
             return;
         }
 
+        if let Err(msg) =
+            verify_channel_belongs_to_guild(client.as_ref(), channel_id, &interaction.guild_id)
+                .await
+        {
+            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+            return;
+        }
+        if let Some(approval_id) = data.get_channel_id("approval_channel") {
+            if let Err(msg) = verify_channel_belongs_to_guild(
+                client.as_ref(),
+                approval_id,
+                &interaction.guild_id,
+            )
+            .await
+            {
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                return;
+            }
+        }
+
         if let Err(err) = self
             .fun_repo
             .upsert_confession_settings(updated.clone())
@@ -243,6 +303,20 @@ impl ConfessService {
             reply_ephemeral(client.as_ref(), &interaction, "Could not identify user.").await;
             return;
         }
+        if let Some(reason) = check_confession_links(&interaction.guild_id, &content) {
+            reply_ephemeral(client.as_ref(), &interaction, &reason).await;
+            return;
+        }
+        if let Err(wait) = self.check_rate_limit(&author_id, Instant::now()) {
+            let secs = wait.as_secs().max(1);
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                &format!("Please wait {secs}s before submitting another confession."),
+            )
+            .await;
+            return;
+        }
 
         let settings = match self
             .fun_repo
@@ -305,6 +379,9 @@ impl ConfessService {
                 .await
             {
                 error!(error = %err, "failed to post confession to approval channel");
+                if let Err(del_err) = self.fun_repo.delete_pending_confession(record.id).await {
+                    error!(error = %del_err, confession_id = record.id, "failed to clean up orphaned pending confession");
+                }
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
@@ -724,7 +801,21 @@ impl ConfessService {
                 error!(error = %err, "failed to open anonymous reply modal");
             }
         } else {
-            let Some(thread_id) = ensure_confession_thread(
+            let (opener_id, _, _) = helpers::invoker_info(&interaction);
+            if !opener_id.is_empty() {
+                if let Err(wait) = self.check_rate_limit(&opener_id, Instant::now()) {
+                    let secs = wait.as_secs().max(1);
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        &format!("Please wait {secs}s before opening another confession thread."),
+                    )
+                    .await;
+                    return;
+                }
+            }
+
+        let Some(thread_id) = ensure_confession_thread(
                 &self.fun_repo,
                 client.as_ref(),
                 &interaction,
@@ -832,6 +923,24 @@ impl ConfessService {
             )
             .await;
             return;
+        }
+
+        if let Some(reason) = check_confession_links(&interaction.guild_id, &reply_text) {
+            reply_ephemeral(client.as_ref(), &interaction, &reason).await;
+            return;
+        }
+        let (replier_id, _, _) = helpers::invoker_info(&interaction);
+        if !replier_id.is_empty() {
+            if let Err(wait) = self.check_rate_limit(&replier_id, Instant::now()) {
+                let secs = wait.as_secs().max(1);
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Please wait {secs}s before posting another anonymous reply."),
+                )
+                .await;
+                return;
+            }
         }
 
         let Some(thread_id) = ensure_confession_thread(
@@ -1027,9 +1136,47 @@ async fn ensure_confession_thread(
             Some(tid)
         }
         Err(err) => {
+            if let Ok(Some(fresh)) = fun_repo.get_confession(record.id).await {
+                if !fresh.thread_id.is_empty() {
+                    return Some(fresh.thread_id);
+                }
+            }
             error!(error = %err, "failed to create confession thread");
             reply_ephemeral(client, interaction, "Could not open a thread right now.").await;
             None
+        }
+    }
+}
+
+fn check_confession_links(guild_id: &str, content: &str) -> Option<String> {
+    let mut settings = crate::store::SecuritySettings::default_for(guild_id);
+    settings.link_filter_enabled = true;
+    settings.phishing_block_enabled = true;
+    settings.masked_link_block_enabled = true;
+    settings.malicious_url_ext_block_enabled = true;
+    let out = crate::security::link_filter::check_content_links(content, &settings);
+    if out.blocked {
+        Some(format!(
+            "Your confession was blocked by the link filter: {}",
+            out.reason
+        ))
+    } else {
+        None
+    }
+}
+
+async fn verify_channel_belongs_to_guild(
+    client: &dyn DiscordClient,
+    channel_id: &str,
+    guild_id: &str,
+) -> Result<(), String> {
+    match client.channel_guild_id(channel_id).await {
+        Ok(owner) if owner == guild_id => Ok(()),
+        Ok(_) => Err("Selected channel does not belong to this server.".to_string()),
+        Err(crate::bot::DiscordError::NilSession) => Ok(()),
+        Err(err) => {
+            error!(error = %err, channel_id, guild_id, "failed to verify confession channel ownership");
+            Err("Could not verify that the selected channel belongs to this server.".to_string())
         }
     }
 }

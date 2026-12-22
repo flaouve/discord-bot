@@ -337,14 +337,28 @@ impl GameSession {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct GameStore {
     next_id: u64,
+    last_pruned: Instant,
     sessions: HashMap<String, GameSession>,
 }
 
+impl Default for GameStore {
+    fn default() -> Self {
+        Self {
+            next_id: 0,
+            last_pruned: Instant::now(),
+            sessions: HashMap::new(),
+        }
+    }
+}
+
+const GAME_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+
 impl GameStore {
     fn prune_expired(&mut self, now: Instant) {
+        self.last_pruned = now;
         self.sessions
             .retain(|_, s| now.duration_since(s.updated_at()) < GAME_TTL);
     }
@@ -370,7 +384,15 @@ impl GameStore {
 
     fn get_mut(&mut self, id: &str) -> Option<&mut GameSession> {
         let now = Instant::now();
-        self.prune_expired(now);
+        if now.duration_since(self.last_pruned) >= GAME_PRUNE_INTERVAL {
+            self.prune_expired(now);
+        }
+        if let Some(s) = self.sessions.get(id) {
+            if now.duration_since(s.updated_at()) >= GAME_TTL {
+                self.sessions.remove(id);
+                return None;
+            }
+        }
         self.sessions.get_mut(id)
     }
 }
@@ -742,12 +764,13 @@ fn register_rps(
                                                 Some(false) => (GameOutcome::Loss, GameOutcome::Win),
                                                 None => (GameOutcome::Draw, GameOutcome::Draw),
                                             };
+                                            let mut outcomes = vec![(s.p1_id.clone(), o1)];
+                                            if let Some(p2_id) = s.p2_id.clone() {
+                                                outcomes.push((p2_id, o2));
+                                            }
                                             RpsStep::Reveal {
                                                 data: render_rps(s, game_id),
-                                                outcomes: vec![
-                                                    (s.p1_id.clone(), o1),
-                                                    (s.p2_id.clone().unwrap(), o2),
-                                                ],
+                                                outcomes,
                                             }
                                         } else {
                                             RpsStep::LockIn {
@@ -771,12 +794,13 @@ fn register_rps(
                                             Some(false) => (GameOutcome::Loss, GameOutcome::Win),
                                             None => (GameOutcome::Draw, GameOutcome::Draw),
                                         };
+                                        let mut outcomes = vec![(s.p1_id.clone(), o1)];
+                                        if let Some(p2_id) = s.p2_id.clone() {
+                                            outcomes.push((p2_id, o2));
+                                        }
                                         RpsStep::Reveal {
                                             data: render_rps(s, game_id),
-                                            outcomes: vec![
-                                                (s.p1_id.clone(), o1),
-                                                (s.p2_id.clone().unwrap(), o2),
-                                            ],
+                                            outcomes,
                                         }
                                     } else {
                                         RpsStep::LockIn {
@@ -841,6 +865,13 @@ fn register_rps(
                     send_ephemeral_followup(client.as_ref(), &interaction, &confirm).await;
                 }
                 RpsStep::Reveal { data, outcomes } => {
+                    send_resp(
+                        client.as_ref(),
+                        &interaction,
+                        InteractionResponseType::UpdateMessage,
+                        data,
+                    )
+                    .await;
                     for (user_id, outcome) in outcomes {
                         if let Err(err) = svc
                             .fun_repo
@@ -850,13 +881,6 @@ fn register_rps(
                             error!(error = %err, "failed to record rps outcome");
                         }
                     }
-                    send_resp(
-                        client.as_ref(),
-                        &interaction,
-                        InteractionResponseType::UpdateMessage,
-                        data,
-                    )
-                    .await;
                 }
                 RpsStep::Rematch(data) => {
                     send_resp(
@@ -1854,11 +1878,9 @@ fn render_wyr(s: &WyrSession, game_id: &str) -> InteractionResponseData {
     let votes_a = s.votes.values().filter(|&&v| v == 0).count();
     let votes_b = s.votes.values().filter(|&&v| v == 1).count();
     let total = votes_a + votes_b;
-    let pct_a = if total == 0 {
-        0
-    } else {
-        ((votes_a * 100 + total / 2) / total) as u8
-    };
+    let pct_a = (votes_a * 100 + total / 2)
+        .checked_div(total)
+        .unwrap_or(0) as u8;
     let pct_b = if total == 0 { 0 } else { 100u8.saturating_sub(pct_a) };
     let bar_a = helpers::progress_bar(pct_a, 10);
     let bar_b = helpers::progress_bar(pct_b, 10);
@@ -2092,15 +2114,15 @@ fn register_guess(
                                     s.secret
                                 );
                                 s.updated_at = Instant::now();
-                                let mut outcomes = vec![(
-                                    if is_p1 { s.p1_id.clone() } else { s.p2_id.clone().unwrap() },
-                                    GameOutcome::Loss,
-                                )];
-                                if let Some(ref p2) = s.p2_id {
-                                    outcomes.push((
-                                        if is_p1 { p2.clone() } else { s.p1_id.clone() },
-                                        GameOutcome::Win,
-                                    ));
+                                let mut outcomes = Vec::new();
+                                if is_p1 {
+                                    outcomes.push((s.p1_id.clone(), GameOutcome::Loss));
+                                    if let Some(ref p2) = s.p2_id {
+                                        outcomes.push((p2.clone(), GameOutcome::Win));
+                                    }
+                                } else if let Some(ref p2) = s.p2_id {
+                                    outcomes.push((p2.clone(), GameOutcome::Loss));
+                                    outcomes.push((s.p1_id.clone(), GameOutcome::Win));
                                 }
                                 GuessBtnStep::Update {
                                     data: render_guess(s, game_id),

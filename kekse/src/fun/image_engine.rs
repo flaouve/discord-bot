@@ -227,6 +227,7 @@ fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
     outside + inside - r
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_rounded_rect(
     canvas: &mut RgbaImage,
     x: f32,
@@ -258,6 +259,7 @@ fn fill_rounded_rect(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stroke_rounded_rect(
     canvas: &mut RgbaImage,
     x: f32,
@@ -368,6 +370,7 @@ fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> (f32
     ((dx * dx + dy * dy).sqrt(), h)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_capsule(
     canvas: &mut RgbaImage,
     ax: f32,
@@ -456,6 +459,7 @@ fn blit_ellipse_avatar(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stroke_ellipse(
     canvas: &mut RgbaImage,
     cx: f32,
@@ -567,6 +571,7 @@ fn measure_text_tracked(font: &FontRef<'static>, size: f32, text: &str, tracking
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_tracked(
     canvas: &mut RgbaImage,
     font: &FontRef<'static>,
@@ -606,6 +611,7 @@ fn draw_text_tracked(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text(
     canvas: &mut RgbaImage,
     font: &FontRef<'static>,
@@ -619,6 +625,7 @@ fn draw_text(
     draw_text_tracked(canvas, font, size, x, baseline_y, color, alpha, 0.0, text);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_centered(
     canvas: &mut RgbaImage,
     font: &FontRef<'static>,
@@ -633,6 +640,7 @@ fn draw_text_centered(
     draw_text(canvas, font, size, cx - w * 0.5, baseline_y, color, alpha, text);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_text_outlined_centered(
     canvas: &mut RgbaImage,
     font: &FontRef<'static>,
@@ -1452,6 +1460,7 @@ pub fn render_jail_overlay(
 // 5. Bonkify Comic Panel (760x440 PNG)
 // =========================================================================
 
+#[allow(clippy::too_many_arguments)]
 fn draw_starburst(
     canvas: &mut RgbaImage,
     cx: f32,
@@ -1695,7 +1704,8 @@ fn draw_pet_hand(canvas: &mut RgbaImage, cx: f32, top_y: f32, tilt: f32, squash:
     let outline = rgb(0x2B1B15);
 
     // Build plump cartoon patting hand from layered capsules (outline pass, then fill pass)
-    let segments: [((f32, f32), (f32, f32), f32, f32); 6] = [
+    type CapsuleSegment = ((f32, f32), (f32, f32), f32, f32);
+    let segments: [CapsuleSegment; 6] = [
         // Palm core
         ((38.0, 26.0), (74.0, 28.0), 16.0, 17.0),
         // Wrist extending right-up
@@ -1823,15 +1833,14 @@ pub fn apply_pixelate(img_bytes: &[u8], block_size: u32) -> Result<Vec<u8>, Stri
                     count += 1;
                 }
             }
-            let avg = if count > 0 {
-                Rgba([
-                    (sr / count) as u8,
-                    (sg / count) as u8,
-                    (sb / count) as u8,
-                    (sa / count) as u8,
-                ])
-            } else {
-                Rgba([0, 0, 0, 0])
+            let avg = match (
+                sr.checked_div(count),
+                sg.checked_div(count),
+                sb.checked_div(count),
+                sa.checked_div(count),
+            ) {
+                (Some(r), Some(g), Some(b), Some(a)) => Rgba([r as u8, g as u8, b as u8, a as u8]),
+                _ => Rgba([0, 0, 0, 0]),
             };
             for y in by..ey {
                 for x in bx..ex {

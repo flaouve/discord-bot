@@ -769,21 +769,33 @@ async fn handle_adopt_command(
         return;
     }
 
-    if let Ok(family) = svc.fun_repo.get_family(&proposer_id).await {
-        if family.children.iter().any(|(id, _)| id == target_id) {
-            reply_ephemeral(
-                client.as_ref(),
-                interaction,
-                "You have already adopted this user!",
-            )
-            .await;
-            return;
+    match svc.fun_repo.get_family(&proposer_id).await {
+        Ok(family) => {
+            if family.children.iter().any(|(id, _)| id == target_id) {
+                reply_ephemeral(
+                    client.as_ref(),
+                    interaction,
+                    "You have already adopted this user!",
+                )
+                .await;
+                return;
+            }
+            if family.parents.iter().any(|(id, _)| id == target_id) {
+                reply_ephemeral(
+                    client.as_ref(),
+                    interaction,
+                    "You can't adopt your own parent!",
+                )
+                .await;
+                return;
+            }
         }
-        if family.parents.iter().any(|(id, _)| id == target_id) {
+        Err(err) => {
+            error!(error = %err, proposer_id = %proposer_id, "failed to load family before adopt");
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "You can't adopt your own parent!",
+                "Could not verify family status right now. Please try again.",
             )
             .await;
             return;
@@ -1292,18 +1304,14 @@ async fn render_ship_card_bytes(
             return None;
         }
     };
-    match tokio::task::spawn_blocking(move || {
+    match helpers::run_bounded_render(move || {
         image_engine::render_ship_card(&av1, &name1, &av2, &name2, pct)
     })
     .await
     {
-        Ok(Ok(bytes)) => Some(bytes),
-        Ok(Err(err)) => {
-            warn!(error = %err, "failed to render ship card; falling back to text embed");
-            None
-        }
+        Ok(bytes) => Some(bytes),
         Err(err) => {
-            warn!(error = %err, "ship card render task failed; falling back to text embed");
+            warn!(error = %err, "failed to render ship card; falling back to text embed");
             None
         }
     }
