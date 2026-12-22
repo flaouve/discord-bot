@@ -33,14 +33,15 @@ use crate::bot::{
 };
 use crate::escalation::EscalationService;
 use crate::feedback::FeedbackService;
+use crate::fun::FunService;
 use crate::logging::LoggingService;
 use crate::moderation::ModerationService;
 use crate::quarantine::QuarantineService;
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    ConfirmationRepo, EscalationRepo, FeedbackRepo, GuildRepo, LogRepo, RuleRepo, SecurityRepo,
-    SnapshotRepo, SqliteDb, TicketRepo, TimedBanRepo, WarningRepo,
+    ConfirmationRepo, EscalationRepo, FeedbackRepo, FunRepo, GuildRepo, LogRepo, RuleRepo,
+    SecurityRepo, SnapshotRepo, SqliteDb, TicketRepo, TimedBanRepo, WarningRepo,
 };
 use crate::tickets::TicketService;
 
@@ -78,6 +79,7 @@ pub struct WiredApp {
     pub snapshots_repo: Arc<SnapshotRepo>,
     pub tickets_repo: Arc<TicketRepo>,
     pub feedback_repo: Arc<FeedbackRepo>,
+    pub fun_repo: Arc<FunRepo>,
     pub api_queue: Arc<ApiQueue>,
     pub suppression: Arc<ActiveOperationGuard>,
     pub log_svc: Arc<LoggingService>,
@@ -90,6 +92,7 @@ pub struct WiredApp {
     pub snapshot_svc: Arc<SnapshotService>,
     pub template_svc: Arc<TemplateService>,
     pub feedback_svc: Arc<FeedbackService>,
+    pub fun_svc: Arc<FunService>,
     pub session_max_messages: usize,
 }
 
@@ -168,7 +171,8 @@ pub fn build_app_with_config(
     let confirmations_repo = Arc::new(ConfirmationRepo::new(db.clone()));
     let snapshots_repo = Arc::new(SnapshotRepo::new(db.clone()));
     let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
-    let feedback_repo = Arc::new(FeedbackRepo::new(db));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db.clone()));
+    let fun_repo = Arc::new(FunRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::default());
     let suppression = Arc::new(ActiveOperationGuard::new());
@@ -256,6 +260,7 @@ pub fn build_app_with_config(
         audit,
     );
     let feedback_svc = feedback::register(&router, feedback_repo.clone(), guilds.clone(), bot_name);
+    let fun_svc = fun::register(&router, fun_repo.clone(), crate::bot::DEFAULT_EMBED_COLOR);
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -283,6 +288,7 @@ pub fn build_app_with_config(
         snapshots_repo,
         tickets_repo,
         feedback_repo,
+        fun_repo,
         api_queue,
         suppression,
         log_svc,
@@ -295,6 +301,7 @@ pub fn build_app_with_config(
         snapshot_svc,
         template_svc,
         feedback_svc,
+        fun_svc,
         session_max_messages: effective_max_messages,
     }
 }
@@ -319,7 +326,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         cfg.database.global_snapshot_limit,
     ));
     let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
-    let feedback_repo = Arc::new(FeedbackRepo::new(db));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db.clone()));
+    let fun_repo = Arc::new(FunRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::with_runtime_config(
         cfg.discord.api_step_delay,
@@ -457,6 +465,11 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         .with_bot_owner_id(&cfg.feedback.bot_owner_id),
     );
     feedback::register_service(&router, feedback_svc.clone());
+    let fun_svc = fun::register(
+        &router,
+        fun_repo.clone(),
+        cfg.discord.default_embed_color,
+    );
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -484,6 +497,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         snapshots_repo,
         tickets_repo,
         feedback_repo,
+        fun_repo,
         api_queue,
         suppression,
         log_svc,
@@ -496,6 +510,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         snapshot_svc,
         template_svc,
         feedback_svc,
+        fun_svc,
         session_max_messages: effective_max_messages,
     }
 }

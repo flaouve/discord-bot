@@ -66,6 +66,24 @@ impl SetupService {
                     value: "`/ticket` `/snapshot` `/template`".to_string(),
                     inline: false,
                 },
+                EmbedField {
+                    name: "Interactive & Social".to_string(),
+                    value: "`/interactive` `/profile` `/marriage` `/vibe` `/confess` `/confess-config`"
+                        .to_string(),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Visual & GIF Tools".to_string(),
+                    value: "`/pet` `/wanted` `/jailpic` `/quote` `/trigger` `/bonkify` `/blur` `/pixelate` `/invert` (plus right-click `Quote Message`)"
+                        .to_string(),
+                    inline: false,
+                },
+                EmbedField {
+                    name: "Chance & Mini Games".to_string(),
+                    value: "`/coin` `/dice` `/try` `/8ball` `/roulette` `/rps` `/tictactoe` `/connect4` `/truthordare` `/wouldyourather` `/guess`"
+                        .to_string(),
+                    inline: false,
+                },
             ],
             ..Default::default()
         };
