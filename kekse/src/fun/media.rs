@@ -515,6 +515,18 @@ async fn defer_response(client: &dyn DiscordClient, interaction: &Interaction) -
     true
 }
 
+async fn defer_update(client: &dyn DiscordClient, interaction: &Interaction) -> bool {
+    let resp = InteractionResponse {
+        kind: InteractionResponseType::DeferredUpdateMessage,
+        data: None,
+    };
+    if let Err(err) = client.interaction_respond(interaction, resp).await {
+        error!(error = %err, "failed to defer media component update");
+        return false;
+    }
+    true
+}
+
 async fn edit_error(client: &dyn DiscordClient, interaction: &Interaction, message: &str) {
     if let Err(err) = client.interaction_response_edit(interaction, message).await {
         error!(error = %err, "failed to edit error response");
@@ -797,7 +809,7 @@ async fn handle_jail_button(
     let owner_id = parts[2].to_string();
     let (payer_id, payer_name, payer_avatar) = helpers::invoker_info(&interaction);
 
-    if !defer_response(client.as_ref(), &interaction).await {
+    if !defer_update(client.as_ref(), &interaction).await {
         return;
     }
 

@@ -224,13 +224,40 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "snapshot",
         "template",
         "feedback",
+        "interactive",
+        "profile",
+        "marriage",
+        "vibe",
+        "confess",
+        "confess-config",
+        "pet",
+        "wanted",
+        "jailpic",
+        "quote",
+        "Quote Message",
+        "trigger",
+        "bonkify",
+        "blur",
+        "pixelate",
+        "invert",
+        "coin",
+        "dice",
+        "try",
+        "8ball",
+        "roulette",
+        "rps",
+        "tictactoe",
+        "connect4",
+        "truthordare",
+        "wouldyourather",
+        "guess",
     ] {
         assert!(
             cmds.contains_key(required),
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 26);
+    assert_eq!(cmds.len(), 53);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);

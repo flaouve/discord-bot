@@ -586,7 +586,7 @@ async fn help_preserves_all_eight_fields_and_mentions_unified_settings() {
         )
         .await;
     let emb = &client.responses().pop().unwrap().resp.data.unwrap().embeds[0];
-    assert_eq!(emb.fields.len(), 8);
+    assert_eq!(emb.fields.len(), 11);
     assert!(emb.description.contains("/settings"));
     assert!(emb.description.to_lowercase().contains("security"));
     assert!(emb.description.to_lowercase().contains("templates"));

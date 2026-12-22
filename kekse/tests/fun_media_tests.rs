@@ -459,6 +459,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
                 make_component_ix(guild_id, CHARLIE_ID, &jail_btns[0].0),
             )
             .await;
+        assert_eq!(
+            h.client.responses().last().unwrap().resp.kind,
+            InteractionResponseType::DeferredUpdateMessage,
+            "Pay Bail must defer-update original message so button cannot be spammed"
+        );
         let edits = h.client.complex_edits();
         assert_eq!(
             edits.len(),

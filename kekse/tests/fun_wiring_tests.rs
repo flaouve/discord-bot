@@ -88,6 +88,15 @@ fn build_app_and_build_app_from_config_register_all_fun_commands() {
     ] {
         let cmds = app.router.commands();
 
+        let mut seen_names = std::collections::HashSet::new();
+        for c in &cmds {
+            assert!(
+                seen_names.insert(c.name.as_str()),
+                "{label}: duplicate command name {:?}",
+                c.name
+            );
+        }
+
         for name in multi_ctx_cmds {
             let cmd = cmds
                 .iter()
