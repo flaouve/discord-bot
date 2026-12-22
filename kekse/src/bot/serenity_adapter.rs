@@ -9,16 +9,17 @@ use serenity::all::{
     AuditLogEntry, ButtonKind, ButtonStyle as SButtonStyle, ChannelId,
     ChannelPinsUpdateEvent as SChannelPinsUpdateEvent, ChannelType as SChannelType, Command,
     CommandDataOption, CommandDataOptionValue, CommandOptionType as SOptionType,
-    CommandPermissions, ComponentInteractionDataKind, Context, CreateActionRow,
-    CreateAllowedMentions, CreateAttachment, CreateButton, CreateChannel, CreateCommand,
-    CreateCommandOption, CreateEmbed, CreateEmbedFooter, CreateInputText,
-    CreateInteractionResponse, CreateInteractionResponseFollowup, CreateInteractionResponseMessage,
-    CreateMessage, CreateModal, CreateSelectMenu, CreateSelectMenuKind, CreateSelectMenuOption,
-    CurrentUser, EditInteractionResponse, EditMember, EditRole, Emoji, EmojiId, EventHandler,
+    CommandPermissions, CommandType as SCommandType, ComponentInteractionDataKind, Context,
+    CreateActionRow, CreateAllowedMentions, CreateAttachment, CreateButton, CreateChannel,
+    CreateCommand, CreateCommandOption, CreateEmbed, CreateEmbedAuthor, CreateEmbedFooter,
+    CreateInputText, CreateInteractionResponse, CreateInteractionResponseFollowup,
+    CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateSelectMenu,
+    CreateSelectMenuKind, CreateSelectMenuOption, CreateThread, CurrentUser,
+    EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji, EmojiId, EventHandler,
     GetMessages, Guild, GuildChannel, GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
     GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
-    GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, Integration,
-    IntegrationId, Interaction as SInteraction, InteractionContext, InteractionId,
+    GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, InstallationContext,
+    Integration, IntegrationId, Interaction as SInteraction, InteractionContext, InteractionId,
     InviteCreateEvent as SInviteCreateEvent, InviteDeleteEvent as SInviteDeleteEvent,
     Member as SMember, Message as SMessage, MessageId,
     MessagePollVoteAddEvent as SMessagePollVoteAddEvent,
@@ -31,6 +32,7 @@ use serenity::all::{
     TypingStartEvent as STypingStartEvent, UnavailableGuild, User as SUser, UserId, VoiceState,
     WebhookId,
 };
+use serenity::builder::Builder;
 use serenity::cache::Cache;
 use serenity::http::{Http, LightMethod, Request as HttpRequest, Route};
 use tracing::{error, info, warn};
@@ -43,14 +45,15 @@ use super::router::Router;
 use super::types::{
     snowflake_created_at, ActionRow, ApplicationCommandData, AttachmentInfo, AuditLogEntryInfo,
     ButtonStyle, ChannelCreateEvent, ChannelDeleteEvent, ChannelInfo, ChannelMessageInfo,
-    ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
+    ChannelType, CommandDef, CommandKind, CommandOption, CommandOptionDef, CommandOptionType,
     CommandOptionValue, Component, CreateChannelSpec, Embed, GuildBanAddEvent, GuildMemberAdd,
     GuildMemberProfile, GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent,
-    GuildRoleDetails, GuildRoleSpec, Interaction, InteractionContextType, InteractionData,
-    InteractionResponse, InteractionResponseData, InteractionResponseType, InteractionType,
-    Member, Message, MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData,
-    PermissionOverwriteData, Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate,
-    SelectMenuKind, TextInputStyle, User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
+    GuildRoleDetails, GuildRoleSpec, InstallationContextType, Interaction, InteractionContextType,
+    InteractionData, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    InteractionType, Member, Message, MessageComponentData, MessageSend, ModalInputValue,
+    ModalSubmitData, PermissionOverwriteData, Permissions, ResolvedUser, RoleDeleteEvent, RoleInfo,
+    RolePositionUpdate, SelectMenuKind, TextInputStyle, User, WebhookInfo, WebhookUpdateEvent,
+    EPHEMERAL_FLAG,
 };
 
 pub struct SerenityAdapter {
@@ -303,7 +306,8 @@ impl DiscordClient for SerenityAdapter {
         let http = self.http()?;
         let iid = parse_interaction_id(&interaction.id)?;
         let builder = to_serenity_interaction_response(resp);
-        http.create_interaction_response(iid, &interaction.token, &builder, Vec::new())
+        builder
+            .execute(http, (iid, interaction.token.as_str()))
             .await
             .map_err(|e| self.map_err(e))
     }
@@ -321,6 +325,35 @@ impl DiscordClient for SerenityAdapter {
             .map_err(|e| self.map_err(e))
     }
 
+    async fn interaction_response_edit_complex(
+        &self,
+        interaction: &Interaction,
+        data: InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let mut builder = EditInteractionResponse::new();
+        if !data.content.is_empty() {
+            builder = builder.content(data.content);
+        }
+        if !data.embeds.is_empty() {
+            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+        }
+        let rows: Vec<CreateActionRow> = data
+            .components
+            .into_iter()
+            .filter_map(try_to_serenity_action_row)
+            .collect();
+        builder = builder.components(rows);
+        for (filename, bytes) in data.files {
+            builder = builder.new_attachment(CreateAttachment::bytes(bytes, filename));
+        }
+        builder
+            .execute(http, interaction.token.as_str())
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
     async fn followup_message_create(
         &self,
         interaction: &Interaction,
@@ -332,6 +365,40 @@ impl DiscordClient for SerenityAdapter {
             .content(content)
             .ephemeral(ephemeral);
         http.create_followup_message(&interaction.token, &builder, Vec::new())
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn followup_message_create_complex(
+        &self,
+        interaction: &Interaction,
+        data: InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let mut builder = CreateInteractionResponseFollowup::new();
+        if !data.content.is_empty() {
+            builder = builder.content(data.content);
+        }
+        if !data.embeds.is_empty() {
+            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+        }
+        let rows: Vec<CreateActionRow> = data
+            .components
+            .into_iter()
+            .filter_map(try_to_serenity_action_row)
+            .collect();
+        if !rows.is_empty() {
+            builder = builder.components(rows);
+        }
+        if (data.flags & EPHEMERAL_FLAG) == EPHEMERAL_FLAG {
+            builder = builder.ephemeral(true);
+        }
+        for (filename, bytes) in data.files {
+            builder = builder.add_file(CreateAttachment::bytes(bytes, filename));
+        }
+        builder
+            .execute(http, (None, interaction.token.as_str()))
             .await
             .map(|_| ())
             .map_err(|e| self.map_err(e))
@@ -369,13 +436,80 @@ impl DiscordClient for SerenityAdapter {
         channel_id: &str,
         data: MessageSend,
     ) -> Result<(), DiscordError> {
+        let _ = self.channel_message_send_returning_id(channel_id, data).await?;
+        Ok(())
+    }
+
+    async fn channel_message_send_returning_id(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+    ) -> Result<String, DiscordError> {
         let http = self.http()?;
         let cid = parse_channel_id(channel_id)?;
         let builder = build_create_message(data);
-        cid.send_message(http, builder)
+        let msg = cid
+            .send_message(http, builder)
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(msg.id.get().to_string())
+    }
+
+    async fn channel_message_edit(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        data: MessageSend,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mid = parse_message_id(message_id)?;
+        let mut builder = EditMessage::new();
+        if !data.content.is_empty() {
+            builder = builder.content(data.content);
+        }
+        if !data.embeds.is_empty() {
+            builder = builder.embeds(data.embeds.into_iter().map(to_serenity_embed).collect());
+        }
+        let rows: Vec<CreateActionRow> = data
+            .components
+            .into_iter()
+            .filter_map(try_to_serenity_action_row)
+            .collect();
+        builder = builder.components(rows);
+        builder
+            .execute(http, (cid, mid, None))
             .await
             .map(|_| ())
             .map_err(|e| self.map_err(e))
+    }
+
+    async fn thread_create_from_message(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        name: &str,
+    ) -> Result<String, DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mid = parse_message_id(message_id)?;
+        let thread = cid
+            .create_thread_from_message(http, mid, CreateThread::new(name))
+            .await
+            .map_err(|e| self.map_err(e))?;
+        Ok(thread.id.get().to_string())
+    }
+
+    async fn user_avatar_url(&self, user_id: &str) -> Result<String, DiscordError> {
+        let uid = parse_user_id(user_id)?;
+        if let Some(cache) = &self.cache {
+            if let Some(user) = cache.user(uid) {
+                return Ok(user.face());
+            }
+        }
+        let http = self.http()?;
+        let user = http.get_user(uid).await.map_err(|e| self.map_err(e))?;
+        Ok(user.face())
     }
 
     async fn guild_ban_create_with_reason(
@@ -1306,6 +1440,15 @@ pub fn to_serenity_embed(e: Embed) -> CreateEmbed {
     if let Some(color) = e.color {
         ce = ce.color(color);
     }
+    if let Some(author) = e.author {
+        if !author.name.is_empty() {
+            let mut ca = CreateEmbedAuthor::new(author.name);
+            if !author.icon_url.is_empty() {
+                ca = ca.icon_url(author.icon_url);
+            }
+            ce = ce.author(ca);
+        }
+    }
     for f in e.fields {
         ce = ce.field(f.name, f.value, f.inline);
     }
@@ -1319,6 +1462,11 @@ pub fn to_serenity_embed(e: Embed) -> CreateEmbed {
     if let Some(thumb) = e.thumbnail {
         if !thumb.url.is_empty() {
             ce = ce.thumbnail(thumb.url);
+        }
+    }
+    if let Some(image) = e.image {
+        if !image.url.is_empty() {
+            ce = ce.image(image.url);
         }
     }
     if let Some(ts_str) = e.timestamp {
@@ -1543,6 +1691,9 @@ fn to_serenity_response_message(data: InteractionResponseData) -> CreateInteract
     if (data.flags & EPHEMERAL_FLAG) == EPHEMERAL_FLAG {
         msg = msg.ephemeral(true);
     }
+    for (filename, bytes) in data.files {
+        msg = msg.add_file(CreateAttachment::bytes(bytes, filename));
+    }
     msg
 }
 
@@ -1579,7 +1730,15 @@ pub fn to_serenity_interaction_response(resp: InteractionResponse) -> CreateInte
 }
 
 pub fn to_serenity_command(def: &CommandDef) -> CreateCommand {
-    let mut cmd = CreateCommand::new(&def.name).description(&def.description);
+    let mut cmd = CreateCommand::new(&def.name);
+    if def.kind == CommandKind::ChatInput {
+        cmd = cmd.description(&def.description);
+    }
+    cmd = cmd.kind(match def.kind {
+        CommandKind::ChatInput => SCommandType::ChatInput,
+        CommandKind::User => SCommandType::User,
+        CommandKind::Message => SCommandType::Message,
+    });
     if let Some(perms) = def.default_member_permissions {
         cmd = cmd.default_member_permissions(SPermissions::from_bits_truncate(perms));
     }
@@ -1592,12 +1751,26 @@ pub fn to_serenity_command(def: &CommandDef) -> CreateCommand {
             .iter()
             .map(|c| match c {
                 InteractionContextType::Guild => InteractionContext::Guild,
+                InteractionContextType::BotDm => InteractionContext::BotDm,
+                InteractionContextType::PrivateChannel => InteractionContext::PrivateChannel,
             })
             .collect();
         cmd = cmd.contexts(mapped);
     }
-    for opt in &def.options {
-        cmd = cmd.add_option(to_serenity_command_option(opt));
+    if let Some(itxs) = &def.integration_types {
+        let mapped: Vec<InstallationContext> = itxs
+            .iter()
+            .map(|c| match c {
+                InstallationContextType::Guild => InstallationContext::Guild,
+                InstallationContextType::User => InstallationContext::User,
+            })
+            .collect();
+        cmd = cmd.integration_types(mapped);
+    }
+    if def.kind == CommandKind::ChatInput {
+        for opt in &def.options {
+            cmd = cmd.add_option(to_serenity_command_option(opt));
+        }
     }
     cmd
 }
@@ -1611,6 +1784,8 @@ fn to_serenity_command_option(opt: &CommandOptionDef) -> CreateCommandOption {
         CommandOptionType::Boolean => SOptionType::Boolean,
         CommandOptionType::User => SOptionType::User,
         CommandOptionType::Channel => SOptionType::Channel,
+        CommandOptionType::Number => SOptionType::Number,
+        CommandOptionType::Attachment => SOptionType::Attachment,
     };
     let mut co = CreateCommandOption::new(kind, &opt.name, &opt.description)
         .required(opt.required)
@@ -1652,6 +1827,7 @@ pub fn from_serenity_user(u: &SUser) -> User {
             .map(|d| format!("{:04}", d.get()))
             .unwrap_or_else(|| "0".to_string()),
         global_name: u.global_name.clone().unwrap_or_default(),
+        avatar_url: u.face(),
         bot: u.bot,
     }
 }
@@ -1755,24 +1931,89 @@ fn from_serenity_message_components(msg: &SMessage) -> Message {
 
 pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
     match i {
-        SInteraction::Command(cmd) => Some(Interaction {
-            id: cmd.id.get().to_string(),
-            token: cmd.token.clone(),
-            kind: InteractionType::ApplicationCommand,
-            guild_id: cmd
-                .guild_id
-                .map(|g| g.get().to_string())
-                .unwrap_or_default(),
-            channel_id: cmd.channel_id.get().to_string(),
-            member: cmd.member.as_deref().map(from_serenity_member),
-            user: Some(from_serenity_user(&cmd.user)),
-            message: None,
-            data: InteractionData::ApplicationCommand(ApplicationCommandData {
-                id: cmd.data.id.get().to_string(),
-                name: cmd.data.name.clone(),
-                options: from_serenity_command_options(&cmd.data.options),
-            }),
-        }),
+        SInteraction::Command(cmd) => {
+            let resolved_users = cmd
+                .data
+                .resolved
+                .users
+                .iter()
+                .map(|(uid, u)| {
+                    (
+                        uid.get().to_string(),
+                        ResolvedUser {
+                            id: uid.get().to_string(),
+                            username: u.name.clone(),
+                            global_name: u.global_name.clone().unwrap_or_default(),
+                            avatar_url: u.face(),
+                            bot: u.bot,
+                        },
+                    )
+                })
+                .collect();
+            let resolved_attachments = cmd
+                .data
+                .resolved
+                .attachments
+                .iter()
+                .map(|(aid, a)| {
+                    (
+                        aid.get().to_string(),
+                        AttachmentInfo {
+                            id: aid.get().to_string(),
+                            filename: a.filename.clone(),
+                            url: a.url.clone(),
+                            content_type: a.content_type.clone(),
+                            size: u64::from(a.size),
+                        },
+                    )
+                })
+                .collect();
+            let resolved_messages = cmd
+                .data
+                .resolved
+                .messages
+                .iter()
+                .map(|(mid, m)| {
+                    (
+                        mid.get().to_string(),
+                        ChannelMessageInfo {
+                            id: mid.get().to_string(),
+                            channel_id: m.channel_id.get().to_string(),
+                            author_id: m.author.id.get().to_string(),
+                            author_username: m.author.name.clone(),
+                            author_global_name: m.author.global_name.clone().unwrap_or_default(),
+                            author_avatar_url: m.author.face(),
+                            author_is_bot: m.author.bot,
+                            content: m.content.clone(),
+                            attachment_urls: m.attachments.iter().map(|a| a.url.clone()).collect(),
+                            timestamp: ts_to_chrono(m.timestamp),
+                        },
+                    )
+                })
+                .collect();
+            Some(Interaction {
+                id: cmd.id.get().to_string(),
+                token: cmd.token.clone(),
+                kind: InteractionType::ApplicationCommand,
+                guild_id: cmd
+                    .guild_id
+                    .map(|g| g.get().to_string())
+                    .unwrap_or_default(),
+                channel_id: cmd.channel_id.get().to_string(),
+                member: cmd.member.as_deref().map(from_serenity_member),
+                user: Some(from_serenity_user(&cmd.user)),
+                message: None,
+                data: InteractionData::ApplicationCommand(ApplicationCommandData {
+                    id: cmd.data.id.get().to_string(),
+                    name: cmd.data.name.clone(),
+                    target_id: cmd.data.target_id.map(|t| t.get().to_string()),
+                    options: from_serenity_command_options(&cmd.data.options),
+                    resolved_users,
+                    resolved_attachments,
+                    resolved_messages,
+                }),
+            })
+        }
         SInteraction::Autocomplete(cmd) => Some(Interaction {
             id: cmd.id.get().to_string(),
             token: cmd.token.clone(),
@@ -1789,6 +2030,7 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                 id: cmd.data.id.get().to_string(),
                 name: cmd.data.name.clone(),
                 options: from_serenity_command_options(&cmd.data.options),
+                ..Default::default()
             }),
         }),
         SInteraction::Component(comp) => {

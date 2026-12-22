@@ -39,6 +39,7 @@ fn slash_cmd(name: &str, options: Vec<CommandOption>) -> Interaction {
             id: "cmd-id".to_string(),
             name: name.to_string(),
             options,
+            ..Default::default()
         }),
         ..Default::default()
     }

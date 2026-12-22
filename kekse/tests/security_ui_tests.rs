@@ -189,6 +189,7 @@ fn slash(actor_id: &str, perms: u64, name: &str, options: Vec<CommandOption>) ->
             id: "cmd-1".to_string(),
             name: name.to_string(),
             options,
+            ..Default::default()
         }),
         ..Default::default()
     }

@@ -369,6 +369,7 @@ fn slash(invoker_id: &str, perms: u64, cmd: &str, options: Vec<CommandOption>) -
             id: "cmd".to_string(),
             name: cmd.to_string(),
             options,
+            ..Default::default()
         }),
         ..Default::default()
     }

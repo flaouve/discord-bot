@@ -81,6 +81,7 @@ fn cmd_interaction_with_perm(perm: u64, name: &str, opts: Vec<CommandOption>) ->
             id: "cmd-1".to_string(),
             name: name.to_string(),
             options: opts,
+            ..Default::default()
         }),
     }
 }

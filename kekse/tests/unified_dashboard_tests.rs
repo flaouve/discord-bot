@@ -42,6 +42,7 @@ fn slash_cmd(
             id: "cmd-id".to_string(),
             name: name.to_string(),
             options,
+            ..Default::default()
         }),
     }
 }

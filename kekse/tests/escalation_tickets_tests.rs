@@ -201,6 +201,7 @@ fn slash(
             id: "cmd".to_string(),
             name: cmd.to_string(),
             options,
+            ..Default::default()
         }),
         ..Default::default()
     }

@@ -132,7 +132,17 @@ impl Router {
             return;
         }
 
-        let guild_only = !matches!(def.name.as_str(), "help" | "feedback");
+        let allows_dm = matches!(def.name.as_str(), "help" | "feedback")
+            || def.dm_permission == Some(true)
+            || def.contexts.as_ref().is_some_and(|c| {
+                c.iter().any(|x| {
+                    matches!(
+                        x,
+                        InteractionContextType::BotDm | InteractionContextType::PrivateChannel
+                    )
+                })
+            });
+        let guild_only = !allows_dm;
         if guild_only {
             if def.dm_permission.is_none() {
                 def.dm_permission = Some(false);

@@ -113,11 +113,13 @@ pub fn render_embed_with_color(
         title,
         description: desc,
         color: None,
+        author: None,
         fields,
         footer: None,
         thumbnail: (!entry.thumbnail_url.is_empty()).then(|| EmbedThumbnail {
             url: entry.thumbnail_url.clone(),
         }),
+        image: None,
         timestamp: Some(ts.to_rfc3339_opts(SecondsFormat::Secs, true)),
     };
 

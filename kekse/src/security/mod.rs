@@ -1401,6 +1401,7 @@ fn build_bypass_command_def(
                 ..Default::default()
             },
         ],
+        ..Default::default()
     }
 }
 
@@ -1769,6 +1770,7 @@ fn build_security_command_def(
                 ..Default::default()
             },
         ],
+        ..Default::default()
     }
 }
 

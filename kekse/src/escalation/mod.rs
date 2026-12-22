@@ -1075,6 +1075,7 @@ fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<Escalat
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MANAGE_GUILD,
             move |client, interaction| {
@@ -1121,6 +1122,7 @@ fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<Escalat
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client, interaction| {

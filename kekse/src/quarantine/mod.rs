@@ -1509,6 +1509,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client, interaction| {
@@ -1547,6 +1548,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client, interaction| {
@@ -1593,6 +1595,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client, interaction| {
@@ -1631,6 +1634,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client, interaction| {

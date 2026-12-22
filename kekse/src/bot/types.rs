@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +37,8 @@ pub enum CommandOptionType {
     Boolean = 5,
     User = 6,
     Channel = 7,
+    Number = 10,
+    Attachment = 11,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -57,6 +61,24 @@ pub enum ChannelType {
 #[repr(u8)]
 pub enum InteractionContextType {
     Guild = 0,
+    BotDm = 1,
+    PrivateChannel = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum InstallationContextType {
+    Guild = 0,
+    User = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum CommandKind {
+    #[default]
+    ChatInput = 1,
+    User = 2,
+    Message = 3,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,9 +105,11 @@ pub struct CommandOptionDef {
 pub struct CommandDef {
     pub name: String,
     pub description: String,
+    pub kind: CommandKind,
     pub default_member_permissions: Option<u64>,
     pub dm_permission: Option<bool>,
     pub contexts: Option<Vec<InteractionContextType>>,
+    pub integration_types: Option<Vec<InstallationContextType>>,
     pub options: Vec<CommandOptionDef>,
 }
 
@@ -95,6 +119,16 @@ pub struct User {
     pub username: String,
     pub discriminator: String,
     pub global_name: String,
+    pub avatar_url: String,
+    pub bot: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedUser {
+    pub id: String,
+    pub username: String,
+    pub global_name: String,
+    pub avatar_url: String,
     pub bot: bool,
 }
 
@@ -132,13 +166,26 @@ pub struct EmbedThumbnail {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmbedImage {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmbedAuthor {
+    pub name: String,
+    pub icon_url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Embed {
     pub title: String,
     pub description: String,
     pub color: Option<u32>,
+    pub author: Option<EmbedAuthor>,
     pub fields: Vec<EmbedField>,
     pub footer: Option<EmbedFooter>,
     pub thumbnail: Option<EmbedThumbnail>,
+    pub image: Option<EmbedImage>,
     pub timestamp: Option<String>,
 }
 
@@ -263,7 +310,11 @@ pub struct CommandOption {
 pub struct ApplicationCommandData {
     pub id: String,
     pub name: String,
+    pub target_id: Option<String>,
     pub options: Vec<CommandOption>,
+    pub resolved_users: HashMap<String, ResolvedUser>,
+    pub resolved_attachments: HashMap<String, AttachmentInfo>,
+    pub resolved_messages: HashMap<String, ChannelMessageInfo>,
 }
 
 impl ApplicationCommandData {
@@ -306,6 +357,23 @@ impl ApplicationCommandData {
         }
     }
 
+    pub fn get_attachment_id(&self, name: &str) -> Option<&str> {
+        self.get_string(name)
+    }
+
+    pub fn get_resolved_attachment(&self, id: &str) -> Option<&AttachmentInfo> {
+        self.resolved_attachments.get(id)
+    }
+
+    pub fn get_resolved_user(&self, id: &str) -> Option<&ResolvedUser> {
+        self.resolved_users.get(id)
+    }
+
+    pub fn get_target_message(&self) -> Option<&ChannelMessageInfo> {
+        let tid = self.target_id.as_deref()?;
+        self.resolved_messages.get(tid)
+    }
+
     pub fn subcommand(&self) -> Option<(&str, &[CommandOption])> {
         for opt in &self.options {
             if let CommandOptionValue::SubCommand(sub_opts) = &opt.value {
@@ -313,6 +381,34 @@ impl ApplicationCommandData {
             }
         }
         None
+    }
+
+    pub fn get_sub_string<'a>(sub_opts: &'a [CommandOption], name: &str) -> Option<&'a str> {
+        match &sub_opts.iter().find(|o| o.name == name)?.value {
+            CommandOptionValue::String(v) => Some(v.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn get_sub_int(sub_opts: &[CommandOption], name: &str) -> Option<i64> {
+        match &sub_opts.iter().find(|o| o.name == name)?.value {
+            CommandOptionValue::Integer(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    pub fn get_sub_user_id<'a>(sub_opts: &'a [CommandOption], name: &str) -> Option<&'a str> {
+        match &sub_opts.iter().find(|o| o.name == name)?.value {
+            CommandOptionValue::User(v) => Some(v.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn get_sub_bool(sub_opts: &[CommandOption], name: &str) -> Option<bool> {
+        match &sub_opts.iter().find(|o| o.name == name)?.value {
+            CommandOptionValue::Boolean(v) => Some(*v),
+            _ => None,
+        }
     }
 }
 
@@ -415,6 +511,7 @@ pub struct InteractionResponseData {
     pub content: String,
     pub embeds: Vec<Embed>,
     pub components: Vec<ActionRow>,
+    pub files: Vec<(String, Vec<u8>)>,
     pub flags: u64,
     pub custom_id: String,
     pub title: String,

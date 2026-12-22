@@ -164,6 +164,7 @@ fn new_slash_interaction(
             id: "cmd-1".to_string(),
             name: cmd_name.to_string(),
             options,
+            ..Default::default()
         }),
     }
 }

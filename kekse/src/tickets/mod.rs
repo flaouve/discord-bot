@@ -2142,6 +2142,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             0,
             move |client, interaction| {
@@ -2740,6 +2741,7 @@ mod tests {
                         name: sub.to_string(),
                         value: CommandOptionValue::SubCommand(opts),
                     }],
+                    ..Default::default()
                 }),
                 ..Default::default()
             }

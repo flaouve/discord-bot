@@ -9,7 +9,8 @@ use kekse_bot::bot::client::{DiscordClient, DiscordError};
 use kekse_bot::bot::types::{
     snowflake_created_at, AuditLogEntryInfo, ChannelInfo, ChannelMessageInfo, CreateChannelSpec,
     Embed, GuildMemberProfile, GuildRoleDetails, GuildRoleSpec, Interaction, InteractionResponse,
-    MessageSend, PermissionOverwriteData, Permissions, RoleInfo, RolePositionUpdate, WebhookInfo,
+    InteractionResponseData, MessageSend, PermissionOverwriteData, Permissions, RoleInfo,
+    RolePositionUpdate, WebhookInfo,
 };
 use kekse_bot::snapshot::DiscordTemplateData;
 use kekse_bot::store::SqliteDb;
@@ -37,6 +38,33 @@ pub struct RecordedFollowup {
     pub interaction: Interaction,
     pub ephemeral: bool,
     pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedComplexEdit {
+    pub interaction: Interaction,
+    pub data: InteractionResponseData,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedComplexFollowup {
+    pub interaction: Interaction,
+    pub data: InteractionResponseData,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedEditedMessage {
+    pub channel_id: String,
+    pub message_id: String,
+    pub data: MessageSend,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedThread {
+    pub channel_id: String,
+    pub message_id: String,
+    pub name: String,
+    pub thread_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +192,7 @@ pub struct FakeClientState {
     pub channel_guilds: HashMap<String, Result<String, DiscordError>>,
     pub user_channel_permissions: HashMap<(String, String), Result<u64, DiscordError>>,
     pub user_created_at: HashMap<String, DateTime<Utc>>,
+    pub user_avatars: HashMap<String, String>,
 
     pub channels: HashMap<String, Vec<ChannelInfo>>,
     pub guild_roles: HashMap<String, Vec<GuildRoleDetails>>,
@@ -192,8 +221,12 @@ pub struct FakeClientState {
 
     pub responses: Vec<RecordedResponse>,
     pub edits: Vec<RecordedEdit>,
+    pub complex_edits: Vec<RecordedComplexEdit>,
     pub followups: Vec<RecordedFollowup>,
+    pub complex_followups: Vec<RecordedComplexFollowup>,
     pub messages: Vec<RecordedMessage>,
+    pub edited_messages: Vec<RecordedEditedMessage>,
+    pub created_threads: Vec<RecordedThread>,
     pub embeds: Vec<RecordedEmbed>,
     pub user_dms: Vec<RecordedUserDm>,
     pub complex_messages: Vec<RecordedComplexMessage>,
@@ -250,8 +283,24 @@ impl FakeClient {
         self.state.lock().unwrap().edits.clone()
     }
 
+    pub fn complex_edits(&self) -> Vec<RecordedComplexEdit> {
+        self.state.lock().unwrap().complex_edits.clone()
+    }
+
     pub fn followups(&self) -> Vec<RecordedFollowup> {
         self.state.lock().unwrap().followups.clone()
+    }
+
+    pub fn complex_followups(&self) -> Vec<RecordedComplexFollowup> {
+        self.state.lock().unwrap().complex_followups.clone()
+    }
+
+    pub fn edited_messages(&self) -> Vec<RecordedEditedMessage> {
+        self.state.lock().unwrap().edited_messages.clone()
+    }
+
+    pub fn created_threads(&self) -> Vec<RecordedThread> {
+        self.state.lock().unwrap().created_threads.clone()
     }
 
     pub fn messages(&self) -> Vec<RecordedMessage> {
@@ -425,6 +474,19 @@ impl DiscordClient for FakeClient {
         Ok(())
     }
 
+    async fn interaction_response_edit_complex(
+        &self,
+        interaction: &Interaction,
+        data: InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.complex_edits.push(RecordedComplexEdit {
+            interaction: interaction.clone(),
+            data,
+        });
+        Ok(())
+    }
+
     async fn followup_message_create(
         &self,
         interaction: &Interaction,
@@ -438,6 +500,74 @@ impl DiscordClient for FakeClient {
             content: content.to_string(),
         });
         Ok(())
+    }
+
+    async fn followup_message_create_complex(
+        &self,
+        interaction: &Interaction,
+        data: InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.complex_followups.push(RecordedComplexFollowup {
+            interaction: interaction.clone(),
+            data,
+        });
+        Ok(())
+    }
+
+    async fn channel_message_send_returning_id(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+    ) -> Result<String, DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        pop_send_result(&mut st, channel_id)?;
+        let id = st.alloc_id();
+        st.complex_messages.push(RecordedComplexMessage {
+            channel_id: channel_id.to_string(),
+            data,
+        });
+        Ok(id)
+    }
+
+    async fn channel_message_edit(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        data: MessageSend,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.edited_messages.push(RecordedEditedMessage {
+            channel_id: channel_id.to_string(),
+            message_id: message_id.to_string(),
+            data,
+        });
+        Ok(())
+    }
+
+    async fn thread_create_from_message(
+        &self,
+        channel_id: &str,
+        message_id: &str,
+        name: &str,
+    ) -> Result<String, DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        let thread_id = st.alloc_id();
+        st.created_threads.push(RecordedThread {
+            channel_id: channel_id.to_string(),
+            message_id: message_id.to_string(),
+            name: name.to_string(),
+            thread_id: thread_id.clone(),
+        });
+        Ok(thread_id)
+    }
+
+    async fn user_avatar_url(&self, user_id: &str) -> Result<String, DiscordError> {
+        let st = self.state.lock().unwrap();
+        if let Some(url) = st.user_avatars.get(user_id) {
+            return Ok(url.clone());
+        }
+        Ok(format!("https://cdn.discordapp.com/embed/avatars/0.png?u={user_id}"))
     }
 
     async fn channel_message_send(

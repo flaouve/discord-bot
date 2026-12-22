@@ -66,6 +66,7 @@ fn slash(user_id: &str, perms: u64, name: &str, options: Vec<CommandOption>) -> 
             id: String::new(),
             name: name.to_string(),
             options,
+            ..Default::default()
         }),
         ..Default::default()
     }

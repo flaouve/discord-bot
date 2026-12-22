@@ -205,6 +205,62 @@ pub trait DiscordClient: Send + Sync {
         content: &str,
     ) -> Result<(), DiscordError>;
 
+    async fn interaction_response_edit_complex(
+        &self,
+        interaction: &Interaction,
+        data: super::types::InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        self.interaction_response_edit(interaction, &data.content)
+            .await
+    }
+
+    async fn followup_message_create_complex(
+        &self,
+        interaction: &Interaction,
+        data: super::types::InteractionResponseData,
+    ) -> Result<(), DiscordError> {
+        let ephemeral = (data.flags & super::types::EPHEMERAL_FLAG) != 0;
+        self.followup_message_create(interaction, ephemeral, &data.content)
+            .await
+    }
+
+    async fn channel_message_send_returning_id(
+        &self,
+        channel_id: &str,
+        data: MessageSend,
+    ) -> Result<String, DiscordError> {
+        self.channel_message_send_complex(channel_id, data).await?;
+        Ok(String::new())
+    }
+
+    async fn channel_message_edit(
+        &self,
+        _channel_id: &str,
+        _message_id: &str,
+        _data: MessageSend,
+    ) -> Result<(), DiscordError> {
+        Err(DiscordError::Api(
+            "channel_message_edit not implemented".to_string(),
+        ))
+    }
+
+    async fn thread_create_from_message(
+        &self,
+        _channel_id: &str,
+        _message_id: &str,
+        _name: &str,
+    ) -> Result<String, DiscordError> {
+        Err(DiscordError::Api(
+            "thread_create_from_message not implemented".to_string(),
+        ))
+    }
+
+    async fn user_avatar_url(&self, _user_id: &str) -> Result<String, DiscordError> {
+        Err(DiscordError::Api(
+            "user_avatar_url not implemented".to_string(),
+        ))
+    }
+
     async fn channel_message_send(
         &self,
         channel_id: &str,

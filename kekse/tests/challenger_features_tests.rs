@@ -1821,6 +1821,7 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
         }),
         thumbnail: Some(EmbedThumbnail { url: String::new() }),
         timestamp: Some("not-a-timestamp".to_string()),
+        ..Default::default()
     });
     let _ = to_serenity_action_row(ActionRow {
         components: vec![Component::Button {
@@ -1892,6 +1893,7 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
             }],
             ..Default::default()
         }],
+        ..Default::default()
     });
     let su = from_serenity_user(&member.user);
     assert_eq!(su.id, "200");

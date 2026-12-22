@@ -120,6 +120,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::BAN_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -181,6 +182,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::BAN_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -244,6 +246,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::KICK_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -316,6 +319,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -375,6 +379,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -438,6 +443,7 @@ pub fn register_with_config(
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
@@ -486,6 +492,7 @@ pub fn register_with_config(
                     required: true,
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             Permissions::MODERATE_MEMBERS,
             move |client: Arc<dyn DiscordClient>, interaction: Interaction| {

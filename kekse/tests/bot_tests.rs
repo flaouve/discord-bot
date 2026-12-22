@@ -7,11 +7,16 @@ use common::FakeClient;
 use kekse_bot::bot::client::DiscordClient;
 use kekse_bot::bot::embed::{parse_hex_color, truncate_runes, DEFAULT_EMBED_COLOR};
 use kekse_bot::bot::router::{has_permission, Router};
-use kekse_bot::bot::serenity_adapter::SerenityAdapter;
+use kekse_bot::bot::serenity_adapter::{
+    to_serenity_command, to_serenity_embed, SerenityAdapter,
+};
 use kekse_bot::bot::types::{
-    ApplicationCommandData, CommandDef, GuildMemberAdd, Interaction, InteractionData,
-    InteractionResponseType, InteractionType, Member, MessageComponentData, ModalSubmitData,
-    Permissions, User, EPHEMERAL_FLAG,
+    ApplicationCommandData, AttachmentInfo, ChannelMessageInfo, CommandDef, CommandKind,
+    CommandOption, CommandOptionValue, Embed, EmbedAuthor, EmbedImage, GuildMemberAdd,
+    InstallationContextType, Interaction, InteractionContextType, InteractionData,
+    InteractionResponseData, InteractionResponseType, InteractionType, Member,
+    MessageComponentData, MessageSend, ModalSubmitData, Permissions, ResolvedUser, User,
+    EPHEMERAL_FLAG,
 };
 use serenity::all::{
     Channel, ChannelId, ChannelType as SerenityChannelType, Guild, GuildChannel, GuildCreateEvent,
@@ -41,6 +46,7 @@ fn new_command_interaction(name: &str, perms: u64) -> Interaction {
             id: "cmd-1".to_string(),
             name: name.to_string(),
             options: Vec::new(),
+            ..Default::default()
         }),
     }
 }
@@ -379,6 +385,7 @@ async fn router_dispatches_autocomplete() {
             id: "cmd-ac-1".to_string(),
             name: name.to_string(),
             options: Vec::new(),
+            ..Default::default()
         }),
     };
 
@@ -581,4 +588,248 @@ async fn router_enforces_guild_only_and_panic_recovery_and_embed_helpers() {
     // Strict hex check and UTF-8 rune-safe truncation.
     assert!(parse_hex_color("+12345", DEFAULT_EMBED_COLOR).is_err());
     assert_eq!(truncate_runes("şğıöçü", 5), "şğ...");
+}
+
+#[tokio::test]
+async fn bot_core_multi_context_embed_media_context_menu_and_fake_client() {
+    // 1. Embed image + author serialization
+    let embed = Embed {
+        title: "Fun Card".to_string(),
+        author: Some(EmbedAuthor {
+            name: "Kekse".to_string(),
+            icon_url: "https://cdn.discordapp.com/embed/avatars/0.png".to_string(),
+        }),
+        image: Some(EmbedImage {
+            url: "attachment://card.png".to_string(),
+        }),
+        ..Default::default()
+    };
+    let embed_json = serde_json::to_value(to_serenity_embed(embed)).expect("serialize embed");
+    assert_eq!(embed_json["image"]["url"], "attachment://card.png");
+    assert_eq!(embed_json["author"]["name"], "Kekse");
+    assert_eq!(
+        embed_json["author"]["icon_url"],
+        "https://cdn.discordapp.com/embed/avatars/0.png"
+    );
+
+    // 2. Message context menu omits description and includes contexts + integration_types
+    let ctx_cmd = CommandDef {
+        name: "Quote Message".to_string(),
+        description: "must be omitted".to_string(),
+        kind: CommandKind::Message,
+        contexts: Some(vec![
+            InteractionContextType::Guild,
+            InteractionContextType::BotDm,
+            InteractionContextType::PrivateChannel,
+        ]),
+        integration_types: Some(vec![
+            InstallationContextType::Guild,
+            InstallationContextType::User,
+        ]),
+        ..Default::default()
+    };
+    let cmd_json = serde_json::to_value(to_serenity_command(&ctx_cmd)).expect("serialize cmd");
+    assert_eq!(cmd_json["type"], 3);
+    assert!(
+        cmd_json.get("description").is_none(),
+        "Message context menu must not serialize description, got {cmd_json}"
+    );
+    assert_eq!(cmd_json["contexts"], serde_json::json!([0, 1, 2]));
+    assert_eq!(cmd_json["integration_types"], serde_json::json!([0, 1]));
+
+    // 3. Router permits BotDm / PrivateChannel commands and guild_only=false components/modals
+    let router = Router::new();
+    let client = Arc::new(FakeClient::new("bot-1"));
+    let hit_cmd = Arc::new(AtomicUsize::new(0));
+    let hit_comp = Arc::new(AtomicUsize::new(0));
+    let hit_modal = Arc::new(AtomicUsize::new(0));
+
+    let hc = hit_cmd.clone();
+    router.register_command(
+        CommandDef {
+            name: "coin".to_string(),
+            description: "Flip a coin".to_string(),
+            contexts: Some(vec![
+                InteractionContextType::Guild,
+                InteractionContextType::BotDm,
+                InteractionContextType::PrivateChannel,
+            ]),
+            integration_types: Some(vec![
+                InstallationContextType::Guild,
+                InstallationContextType::User,
+            ]),
+            ..Default::default()
+        },
+        0,
+        move |_, _| {
+            let hc = hc.clone();
+            Box::pin(async move {
+                hc.fetch_add(1, Ordering::SeqCst);
+            })
+        },
+    );
+    let hcomp = hit_comp.clone();
+    router.register_component_with_perm("fun_coin:", 0, false, move |_, _| {
+        let hcomp = hcomp.clone();
+        Box::pin(async move {
+            hcomp.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let hm = hit_modal.clone();
+    router.register_modal_with_perm("fun_guess_modal:", 0, false, move |_, _| {
+        let hm = hm.clone();
+        Box::pin(async move {
+            hm.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+
+    let group_dm_cmd = Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: String::new(),
+        member: None,
+        user: Some(User {
+            id: "u-dm".to_string(),
+            avatar_url: "https://cdn.discordapp.com/embed/avatars/1.png".to_string(),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "coin".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    router
+        .handle_interaction(client.clone(), group_dm_cmd.clone())
+        .await;
+    router
+        .handle_interaction(
+            client.clone(),
+            Interaction {
+                kind: InteractionType::MessageComponent,
+                guild_id: String::new(),
+                member: None,
+                data: InteractionData::MessageComponent(MessageComponentData {
+                    custom_id: "fun_coin:flip".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    router
+        .handle_interaction(
+            client.clone(),
+            Interaction {
+                kind: InteractionType::ModalSubmit,
+                guild_id: String::new(),
+                member: None,
+                data: InteractionData::ModalSubmit(ModalSubmitData {
+                    custom_id: "fun_guess_modal:1".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(hit_cmd.load(Ordering::SeqCst), 1);
+    assert_eq!(hit_comp.load(Ordering::SeqCst), 1);
+    assert_eq!(hit_modal.load(Ordering::SeqCst), 1);
+
+    // 4. ApplicationCommandData resolved maps + subcommand helpers
+    let mut cmd_data = ApplicationCommandData {
+        target_id: Some("msg-1".to_string()),
+        options: vec![CommandOption {
+            name: "hug".to_string(),
+            value: CommandOptionValue::SubCommand(vec![
+                CommandOption {
+                    name: "user".to_string(),
+                    value: CommandOptionValue::User("u-2".to_string()),
+                },
+                CommandOption {
+                    name: "note".to_string(),
+                    value: CommandOptionValue::String("tight".to_string()),
+                },
+                CommandOption {
+                    name: "count".to_string(),
+                    value: CommandOptionValue::Integer(3),
+                },
+                CommandOption {
+                    name: "public".to_string(),
+                    value: CommandOptionValue::Boolean(true),
+                },
+            ]),
+        }],
+        ..Default::default()
+    };
+    cmd_data.resolved_users.insert(
+        "u-2".to_string(),
+        ResolvedUser {
+            id: "u-2".to_string(),
+            username: "bob".to_string(),
+            ..Default::default()
+        },
+    );
+    cmd_data.resolved_attachments.insert(
+        "att-1".to_string(),
+        AttachmentInfo {
+            id: "att-1".to_string(),
+            filename: "pic.png".to_string(),
+            url: "https://cdn.discordapp.com/pic.png".to_string(),
+            ..Default::default()
+        },
+    );
+    cmd_data.resolved_messages.insert(
+        "msg-1".to_string(),
+        ChannelMessageInfo {
+            id: "msg-1".to_string(),
+            content: "hello quote".to_string(),
+            ..Default::default()
+        },
+    );
+    let (sub, opts) = cmd_data.subcommand().expect("subcommand");
+    assert_eq!(sub, "hug");
+    assert_eq!(ApplicationCommandData::get_sub_user_id(opts, "user"), Some("u-2"));
+    assert_eq!(ApplicationCommandData::get_sub_string(opts, "note"), Some("tight"));
+    assert_eq!(ApplicationCommandData::get_sub_int(opts, "count"), Some(3));
+    assert_eq!(ApplicationCommandData::get_sub_bool(opts, "public"), Some(true));
+    assert_eq!(cmd_data.get_resolved_user("u-2").unwrap().username, "bob");
+    assert_eq!(cmd_data.get_resolved_attachment("att-1").unwrap().filename, "pic.png");
+    assert_eq!(cmd_data.get_target_message().unwrap().content, "hello quote");
+
+    // 5. FakeClient records complex edits, followups, message edits, and threads
+    client
+        .interaction_response_edit_complex(
+            &group_dm_cmd,
+            InteractionResponseData {
+                content: "edited".to_string(),
+                files: vec![("card.png".to_string(), vec![1, 2, 3])],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    client
+        .followup_message_create_complex(
+            &group_dm_cmd,
+            InteractionResponseData {
+                content: "followup".to_string(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mid = client
+        .channel_message_send_returning_id("ch-1", MessageSend::default())
+        .await
+        .unwrap();
+    assert!(!mid.is_empty());
+    let tid = client
+        .thread_create_from_message("ch-1", &mid, "Replies")
+        .await
+        .unwrap();
+    assert!(!tid.is_empty());
+    assert_eq!(client.complex_edits().len(), 1);
+    assert_eq!(client.complex_edits()[0].data.files[0].0, "card.png");
+    assert_eq!(client.complex_followups().len(), 1);
+    assert_eq!(client.created_threads().len(), 1);
 }

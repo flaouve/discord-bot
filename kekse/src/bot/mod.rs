@@ -37,15 +37,16 @@ pub use serenity_adapter::{
 pub use types::{
     snowflake_created_at, ActionRow, ApplicationCommandData, AttachmentInfo, AuditLogEntryInfo,
     AutocompleteChoice, ButtonStyle, ChannelCreateEvent, ChannelDeleteEvent, ChannelInfo,
-    ChannelMessageInfo, ChannelType, CommandChoice, CommandDef, CommandOption, CommandOptionDef,
-    CommandOptionType, CommandOptionValue, Component, CreateChannelSpec, Embed, EmbedField,
-    EmbedFooter, EmbedThumbnail, GuildBanAddEvent, GuildMemberAdd, GuildMemberProfile,
-    GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent, GuildRoleDetails,
-    GuildRoleSpec, Interaction, InteractionContextType, InteractionData, InteractionResponse,
-    InteractionResponseData, InteractionResponseType, InteractionType, Member, Message,
-    MessageComponentData, MessageSend, ModalInputValue, ModalSubmitData, PermissionOverwriteData,
-    Permissions, RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, SelectOption,
-    TextInputStyle, User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
+    ChannelMessageInfo, ChannelType, CommandChoice, CommandDef, CommandKind, CommandOption,
+    CommandOptionDef, CommandOptionType, CommandOptionValue, Component, CreateChannelSpec, Embed,
+    EmbedAuthor, EmbedField, EmbedFooter, EmbedImage, EmbedThumbnail, GuildBanAddEvent,
+    GuildMemberAdd, GuildMemberProfile, GuildMemberRemoveEvent, GuildMessageEvent,
+    GuildMessageUpdateEvent, GuildRoleDetails, GuildRoleSpec, InstallationContextType, Interaction,
+    InteractionContextType, InteractionData, InteractionResponse, InteractionResponseData,
+    InteractionResponseType, InteractionType, Member, Message, MessageComponentData, MessageSend,
+    ModalInputValue, ModalSubmitData, PermissionOverwriteData, Permissions, ResolvedUser,
+    RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, SelectOption, TextInputStyle,
+    User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 #[async_trait]
