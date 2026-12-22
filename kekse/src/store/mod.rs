@@ -1,4 +1,5 @@
 pub mod feedback_repo;
+pub mod fun_repo;
 pub mod guild_repo;
 pub mod log_repo;
 pub mod log_types;
@@ -10,6 +11,10 @@ pub mod timed_ban_repo;
 pub mod warning_repo;
 
 pub use feedback_repo::{FeedbackRecord, FeedbackRepo, FeedbackTarget, NewFeedback};
+pub use fun_repo::{
+    ConfessionRecord, ConfessionSettings, FamilyInfo, FunRepo, GameOutcome, GameStats,
+    MarriageProposal, MarriageRecord, RouletteUpdate, UserInteractionSummary,
+};
 pub use guild_repo::{GuildRepo, GuildSettings};
 pub use log_repo::{CategoryConfig, EventConfig, LogRepo, LogSettings};
 pub use log_types::{
@@ -441,6 +446,73 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     );"#,
     "CREATE INDEX IF NOT EXISTS idx_feedback_target_guild ON feedback (target, guild_id, id DESC);",
+    r#"CREATE TABLE IF NOT EXISTS interaction_counters (
+        actor_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (actor_id, target_id, action)
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_interaction_counters_actor ON interaction_counters(actor_id);",
+    "CREATE INDEX IF NOT EXISTS idx_interaction_counters_target ON interaction_counters(target_id);",
+    r#"CREATE TABLE IF NOT EXISTS marriages (
+        user_a TEXT NOT NULL,
+        user_b TEXT NOT NULL,
+        married_at_ms INTEGER NOT NULL,
+        ring TEXT NOT NULL DEFAULT 'Gold Ring',
+        PRIMARY KEY (user_a, user_b)
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_marriages_user_a ON marriages(user_a);",
+    "CREATE INDEX IF NOT EXISTS idx_marriages_user_b ON marriages(user_b);",
+    r#"CREATE TABLE IF NOT EXISTS marriage_proposals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        proposer_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        ring TEXT NOT NULL DEFAULT 'Gold Ring',
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS adoptions (
+        parent_id TEXT NOT NULL,
+        child_id TEXT NOT NULL,
+        adopted_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (parent_id, child_id)
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_adoptions_child ON adoptions(child_id);",
+    r#"CREATE TABLE IF NOT EXISTS confession_settings (
+        guild_id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL DEFAULT '',
+        approval_channel_id TEXT NOT NULL DEFAULT '',
+        require_approval INTEGER NOT NULL DEFAULT 0,
+        allow_replies INTEGER NOT NULL DEFAULT 1,
+        next_number INTEGER NOT NULL DEFAULT 1
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS confessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        confession_number INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        content TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        message_id TEXT NOT NULL DEFAULT '',
+        thread_id TEXT NOT NULL DEFAULT '',
+        reviewer_id TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_confessions_guild_number ON confessions(guild_id, confession_number);",
+    r#"CREATE TABLE IF NOT EXISTS fun_game_stats (
+        user_id TEXT NOT NULL,
+        game TEXT NOT NULL,
+        wins INTEGER NOT NULL DEFAULT 0,
+        losses INTEGER NOT NULL DEFAULT 0,
+        draws INTEGER NOT NULL DEFAULT 0,
+        points INTEGER NOT NULL DEFAULT 0,
+        streak INTEGER NOT NULL DEFAULT 0,
+        best_streak INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (user_id, game)
+    );"#,
 ];
 
 fn ensure_column(
