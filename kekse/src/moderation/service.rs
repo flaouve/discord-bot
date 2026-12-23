@@ -20,6 +20,8 @@ use super::duration::{format_duration, parse_duration};
 
 const DEFAULT_REASON: &str = "No reason provided";
 const DEFAULT_BAN_EXPIRY_INTERVAL: StdDuration = StdDuration::from_secs(15);
+pub const DEFAULT_CLEAR_COUNT: i64 = 10;
+pub const MAX_CLEAR_COUNT: i64 = 100;
 
 const ERR_INVALID_DURATION: &str =
     "duration must be positive and at most 28 days (e.g. 10m, 2h, 4d)";
@@ -750,6 +752,140 @@ impl ModerationService {
             ));
         }
         Ok(truncate_runes(out.trim(), 2000))
+    }
+
+    pub async fn clear_messages(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        guild_id: &str,
+        channel_id: &str,
+        mod_id: &str,
+        count: Option<i64>,
+    ) -> Result<Embed, ModerationError> {
+        if channel_id.trim().is_empty() {
+            return Err(ModerationError("channel context is required".to_string()));
+        }
+
+        let amount = count.unwrap_or(DEFAULT_CLEAR_COUNT);
+        if !(1..=MAX_CLEAR_COUNT).contains(&amount) {
+            return Err(ModerationError(format!(
+                "number must be between 1 and {MAX_CLEAR_COUNT}"
+            )));
+        }
+
+        let bot_id = client.bot_user_id();
+        if !guild_id.is_empty() && !bot_id.is_empty() {
+            match client.user_channel_permissions(&bot_id, channel_id).await {
+                Ok(bot_perms) => {
+                    if (bot_perms & Permissions::MANAGE_MESSAGES) != Permissions::MANAGE_MESSAGES
+                        && (bot_perms & Permissions::ADMINISTRATOR) != Permissions::ADMINISTRATOR
+                    {
+                        return Err(ModerationError(
+                            "bot lacks the Manage Messages permission in this channel".to_string(),
+                        ));
+                    }
+                }
+                Err(DiscordError::NilSession) => {}
+                Err(err) => {
+                    return Err(ModerationError(format!(
+                        "failed to verify bot permissions: {err}"
+                    )));
+                }
+            }
+        }
+
+        let (embed_color, embed_footer) = if let Some(guilds) = &self.guilds {
+            if !guild_id.is_empty() {
+                match guilds.get(guild_id).await {
+                    Ok(s) => (s.embed_color, s.embed_footer),
+                    Err(_) => (String::new(), String::new()),
+                }
+            } else {
+                (String::new(), String::new())
+            }
+        } else {
+            (String::new(), String::new())
+        };
+
+        let messages = client
+            .channel_messages_list(channel_id, amount as u16)
+            .await
+            .map_err(|err| ModerationError(format!("failed to fetch messages: {err}")))?;
+
+        let ids: Vec<String> = messages.into_iter().map(|m| m.id).collect();
+        if ids.is_empty() {
+            let mut embed = Embed {
+                title: "Messages Cleared".to_string(),
+                description: format!("No messages were found to delete in <#{channel_id}>."),
+                timestamp: Some(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)),
+                ..Default::default()
+            };
+            apply_guild_theme(
+                &mut embed,
+                &embed_color,
+                &embed_footer,
+                self.default_embed_color,
+            );
+            enforce_modlog_embed_bounds(&mut embed);
+            return Ok(embed);
+        }
+
+        let deleted = ids.len();
+        client
+            .messages_bulk_delete(channel_id, &ids)
+            .await
+            .map_err(|err| ModerationError(format!("failed to delete messages: {err}")))?;
+
+        let mut fields = vec![
+            EmbedField {
+                name: "Channel".to_string(),
+                value: format!("<#{channel_id}>"),
+                inline: true,
+            },
+            EmbedField {
+                name: "Deleted".to_string(),
+                value: deleted.to_string(),
+                inline: true,
+            },
+        ];
+        if !mod_id.trim().is_empty() {
+            fields.push(EmbedField {
+                name: "Moderator".to_string(),
+                value: format!("<@{mod_id}>"),
+                inline: true,
+            });
+        }
+
+        let mut embed = Embed {
+            title: "Messages Cleared".to_string(),
+            description: format!("Deleted **{deleted}** message(s) in <#{channel_id}>."),
+            fields,
+            timestamp: Some(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)),
+            ..Default::default()
+        };
+        apply_guild_theme(
+            &mut embed,
+            &embed_color,
+            &embed_footer,
+            self.default_embed_color,
+        );
+        enforce_modlog_embed_bounds(&mut embed);
+
+        self.emit_audit(
+            &client,
+            ModAuditEntry {
+                guild_id: guild_id.to_string(),
+                event_type: LogEventType::MessageBulkDelete.as_str().to_string(),
+                action: "Clear".to_string(),
+                target_id: String::new(),
+                moderator_id: mod_id.to_string(),
+                reason: format!("Cleared {deleted} message(s) in <#{channel_id}>"),
+                details: format!("{deleted} messages"),
+            },
+        )
+        .await;
+
+        Ok(embed)
     }
 
     pub async fn set_modlog(

@@ -1196,3 +1196,195 @@ async fn moderation_hierarchy_owner_and_delete_days_validation() {
         .expect_err("expected delete_days validation error for -1");
     assert!(err.to_string().contains("delete_days"), "got: {err}");
 }
+
+fn seed_channel_messages(client: &FakeClient, channel_id: &str, count: usize) {
+    let mut st = client.state.lock().unwrap();
+    let msgs = (1..=count)
+        .map(|i| kekse_bot::bot::ChannelMessageInfo {
+            id: format!("msg-{i}"),
+            channel_id: channel_id.to_string(),
+            author_id: "user-1".to_string(),
+            content: format!("hello {i}"),
+            timestamp: Utc::now(),
+            ..Default::default()
+        })
+        .collect();
+    st.channel_messages.insert(channel_id.to_string(), msgs);
+}
+
+fn make_clear_interaction(perms: u64, number: Option<i64>) -> Interaction {
+    let mut options = Vec::new();
+    if let Some(n) = number {
+        options.push(CommandOption {
+            name: "number".to_string(),
+            value: CommandOptionValue::Integer(n),
+        });
+    }
+    Interaction {
+        id: "int-clear".to_string(),
+        token: "tok-clear".to_string(),
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "guild-1".to_string(),
+        channel_id: "chan-1".to_string(),
+        member: Some(Member {
+            guild_id: "guild-1".to_string(),
+            user: Some(User {
+                id: "mod-1".to_string(),
+                username: "mod".to_string(),
+                ..Default::default()
+            }),
+            permissions: perms,
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "clear".to_string(),
+            options,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn clear_requires_manage_messages_permission() {
+    let (router, _, _, client) = setup_test_env().await;
+    seed_channel_messages(&client, "chan-1", 15);
+
+    router
+        .handle_interaction(client.clone(), make_clear_interaction(0, Some(5)))
+        .await;
+
+    assert!(client.bulk_deleted_messages().is_empty());
+    let responses = client.state.lock().unwrap().responses.clone();
+    assert_eq!(responses.len(), 1);
+    assert_eq!(
+        responses[0].resp.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
+    let data = responses[0].resp.data.as_ref().unwrap();
+    assert_eq!(data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(data.content.contains("permission"));
+}
+
+#[tokio::test]
+async fn clear_defaults_to_10_and_replies_with_themed_embed() {
+    let (router, guilds, _, client) = setup_test_env().await;
+    guilds
+        .upsert(GuildSettings {
+            guild_id: "guild-1".to_string(),
+            embed_color: "#123456".to_string(),
+            embed_footer: "Kekse Mod".to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect("seed guild settings");
+    seed_channel_messages(&client, "chan-1", 20);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, None),
+        )
+        .await;
+
+    let deleted = client.bulk_deleted_messages();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].channel_id, "chan-1");
+    assert_eq!(deleted[0].message_ids.len(), 10);
+
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds.len(), 1);
+    let embed = &edits[0].data.embeds[0];
+    assert_eq!(embed.title, "Messages Cleared");
+    assert!(embed.description.contains("10"));
+    assert_eq!(embed.color, Some(0x123456));
+    assert_eq!(
+        embed.footer.as_ref().map(|f| f.text.as_str()),
+        Some("Kekse Mod")
+    );
+}
+
+#[tokio::test]
+async fn clear_deletes_requested_number() {
+    let (router, _, _, client) = setup_test_env().await;
+    seed_channel_messages(&client, "chan-1", 15);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(5)),
+        )
+        .await;
+
+    let deleted = client.bulk_deleted_messages();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].message_ids.len(), 5);
+
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds.len(), 1);
+    assert!(edits[0].data.embeds[0].description.contains("5"));
+}
+
+#[tokio::test]
+async fn clear_rejects_out_of_range_number_with_error_embed() {
+    let (router, _, _, client) = setup_test_env().await;
+    seed_channel_messages(&client, "chan-1", 5);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(101)),
+        )
+        .await;
+
+    assert!(client.bulk_deleted_messages().is_empty());
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
+    assert!(edits[0].data.embeds[0].description.contains("1 and 100"));
+}
+
+#[tokio::test]
+async fn clear_checks_bot_channel_permission() {
+    let (router, _, _, client) = setup_test_env().await;
+    seed_channel_messages(&client, "chan-1", 5);
+    client
+        .state
+        .lock()
+        .unwrap()
+        .user_channel_permissions
+        .insert(("bot-1".to_string(), "chan-1".to_string()), Ok(0));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(3)),
+        )
+        .await;
+
+    assert!(client.bulk_deleted_messages().is_empty());
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
+    assert!(edits[0].data.embeds[0].description.contains("Manage Messages"));
+}
+
+#[tokio::test]
+async fn clear_handles_empty_channel_with_embed() {
+    let (router, _, _, client) = setup_test_env().await;
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, None),
+        )
+        .await;
+
+    assert!(client.bulk_deleted_messages().is_empty());
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds[0].title, "Messages Cleared");
+    assert!(edits[0].data.embeds[0].description.contains("No messages"));
+}

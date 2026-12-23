@@ -5,14 +5,18 @@ pub use duration::{format_duration, parse_duration, DurationError};
 pub use service::{
     resolve_rule_reason_with_repo, validate_moderation_target,
     validate_moderation_target_with_options, ModerationError, ModerationService,
+    DEFAULT_CLEAR_COUNT, MAX_CLEAR_COUNT,
 };
 
 use std::sync::Arc;
 
+use tracing::error;
+
 use crate::bot::{
     defer_ephemeral, invoker_id, reply_or_edit, CommandDef, CommandOptionDef, CommandOptionType,
-    DiscordClient, Interaction, InteractionContextType, ModAuditLogger, Permissions, Router,
-    DEFAULT_EMBED_COLOR,
+    DiscordClient, Embed, Interaction, InteractionContextType, InteractionResponse,
+    InteractionResponseData, InteractionResponseType, ModAuditLogger, Permissions, Router,
+    DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::ModerationConfig;
 use crate::store::{GuildRepo, RuleRepo, TimedBanRepo, WarningRepo};
@@ -484,7 +488,7 @@ pub fn register_with_config(
                 description: "List recent warnings for a member".to_string(),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
-                contexts: guild_ctx,
+                contexts: guild_ctx.clone(),
                 options: vec![CommandOptionDef {
                     kind: CommandOptionType::User,
                     name: "user".to_string(),
@@ -513,6 +517,51 @@ pub fn register_with_config(
         );
     }
 
+    // /clear
+    {
+        let svc = svc.clone();
+        router.register_command(
+            CommandDef {
+                name: "clear".to_string(),
+                description: "Delete messages in this channel (defaults to 10)".to_string(),
+                default_member_permissions: Some(Permissions::MANAGE_MESSAGES),
+                dm_permission: Some(false),
+                contexts: guild_ctx,
+                options: vec![CommandOptionDef {
+                    kind: CommandOptionType::Integer,
+                    name: "number".to_string(),
+                    description: "Number of messages to delete (1-100, default: 10)".to_string(),
+                    required: false,
+                    min_value: Some(1),
+                    max_value: Some(MAX_CLEAR_COUNT),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            Permissions::MANAGE_MESSAGES,
+            move |client: Arc<dyn DiscordClient>, interaction: Interaction| {
+                let svc = svc.clone();
+                Box::pin(async move {
+                    let deferred = defer_ephemeral(&client, &interaction).await;
+                    let mod_id = invoker_id(&interaction);
+                    let count = interaction
+                        .application_command_data()
+                        .and_then(|data| data.get_int("number"));
+                    let res = svc
+                        .clear_messages(
+                            client.clone(),
+                            &interaction.guild_id,
+                            &interaction.channel_id,
+                            &mod_id,
+                            count,
+                        )
+                        .await;
+                    reply_embed_deferred(&client, &interaction, deferred, res).await;
+                })
+            },
+        );
+    }
+
     svc
 }
 
@@ -527,4 +576,47 @@ async fn reply_result_deferred(
         Err(err) => err.to_string(),
     };
     reply_or_edit(client, interaction, deferred, &text).await;
+}
+
+async fn reply_embed_deferred(
+    client: &Arc<dyn DiscordClient>,
+    interaction: &Interaction,
+    deferred: bool,
+    res: Result<Embed, ModerationError>,
+) {
+    let embed = match res {
+        Ok(embed) => embed,
+        Err(err) => Embed {
+            title: "Clear Failed".to_string(),
+            description: err.to_string(),
+            color: Some(0xED4245),
+            ..Default::default()
+        },
+    };
+    if deferred {
+        if let Err(err) = client
+            .interaction_response_edit_complex(
+                interaction,
+                InteractionResponseData {
+                    embeds: vec![embed],
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            error!(error = %err, "failed to edit interaction response with embed");
+        }
+    } else {
+        let resp = InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(InteractionResponseData {
+                embeds: vec![embed],
+                flags: EPHEMERAL_FLAG,
+                ..Default::default()
+            }),
+        };
+        if let Err(err) = client.interaction_respond(interaction, resp).await {
+            error!(error = %err, "failed to send embed interaction response");
+        }
+    }
 }

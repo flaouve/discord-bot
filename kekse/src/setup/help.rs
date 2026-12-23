@@ -25,7 +25,7 @@ impl SetupService {
             fields: vec![
                 EmbedField {
                     name: "Moderation".to_string(),
-                    value: "`/ban` `/unban` `/kick` `/timeout` `/untimeout` `/warn` `/warnings`"
+                    value: "`/ban` `/unban` `/kick` `/timeout` `/untimeout` `/warn` `/warnings` `/clear`"
                         .to_string(),
                     inline: false,
                 },
