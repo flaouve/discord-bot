@@ -1,9 +1,18 @@
 services:
   kekse:
     image: registry.gitlab.com/flaouve/discord-bot/kekse:${IMAGE_TAG:-latest}
+    # To build locally instead of pulling from GitLab Registry, uncomment:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: kekse-bot
     restart: unless-stopped
     stop_grace_period: 15s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file:
       - .env
     environment:
@@ -11,6 +20,16 @@ services:
       DB_PATH: /data/kekse.db
     volumes:
       - kekse_data:/data
+    deploy:
+      resources:
+        limits:
+          # Handles concurrent Discord gateway events and brief image/GIF encoding bursts
+          cpus: "1.0"
+          # Covers Serenity cache, message/security caches, embedded fonts, SQLite WAL, and GIF buffers
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
     logging:
       driver: json-file
       options:
