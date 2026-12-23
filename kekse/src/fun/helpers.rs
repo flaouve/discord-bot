@@ -71,6 +71,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_CONCURRENT_RENDERS: usize = 4;
+const RENDER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
 fn render_semaphore() -> &'static Arc<Semaphore> {
     static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -86,12 +87,21 @@ where
     F: FnOnce() -> Result<T, String> + Send + 'static,
     T: Send + 'static,
 {
-    let Some(_permit) = try_acquire_render_permit() else {
+    let Some(permit) = try_acquire_render_permit() else {
         return Err("Image renderer is busy right now. Please try again in a moment.".to_string());
     };
-    match tokio::task::spawn_blocking(f).await {
-        Ok(res) => res,
-        Err(err) => Err(format!("Render task failed: {err}")),
+    match tokio::time::timeout(
+        RENDER_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            f()
+        }),
+    )
+    .await
+    {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) => Err(format!("Render task failed: {err}")),
+        Err(_) => Err("Image rendering timed out. Please try again.".to_string()),
     }
 }
 

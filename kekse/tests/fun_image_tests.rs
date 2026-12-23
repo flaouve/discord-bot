@@ -550,3 +550,22 @@ fn single_frame_gif_stays_png_for_static_renderers() {
     let bonk = render_bonkify(&single, &single).expect("bonkify single-frame gif");
     assert!(bonk.starts_with(PNG_MAGIC));
 }
+
+#[test]
+fn animated_jail_released_preserves_animation() {
+    let anim = make_animated_gif(64, 64, &[[255, 0, 0, 255], [0, 0, 255, 255]], 10);
+    let released = render_jail_overlay(&anim, "Inmate", true).expect("jail released animated gif");
+    let (w, h, frames) = decode_gif_frames(&released);
+    assert_eq!((w, h), (512, 560));
+    assert_eq!(frames.len(), 2);
+    assert!(mean_abs_diff(&frames[0].0, &frames[1].0) > 1.0);
+}
+
+#[test]
+fn animated_gif_with_more_than_60_frames_is_subsampled_to_60() {
+    let colors: Vec<[u8; 4]> = (0..75u8).map(|i| [i * 3, 255 - i * 3, 128, 255]).collect();
+    let anim = make_animated_gif(16, 16, &colors, 5);
+    let out = apply_invert(&anim).expect("invert 75-frame gif");
+    let (_, _, frames) = decode_gif_frames(&out);
+    assert_eq!(frames.len(), 60, "output GIF must be capped at 60 frames");
+}
