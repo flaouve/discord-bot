@@ -5,9 +5,7 @@ use tracing::error;
 
 use crate::bot::client::DiscordClient;
 use crate::bot::embed::{apply_guild_theme, parse_hex_color, status_badge};
-use crate::bot::permissions::{
-    check_invoker_admin_or_owner, invoker_id, validate_assignable_role,
-};
+use crate::bot::permissions::{check_invoker_admin_or_owner, invoker_id, validate_assignable_role};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
     ActionRow, ButtonStyle, ChannelType, Component, Embed, EmbedField, Interaction,
@@ -733,12 +731,8 @@ impl SetupService {
         section: &str,
     ) {
         if section == "logging" {
-            self.open_log_panel(
-                client,
-                interaction,
-                InteractionResponseType::UpdateMessage,
-            )
-            .await;
+            self.open_log_panel(client, interaction, InteractionResponseType::UpdateMessage)
+                .await;
             return;
         }
         if !is_valid_settings_section(section) {
@@ -777,15 +771,24 @@ impl SetupService {
         }
 
         let Some(deps) = self.features() else {
-            reply_ephemeral(client, interaction, "That feature module is not configured.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                "That feature module is not configured.",
+            )
+            .await;
             return;
         };
 
         match section {
             "security" => {
                 let Some(svc) = deps.security_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_panel_at(client, interaction, "overview", update, "")
@@ -793,8 +796,12 @@ impl SetupService {
             }
             "bypass" => {
                 let Some(svc) = deps.security_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_bypass_panel(client, interaction, None, update, "")
@@ -802,40 +809,60 @@ impl SetupService {
             }
             "escalation" => {
                 let Some(svc) = deps.escalation_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "tickets" => {
                 let Some(svc) = deps.ticket_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_manage_panel(client, interaction, update, "").await;
             }
             "snapshots" => {
                 let Some(svc) = deps.snapshot_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "templates" => {
                 let Some(svc) = deps.template_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "feedback" => {
                 let Some(svc) = deps.feedback_svc.as_ref() else {
-                    reply_ephemeral(client, interaction, "That feature module is not configured.")
-                        .await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        "That feature module is not configured.",
+                    )
+                    .await;
                     return;
                 };
                 svc.open_manage_panel(client, interaction, update, "").await;
@@ -1047,7 +1074,11 @@ impl SetupService {
             }
 
             let tier_count = if let Some(esc_repo) = deps.escalation_repo.as_ref() {
-                esc_repo.list_tiers(guild_id).await.map(|t| t.len()).unwrap_or(0)
+                esc_repo
+                    .list_tiers(guild_id)
+                    .await
+                    .map(|t| t.len())
+                    .unwrap_or(0)
             } else {
                 0
             };
@@ -1200,9 +1231,8 @@ impl SetupService {
                         SelectOption {
                             label: "Feedback".to_string(),
                             value: "feedback".to_string(),
-                            description:
-                                "Configure feedback channel and review recent submissions"
-                                    .to_string(),
+                            description: "Configure feedback channel and review recent submissions"
+                                .to_string(),
                             default: false,
                         },
                     ],

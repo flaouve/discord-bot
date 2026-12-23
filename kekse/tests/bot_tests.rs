@@ -7,9 +7,7 @@ use common::FakeClient;
 use kekse_bot::bot::client::DiscordClient;
 use kekse_bot::bot::embed::{parse_hex_color, truncate_runes, DEFAULT_EMBED_COLOR};
 use kekse_bot::bot::router::{has_permission, Router};
-use kekse_bot::bot::serenity_adapter::{
-    to_serenity_command, to_serenity_embed, SerenityAdapter,
-};
+use kekse_bot::bot::serenity_adapter::{to_serenity_command, to_serenity_embed, SerenityAdapter};
 use kekse_bot::bot::types::{
     ApplicationCommandData, AttachmentInfo, ChannelMessageInfo, CommandDef, CommandKind,
     CommandOption, CommandOptionValue, Embed, EmbedAuthor, EmbedImage, GuildMemberAdd,
@@ -788,13 +786,28 @@ async fn bot_core_multi_context_embed_media_context_menu_and_fake_client() {
     );
     let (sub, opts) = cmd_data.subcommand().expect("subcommand");
     assert_eq!(sub, "hug");
-    assert_eq!(ApplicationCommandData::get_sub_user_id(opts, "user"), Some("u-2"));
-    assert_eq!(ApplicationCommandData::get_sub_string(opts, "note"), Some("tight"));
+    assert_eq!(
+        ApplicationCommandData::get_sub_user_id(opts, "user"),
+        Some("u-2")
+    );
+    assert_eq!(
+        ApplicationCommandData::get_sub_string(opts, "note"),
+        Some("tight")
+    );
     assert_eq!(ApplicationCommandData::get_sub_int(opts, "count"), Some(3));
-    assert_eq!(ApplicationCommandData::get_sub_bool(opts, "public"), Some(true));
+    assert_eq!(
+        ApplicationCommandData::get_sub_bool(opts, "public"),
+        Some(true)
+    );
     assert_eq!(cmd_data.get_resolved_user("u-2").unwrap().username, "bob");
-    assert_eq!(cmd_data.get_resolved_attachment("att-1").unwrap().filename, "pic.png");
-    assert_eq!(cmd_data.get_target_message().unwrap().content, "hello quote");
+    assert_eq!(
+        cmd_data.get_resolved_attachment("att-1").unwrap().filename,
+        "pic.png"
+    );
+    assert_eq!(
+        cmd_data.get_target_message().unwrap().content,
+        "hello quote"
+    );
 
     // 5. FakeClient records complex edits, followups, message edits, and threads
     client

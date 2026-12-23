@@ -684,32 +684,32 @@ fn confusable_to_ascii(input: &str) -> String {
             };
             let c = c.to_ascii_lowercase();
             match c {
-            // Cyrillic lowercase & uppercase confusables
-            'а' | 'А' | 'ɑ' | 'α' | 'Α' => 'a',
-            'в' | 'В' | 'β' | 'Β' => 'b',
-            'с' | 'С' | 'ϲ' => 'c',
-            'ԁ' | 'Ԁ' | 'ɗ' => 'd',
-            'е' | 'Е' | 'ё' | 'Ё' | 'є' | 'ε' | 'Ε' => 'e',
-            'ɡ' => 'g',
-            'һ' | 'Һ' | 'н' | 'Н' | 'η' | 'Η' => 'h',
-            'і' | 'І' | 'ї' | 'ӏ' | 'ι' | 'Ι' | 'ı' => 'i',
-            'ј' | 'Ј' => 'j',
-            'к' | 'К' | 'κ' | 'Κ' => 'k',
-            'м' | 'М' | 'μ' | 'Μ' => 'm',
-            'п' | 'ν' | 'Ν' => 'n',
-            'о' | 'О' | 'ө' | 'ο' | 'Ο' | 'σ' => 'o',
-            'р' | 'Р' | 'ρ' | 'Ρ' => 'p',
-            'ԛ' => 'q',
-            'г' => 'r',
-            'ѕ' | 'Ѕ' | 'ς' => 's',
-            'т' | 'Т' | 'τ' | 'Τ' => 't',
-            'υ' | 'Υ' | 'ц' => 'u',
-            'ѵ' | 'Ѵ' => 'v',
-            'ԝ' | 'Ԝ' | 'ш' => 'w',
-            'х' | 'Х' | 'χ' | 'Χ' => 'x',
-            'у' | 'У' | 'ү' | 'Ү' => 'y',
-            'ᴢ' | 'ζ' | 'Ζ' => 'z',
-            other => other,
+                // Cyrillic lowercase & uppercase confusables
+                'а' | 'А' | 'ɑ' | 'α' | 'Α' => 'a',
+                'в' | 'В' | 'β' | 'Β' => 'b',
+                'с' | 'С' | 'ϲ' => 'c',
+                'ԁ' | 'Ԁ' | 'ɗ' => 'd',
+                'е' | 'Е' | 'ё' | 'Ё' | 'є' | 'ε' | 'Ε' => 'e',
+                'ɡ' => 'g',
+                'һ' | 'Һ' | 'н' | 'Н' | 'η' | 'Η' => 'h',
+                'і' | 'І' | 'ї' | 'ӏ' | 'ι' | 'Ι' | 'ı' => 'i',
+                'ј' | 'Ј' => 'j',
+                'к' | 'К' | 'κ' | 'Κ' => 'k',
+                'м' | 'М' | 'μ' | 'Μ' => 'm',
+                'п' | 'ν' | 'Ν' => 'n',
+                'о' | 'О' | 'ө' | 'ο' | 'Ο' | 'σ' => 'o',
+                'р' | 'Р' | 'ρ' | 'Ρ' => 'p',
+                'ԛ' => 'q',
+                'г' => 'r',
+                'ѕ' | 'Ѕ' | 'ς' => 's',
+                'т' | 'Т' | 'τ' | 'Τ' => 't',
+                'υ' | 'Υ' | 'ц' => 'u',
+                'ѵ' | 'Ѵ' => 'v',
+                'ԝ' | 'Ԝ' | 'ш' => 'w',
+                'х' | 'Х' | 'χ' | 'Χ' => 'x',
+                'у' | 'У' | 'ү' | 'Ү' => 'y',
+                'ᴢ' | 'ζ' | 'Ζ' => 'z',
+                other => other,
             }
         })
         .collect()
@@ -936,9 +936,9 @@ fn extract_urls(text: &str) -> Vec<ParsedUrl> {
 const NON_URL_BARE_EXTENSIONS: &[&str] = &[
     "txt", "md", "rst", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "pdf", "rs",
     "js", "ts", "tsx", "jsx", "py", "go", "java", "c", "h", "cpp", "hpp", "cs", "rb", "php",
-    "json", "toml", "yaml", "yml", "xml", "csv", "tsv", "log", "ini", "cfg", "conf", "env",
-    "doc", "docx", "xls", "xlsx", "ppt", "pptx", "mp3", "wav", "ogg", "mp4", "mkv", "avi", "mov",
-    "webm", "flac", "css", "scss", "html", "htm", "sql", "db", "lock", "bak", "tmp",
+    "json", "toml", "yaml", "yml", "xml", "csv", "tsv", "log", "ini", "cfg", "conf", "env", "doc",
+    "docx", "xls", "xlsx", "ppt", "pptx", "mp3", "wav", "ogg", "mp4", "mkv", "avi", "mov", "webm",
+    "flac", "css", "scss", "html", "htm", "sql", "db", "lock", "bak", "tmp",
 ];
 
 fn extract_bare_domains(text: &str) -> Vec<ParsedUrl> {
@@ -948,8 +948,20 @@ fn extract_bare_domains(text: &str) -> Vec<ParsedUrl> {
             .trim_matches(|c: char| {
                 matches!(
                     c,
-                    '*' | '_' | '`' | '~' | '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ','
-                        | ';' | '!'
+                    '*' | '_'
+                        | '`'
+                        | '~'
+                        | '"'
+                        | '\''
+                        | '<'
+                        | '>'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | ','
+                        | ';'
+                        | '!'
                 )
             })
             .trim_end_matches(['.', ':', '?']);
@@ -961,7 +973,10 @@ fn extract_bare_domains(text: &str) -> Vec<ParsedUrl> {
             continue;
         }
         // Normalize scheme-relative URLs (//host/path) and fullwidth dots (\u{FF0E}).
-        let normalized_tok = tok.strip_prefix("//").unwrap_or(tok).replace('\u{FF0E}', ".");
+        let normalized_tok = tok
+            .strip_prefix("//")
+            .unwrap_or(tok)
+            .replace('\u{FF0E}', ".");
         let (authority, path) = match normalized_tok.find(['/', '\\', '?', '#']) {
             Some(idx) => (&normalized_tok[..idx], &normalized_tok[idx..]),
             None => (normalized_tok.as_str(), ""),
@@ -989,9 +1004,11 @@ fn extract_bare_domains(text: &str) -> Vec<ParsedUrl> {
                 l.is_empty()
                     || l.starts_with('-')
                     || l.ends_with('-')
-                    || !l
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || (!c.is_ascii() && c.is_alphabetic()))
+                    || !l.chars().all(|c| {
+                        c.is_ascii_alphanumeric()
+                            || c == '-'
+                            || (!c.is_ascii() && c.is_alphabetic())
+                    })
             })
         {
             continue;
@@ -1275,13 +1292,22 @@ mod security_hardening_tests {
         settings.phishing_block_enabled = true;
         // Fullwidth "ｄｉｓｃｏｒｄ-ｎｉｔｒｏ.ｃｏｍ"
         let out = check_content_links("https://\u{FF44}\u{FF49}\u{FF53}\u{FF43}\u{FF4F}\u{FF52}\u{FF44}-\u{FF4E}\u{FF49}\u{FF54}\u{FF52}\u{FF4F}.\u{FF43}\u{FF4F}\u{FF4D}/free", &settings);
-        assert!(out.blocked, "fullwidth discord-nitro domain should be blocked");
+        assert!(
+            out.blocked,
+            "fullwidth discord-nitro domain should be blocked"
+        );
     }
 
     #[test]
     fn damerau_levenshtein_bounded_early_returns() {
-        assert_eq!(damerau_levenshtein_bounded("discord.com", &"a".repeat(2000), 2), 2000);
-        assert_eq!(damerau_levenshtein_bounded("disc0rd.com", "discord.com", 2), 1);
+        assert_eq!(
+            damerau_levenshtein_bounded("discord.com", &"a".repeat(2000), 2),
+            2000
+        );
+        assert_eq!(
+            damerau_levenshtein_bounded("disc0rd.com", "discord.com", 2),
+            1
+        );
     }
 
     #[test]
@@ -1295,7 +1321,10 @@ mod security_hardening_tests {
         assert!(phishing.blocked, "bare phishing domain should be blocked");
 
         let blocked = check_content_links("visit evil.example/payload", &settings);
-        assert!(blocked.blocked, "bare custom-blocked domain should be blocked");
+        assert!(
+            blocked.blocked,
+            "bare custom-blocked domain should be blocked"
+        );
     }
 
     #[test]
@@ -1309,10 +1338,17 @@ mod security_hardening_tests {
             "Updated main.rs, README.md, config.toml, photo.png to v1.2 (e.g. 3.14).",
             &settings,
         );
-        assert!(!safe.blocked, "normal filenames/versions must not be blocked: {:?}", safe);
+        assert!(
+            !safe.blocked,
+            "normal filenames/versions must not be blocked: {:?}",
+            safe
+        );
 
         let allowed = check_content_links("See https://discord.com for details", &settings);
-        assert!(!allowed.blocked, "legitimate discord.com link must be allowed");
+        assert!(
+            !allowed.blocked,
+            "legitimate discord.com link must be allowed"
+        );
 
         let email = check_content_links("contact user@example.com for help", &settings);
         assert!(!email.blocked, "plain email address must not be flagged");

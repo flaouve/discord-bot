@@ -35,7 +35,12 @@ pub fn build_chooser_response(
         description,
         ..Default::default()
     };
-    apply_guild_theme(&mut embed, &theme.embed_color, &theme.embed_footer, default_color);
+    apply_guild_theme(
+        &mut embed,
+        &theme.embed_color,
+        &theme.embed_footer,
+        default_color,
+    );
     sanitize_embed_bounds(&mut embed);
 
     let components = vec![ActionRow {

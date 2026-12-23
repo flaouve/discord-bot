@@ -337,7 +337,10 @@ impl TemplateService {
         };
 
         match data.subcommand() {
-            Some(("list", _)) => self.open_panel(client.as_ref(), &interaction, false, "").await,
+            Some(("list", _)) => {
+                self.open_panel(client.as_ref(), &interaction, false, "")
+                    .await
+            }
             Some(("apply", opts)) => {
                 self.cmd_apply_prompt(client, &interaction, &actor_id, opts)
                     .await
@@ -763,7 +766,13 @@ impl TemplateService {
             }
         }
 
-        Ok((channels_deleted, roles_deleted, bot_id, owner_id, bot_top_pos))
+        Ok((
+            channels_deleted,
+            roles_deleted,
+            bot_id,
+            owner_id,
+            bot_top_pos,
+        ))
     }
 
     pub async fn apply_template(
@@ -811,7 +820,8 @@ impl TemplateService {
                 }
             };
             role_map.insert(rspec.name.to_string(), created.id.clone());
-            let clamped_pos = clamp_role_position((idx as i64) + 1, &bot_id, &owner_id, bot_top_pos);
+            let clamped_pos =
+                clamp_role_position((idx as i64) + 1, &bot_id, &owner_id, bot_top_pos);
             reorder_updates.push(RolePositionUpdate {
                 role_id: created.id.clone(),
                 position: clamped_pos,

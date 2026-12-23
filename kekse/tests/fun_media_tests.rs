@@ -283,7 +283,11 @@ fn all_media_commands_have_global_contexts_and_correct_kinds() {
             .iter()
             .find(|c| c.name == name)
             .unwrap_or_else(|| panic!("missing command /{name}"));
-        assert_eq!(cmd.kind, CommandKind::ChatInput, "/{name} must be ChatInput");
+        assert_eq!(
+            cmd.kind,
+            CommandKind::ChatInput,
+            "/{name} must be ChatInput"
+        );
         assert_eq!(
             cmd.contexts.as_deref(),
             Some(
@@ -297,7 +301,12 @@ fn all_media_commands_have_global_contexts_and_correct_kinds() {
         );
         assert_eq!(
             cmd.integration_types.as_deref(),
-            Some(&[InstallationContextType::Guild, InstallationContextType::User][..]),
+            Some(
+                &[
+                    InstallationContextType::Guild,
+                    InstallationContextType::User
+                ][..]
+            ),
             "/{name} missing all_installations()"
         );
     }
@@ -320,7 +329,12 @@ fn all_media_commands_have_global_contexts_and_correct_kinds() {
     );
     assert_eq!(
         quote_ctx.integration_types.as_deref(),
-        Some(&[InstallationContextType::Guild, InstallationContextType::User][..])
+        Some(
+            &[
+                InstallationContextType::Guild,
+                InstallationContextType::User
+            ][..]
+        )
     );
 
     // Ensure jailpic options are present and /jail is NOT shadowed here
@@ -415,7 +429,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
             )
             .await;
         let edits = h.client.complex_edits();
-        assert_eq!(edits.len(), start + 1, "/wanted must edit deferred response");
+        assert_eq!(
+            edits.len(),
+            start + 1,
+            "/wanted must edit deferred response"
+        );
         let (fname, bytes) = &edits.last().unwrap().data.files[0];
         assert_eq!(fname, "wanted.png");
         assert_valid_png(bytes);
@@ -441,7 +459,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
             )
             .await;
         let edits = h.client.complex_edits();
-        assert_eq!(edits.len(), start + 1, "/jailpic must edit deferred response");
+        assert_eq!(
+            edits.len(),
+            start + 1,
+            "/jailpic must edit deferred response"
+        );
         let jail_data = edits.last().unwrap().data.clone();
         assert_eq!(jail_data.files[0].0, "jail.png");
         assert_valid_png(&jail_data.files[0].1);
@@ -577,7 +599,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
             )
             .await;
         let edits = h.client.complex_edits();
-        assert_eq!(edits.len(), start + 1, "/trigger must edit deferred response");
+        assert_eq!(
+            edits.len(),
+            start + 1,
+            "/trigger must edit deferred response"
+        );
         assert_eq!(edits.last().unwrap().data.files[0].0, "triggered.gif");
         assert_valid_gif(&edits.last().unwrap().data.files[0].1);
 
@@ -602,7 +628,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
             )
             .await;
         let edits = h.client.complex_edits();
-        assert_eq!(edits.len(), start + 1, "/bonkify must edit deferred response");
+        assert_eq!(
+            edits.len(),
+            start + 1,
+            "/bonkify must edit deferred response"
+        );
         assert_eq!(edits.last().unwrap().data.files[0].0, "bonk.png");
         assert_valid_png(&edits.last().unwrap().data.files[0].1);
 
@@ -672,7 +702,11 @@ async fn all_media_commands_render_attachments_in_guild_and_group_dm() {
             )
             .await;
         let edits = h.client.complex_edits();
-        assert_eq!(edits.len(), start + 1, "/invert must edit deferred response");
+        assert_eq!(
+            edits.len(),
+            start + 1,
+            "/invert must edit deferred response"
+        );
         assert_eq!(edits.last().unwrap().data.files[0].0, "invert.png");
         assert_valid_png(&edits.last().unwrap().data.files[0].1);
     }
@@ -770,7 +804,9 @@ async fn ship_command_and_buttons_render_ship_card_png() {
         Some("attachment://ship.png")
     );
     let pct0 = ship_percent(BOB_ID, ALICE_ID, 0);
-    assert!(ship_data.embeds[0].description.contains(&format!("{pct0}%")));
+    assert!(ship_data.embeds[0]
+        .description
+        .contains(&format!("{pct0}%")));
 
     let btns = buttons_of(&ship_data);
     assert_eq!(
@@ -783,10 +819,7 @@ async fn ship_command_and_buttons_render_ship_card_png() {
     // ImShip button swaps users with salt 0
     let start = h.client.complex_edits().len();
     h.router
-        .handle_interaction(
-            h.client.clone(),
-            make_component_ix("", BOB_ID, &btns[0].0),
-        )
+        .handle_interaction(h.client.clone(), make_component_ix("", BOB_ID, &btns[0].0))
         .await;
     let edits = h.client.complex_edits();
     assert_eq!(edits.len(), start + 1);
@@ -811,9 +844,14 @@ async fn ship_command_and_buttons_render_ship_card_png() {
     assert_eq!(retry_data.files[0].0, "ship.png");
     assert_valid_png(&retry_data.files[0].1);
     let pct1 = ship_percent(BOB_ID, ALICE_ID, 1);
-    assert!(retry_data.embeds[0].description.contains(&format!("{pct1}%")));
+    assert!(retry_data.embeds[0]
+        .description
+        .contains(&format!("{pct1}%")));
     let retry_btns = buttons_of(retry_data);
-    assert_ne!(retry_btns[1].0, btns[1].0, "next Retry button must bump salt");
+    assert_ne!(
+        retry_btns[1].0, btns[1].0,
+        "next Retry button must bump salt"
+    );
 }
 
 fn synthetic_animated_gif() -> Vec<u8> {
@@ -877,31 +915,15 @@ async fn animated_gif_avatars_return_gif_attachments_and_embed_urls() {
                 ..Default::default()
             },
         ),
-        (
-            "invert",
-            "invert.gif",
-            ApplicationCommandData::default(),
-        ),
-        (
-            "blur",
-            "blur.gif",
-            ApplicationCommandData::default(),
-        ),
+        ("invert", "invert.gif", ApplicationCommandData::default()),
+        ("blur", "blur.gif", ApplicationCommandData::default()),
         (
             "pixelate",
             "pixelate.gif",
             ApplicationCommandData::default(),
         ),
-        (
-            "wanted",
-            "wanted.gif",
-            ApplicationCommandData::default(),
-        ),
-        (
-            "jailpic",
-            "jail.gif",
-            ApplicationCommandData::default(),
-        ),
+        ("wanted", "wanted.gif", ApplicationCommandData::default()),
+        ("jailpic", "jail.gif", ApplicationCommandData::default()),
         (
             "quote",
             "quote.gif",
@@ -913,11 +935,7 @@ async fn animated_gif_avatars_return_gif_attachments_and_embed_urls() {
                 ..Default::default()
             },
         ),
-        (
-            "pet",
-            "pet.gif",
-            ApplicationCommandData::default(),
-        ),
+        ("pet", "pet.gif", ApplicationCommandData::default()),
         (
             "trigger",
             "triggered.gif",
@@ -933,7 +951,10 @@ async fn animated_gif_avatars_return_gif_attachments_and_embed_urls() {
         let edits = h.client.complex_edits();
         assert_eq!(edits.len(), start + 1, "/{cmd} must edit deferred response");
         let last = &edits.last().unwrap().data;
-        assert_eq!(last.files[0].0, expected_file, "/{cmd} should output {expected_file}");
+        assert_eq!(
+            last.files[0].0, expected_file,
+            "/{cmd} should output {expected_file}"
+        );
         assert_valid_gif(&last.files[0].1);
         assert_eq!(
             last.embeds[0].image.as_ref().map(|i| i.url.as_str()),

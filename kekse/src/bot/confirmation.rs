@@ -942,7 +942,9 @@ mod tests {
 
     #[tokio::test]
     async fn confirmation_prompt_and_cancel_apply_guild_theme() {
-        use crate::bot::types::{InteractionData, InteractionType, Member, MessageComponentData, User};
+        use crate::bot::types::{
+            InteractionData, InteractionType, Member, MessageComponentData, User,
+        };
         use crate::store::GuildRepo;
 
         let db = SqliteDb::open(":memory:").unwrap();
@@ -957,7 +959,14 @@ mod tests {
         let svc = ConfirmationService::new(repo).with_guilds(guilds);
 
         let (tok, resp) = svc
-            .create_prompt("g1", "admin-1", "restore", "{}", "Confirm Restore", "Details")
+            .create_prompt(
+                "g1",
+                "admin-1",
+                "restore",
+                "{}",
+                "Confirm Restore",
+                "Details",
+            )
             .await
             .unwrap();
         let embed = &resp.data.unwrap().embeds[0];

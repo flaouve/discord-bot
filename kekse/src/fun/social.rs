@@ -7,9 +7,9 @@ use crate::bot::client::DiscordClient;
 use crate::bot::router::{reply_ephemeral, Router};
 use crate::bot::types::{
     ActionRow, ApplicationCommandData, ButtonStyle, CommandChoice, CommandDef, CommandKind,
-    CommandOptionDef, CommandOptionType, Component, Embed, EmbedField, EmbedFooter,
-    EmbedThumbnail, Interaction, InteractionResponse, InteractionResponseData,
-    InteractionResponseType, EPHEMERAL_FLAG,
+    CommandOptionDef, CommandOptionType, Component, Embed, EmbedField, EmbedFooter, EmbedThumbnail,
+    Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
 use crate::store::fun_repo::{FamilyInfo, GameStats, MarriageRecord, UserInteractionSummary};
@@ -287,16 +287,15 @@ impl SocialService {
             "status" => {
                 let target_id = ApplicationCommandData::get_sub_user_id(sub_opts, "user")
                     .unwrap_or(&invoker_id);
-                let target_avatar = target_avatar_url(data, target_id, &invoker_id, &invoker_avatar);
+                let target_avatar =
+                    target_avatar_url(data, target_id, &invoker_id, &invoker_avatar);
                 match self.fun_repo.get_marriage(target_id).await {
                     Ok(Some(record)) => {
                         let partner = record.partner_of(target_id);
                         let (days, hours) = duration_days_hours(record.married_at_ms);
                         let embed = Embed {
                             title: "Marriage Status".to_string(),
-                            description: format!(
-                                "<@{target_id}> is married to <@{partner}>!"
-                            ),
+                            description: format!("<@{target_id}> is married to <@{partner}>!"),
                             color: Some(MARRIAGE_COLOR),
                             fields: vec![
                                 EmbedField {
@@ -431,7 +430,11 @@ impl SocialService {
                 reply_ephemeral(client.as_ref(), &interaction, "Invalid proposal ID.").await;
                 return;
             };
-            match self.fun_repo.accept_proposal(proposal_id, &clicker_id).await {
+            match self
+                .fun_repo
+                .accept_proposal(proposal_id, &clicker_id)
+                .await
+            {
                 Ok(record) => {
                     let embed = Embed {
                         title: "Just Married!".to_string(),
@@ -760,10 +763,7 @@ impl SocialService {
 
         let embed = Embed {
             title: format!("{target_name}'s Daily Vibe — {}", vibe.mood_title),
-            description: format!(
-                "{} **{}%**\n\n{}",
-                vibe.bar, vibe.score, vibe.reading
-            ),
+            description: format!("{} **{}%**\n\n{}", vibe.bar, vibe.score, vibe.reading),
             color: Some(vibe.color_hex),
             thumbnail: target_avatar.map(|url| EmbedThumbnail { url }),
             fields: vec![

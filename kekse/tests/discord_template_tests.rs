@@ -23,10 +23,7 @@ fn parse_template_code_accepts_discord_new_and_variants() {
         parse_template_code("https://discordapp.com/template/8Cs5nqcZ8ytv").unwrap(),
         "8Cs5nqcZ8ytv"
     );
-    assert_eq!(
-        parse_template_code("8Cs5nqcZ8ytv").unwrap(),
-        "8Cs5nqcZ8ytv"
-    );
+    assert_eq!(parse_template_code("8Cs5nqcZ8ytv").unwrap(), "8Cs5nqcZ8ytv");
 }
 
 #[test]
@@ -42,7 +39,10 @@ fn parse_template_code_rejects_invalid_and_spoofed_urls() {
         "has spaces inside",
         "https://discord.new/8Cs5nqcZ8ytv/extra/path",
     ] {
-        assert!(parse_template_code(bad).is_err(), "expected error for: {bad:?}");
+        assert!(
+            parse_template_code(bad).is_err(),
+            "expected error for: {bad:?}"
+        );
     }
 }
 
@@ -170,6 +170,9 @@ fn parse_discord_template_json_rejects_malformed_json() {
 #[test]
 fn parse_template_code_rejects_multibyte_utf8_without_panicking() {
     for bad in ["şablonşablon", "üüüü", "🔥🔥🔥🔥", "aüüüüüü"] {
-        assert!(parse_template_code(bad).is_err(), "expected error for: {bad:?}");
+        assert!(
+            parse_template_code(bad).is_err(),
+            "expected error for: {bad:?}"
+        );
     }
 }

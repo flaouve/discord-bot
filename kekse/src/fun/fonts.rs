@@ -8,9 +8,14 @@ const POPPINS_REGULAR_BYTES: &[u8] = include_bytes!("assets/fonts/Poppins-Regula
 const POPPINS_BOLD_BYTES: &[u8] = include_bytes!("assets/fonts/Poppins-Bold.ttf");
 const ANTON_REGULAR_BYTES: &[u8] = include_bytes!("assets/fonts/Anton-Regular.ttf");
 
-fn load_font(cell: &'static OnceLock<FontRef<'static>>, bytes: &'static [u8], name: &str) -> &'static FontRef<'static> {
+fn load_font(
+    cell: &'static OnceLock<FontRef<'static>>,
+    bytes: &'static [u8],
+    name: &str,
+) -> &'static FontRef<'static> {
     cell.get_or_init(|| {
-        FontRef::try_from_slice(bytes).unwrap_or_else(|e| panic!("failed to parse bundled font {name}: {e}"))
+        FontRef::try_from_slice(bytes)
+            .unwrap_or_else(|e| panic!("failed to parse bundled font {name}: {e}"))
     })
 }
 

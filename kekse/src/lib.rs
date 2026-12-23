@@ -176,7 +176,8 @@ pub fn build_app_with_config(
 
     let api_queue = Arc::new(ApiQueue::default());
     let suppression = Arc::new(ActiveOperationGuard::new());
-    let confirmations = Arc::new(ConfirmationService::new(confirmations_repo).with_guilds(guilds.clone()));
+    let confirmations =
+        Arc::new(ConfirmationService::new(confirmations_repo).with_guilds(guilds.clone()));
 
     let log_svc = Arc::new(LoggingService::new(
         logs.clone(),
@@ -198,7 +199,8 @@ pub fn build_app_with_config(
         Some(log_svc.clone()),
     );
     onboarding::register(&router, guilds.clone());
-    let setup_svc = setup::register_with_logs(&router, guilds.clone(), Some(logs.clone()), bot_name);
+    let setup_svc =
+        setup::register_with_logs(&router, guilds.clone(), Some(logs.clone()), bot_name);
     rules::register(&router, rules.clone(), guilds.clone());
 
     let quarantine_svc = quarantine::register(
@@ -465,11 +467,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         .with_bot_owner_id(&cfg.feedback.bot_owner_id),
     );
     feedback::register_service(&router, feedback_svc.clone());
-    let fun_svc = fun::register(
-        &router,
-        fun_repo.clone(),
-        cfg.discord.default_embed_color,
-    );
+    let fun_svc = fun::register(&router, fun_repo.clone(), cfg.discord.default_embed_color);
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -602,7 +600,10 @@ async fn await_worker_shutdown(
             tracing::error!(worker = name, error = %err, "background worker exited abnormally during shutdown");
         }
         Err(_) => {
-            tracing::warn!(worker = name, "background worker did not finish before shutdown deadline");
+            tracing::warn!(
+                worker = name,
+                "background worker did not finish before shutdown deadline"
+            );
         }
     }
 }

@@ -690,22 +690,22 @@ impl ModerationService {
 
             loop {
                 tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return,
-                    _ = ticker.tick() => {
-                        if cancel.is_cancelled() {
-                            return;
-                        }
-                        if let Err(err) = svc
-                .process_expired_bans_with_cancel(client.clone(), Utc::now(), &cancel)
-                .await
-            {
-                            if !cancel.is_cancelled() {
-                                warn!(error = %err, "timed ban expiry sweep failed");
+                        biased;
+                        _ = cancel.cancelled() => return,
+                        _ = ticker.tick() => {
+                            if cancel.is_cancelled() {
+                                return;
+                            }
+                            if let Err(err) = svc
+                    .process_expired_bans_with_cancel(client.clone(), Utc::now(), &cancel)
+                    .await
+                {
+                                if !cancel.is_cancelled() {
+                                    warn!(error = %err, "timed ban expiry sweep failed");
+                                }
                             }
                         }
                     }
-                }
             }
         })
     }

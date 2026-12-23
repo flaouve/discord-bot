@@ -131,7 +131,10 @@ fn delay_ms_to_cs(delay: image::Delay) -> u16 {
     }
 }
 
-fn decode_frames_bounded(bytes: &[u8], max_anim_dim: Option<u32>) -> Result<Vec<DecodedFrame>, String> {
+fn decode_frames_bounded(
+    bytes: &[u8],
+    max_anim_dim: Option<u32>,
+) -> Result<Vec<DecodedFrame>, String> {
     if bytes.is_empty() {
         return Err("image data is empty".to_string());
     }
@@ -141,8 +144,8 @@ fn decode_frames_bounded(bytes: &[u8], max_anim_dim: Option<u32>) -> Result<Vec<
         return Ok(vec![DecodedFrame { img, delay_cs: 10 }]);
     }
 
-    let mut decoder = GifDecoder::new(Cursor::new(bytes))
-        .map_err(|e| format!("failed to decode GIF: {e}"))?;
+    let mut decoder =
+        GifDecoder::new(Cursor::new(bytes)).map_err(|e| format!("failed to decode GIF: {e}"))?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_INPUT_DIM);
     limits.max_image_height = Some(MAX_INPUT_DIM);
@@ -434,7 +437,15 @@ fn blend_over_rgba(canvas: &mut RgbaImage, x: i32, y: i32, src: Rgba<u8>, opacit
     blend_over_rgb(canvas, x, y, [src[0], src[1], src[2]], a);
 }
 
-fn fill_rect(canvas: &mut RgbaImage, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3], alpha: f32) {
+fn fill_rect(
+    canvas: &mut RgbaImage,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+    alpha: f32,
+) {
     let sx = x0.max(0);
     let sy = y0.max(0);
     let ex = x1.min(canvas.width() as i32);
@@ -512,7 +523,8 @@ fn stroke_rounded_rect(
 
     for py in sy..ey {
         for px in sx..ex {
-            let d = sd_rounded_box(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy, hx, hy, r).abs() - half_t;
+            let d = sd_rounded_box(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy, hx, hy, r).abs()
+                - half_t;
             let cov = (0.5 - d).clamp(0.0, 1.0);
             if cov > 0.0 {
                 blend_over_rgb(canvas, px, py, color, alpha * cov);
@@ -567,7 +579,14 @@ fn stroke_circle(
     }
 }
 
-fn fill_soft_glow(canvas: &mut RgbaImage, cx: f32, cy: f32, r: f32, color: [u8; 3], peak_alpha: f32) {
+fn fill_soft_glow(
+    canvas: &mut RgbaImage,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    color: [u8; 3],
+    peak_alpha: f32,
+) {
     let sx = (cx - r).floor().max(0.0) as i32;
     let sy = (cy - r).floor().max(0.0) as i32;
     let ex = (cx + r).ceil().min(canvas.width() as f32) as i32;
@@ -724,7 +743,15 @@ fn stroke_ellipse(
     }
 }
 
-fn fill_ellipse(canvas: &mut RgbaImage, cx: f32, cy: f32, rx: f32, ry: f32, color: [u8; 3], alpha: f32) {
+fn fill_ellipse(
+    canvas: &mut RgbaImage,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    color: [u8; 3],
+    alpha: f32,
+) {
     let sx = (cx - rx - 2.0).floor().max(0.0) as i32;
     let sy = (cy - ry - 2.0).floor().max(0.0) as i32;
     let ex = (cx + rx + 2.0).ceil().min(canvas.width() as f32) as i32;
@@ -742,7 +769,14 @@ fn fill_ellipse(canvas: &mut RgbaImage, cx: f32, cy: f32, rx: f32, ry: f32, colo
     }
 }
 
-fn blit_rotated(canvas: &mut RgbaImage, src: &RgbaImage, cx: f32, cy: f32, angle_rad: f32, opacity: f32) {
+fn blit_rotated(
+    canvas: &mut RgbaImage,
+    src: &RgbaImage,
+    cx: f32,
+    cy: f32,
+    angle_rad: f32,
+    opacity: f32,
+) {
     let sw = src.width() as f32;
     let sh = src.height() as f32;
     let cos_a = angle_rad.cos();
@@ -821,10 +855,8 @@ fn draw_text_tracked(
         if let Some(p) = prev {
             cursor_x += scaled.kern(p, gid) + tracking;
         }
-        let glyph = gid.with_scale_and_position(
-            PxScale::from(size),
-            ab_glyph::point(cursor_x, baseline_y),
-        );
+        let glyph =
+            gid.with_scale_and_position(PxScale::from(size), ab_glyph::point(cursor_x, baseline_y));
         if let Some(outlined) = font.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, cov| {
@@ -864,7 +896,16 @@ fn draw_text_centered(
     text: &str,
 ) {
     let w = measure_text(font, size, text);
-    draw_text(canvas, font, size, cx - w * 0.5, baseline_y, color, alpha, text);
+    draw_text(
+        canvas,
+        font,
+        size,
+        cx - w * 0.5,
+        baseline_y,
+        color,
+        alpha,
+        text,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -884,7 +925,16 @@ fn draw_text_outlined_centered(
     for oy in -stroke_px..=stroke_px {
         for ox in -stroke_px..=stroke_px {
             if ox * ox + oy * oy <= stroke_px * stroke_px {
-                draw_text(canvas, font, size, x + ox as f32, baseline_y + oy as f32, stroke_color, 1.0, text);
+                draw_text(
+                    canvas,
+                    font,
+                    size,
+                    x + ox as f32,
+                    baseline_y + oy as f32,
+                    stroke_color,
+                    1.0,
+                    text,
+                );
             }
         }
     }
@@ -898,7 +948,12 @@ fn cap_chars(text: &str, max_chars: usize) -> (&str, bool) {
     }
 }
 
-fn truncate_with_ellipsis(font: &FontRef<'static>, size: f32, text: &str, max_width: f32) -> String {
+fn truncate_with_ellipsis(
+    font: &FontRef<'static>,
+    size: f32,
+    text: &str,
+    max_width: f32,
+) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -941,7 +996,13 @@ fn truncate_with_ellipsis(font: &FontRef<'static>, size: f32, text: &str, max_wi
     }
 }
 
-fn wrap_text(font: &FontRef<'static>, size: f32, text: &str, max_width: f32, max_lines: usize) -> Vec<String> {
+fn wrap_text(
+    font: &FontRef<'static>,
+    size: f32,
+    text: &str,
+    max_width: f32,
+    max_lines: usize,
+) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
@@ -1033,7 +1094,13 @@ fn wrap_text(font: &FontRef<'static>, size: f32, text: &str, max_width: f32, max
     lines
 }
 
-fn fit_single_line_size(font: &FontRef<'static>, text: &str, max_size: f32, min_size: f32, max_width: f32) -> f32 {
+fn fit_single_line_size(
+    font: &FontRef<'static>,
+    text: &str,
+    max_size: f32,
+    min_size: f32,
+    max_width: f32,
+) -> f32 {
     let mut s = max_size;
     while s > min_size && measure_text(font, s, text) > max_width {
         s -= 2.0;
@@ -1110,14 +1177,28 @@ fn render_quote_card_frame(
                 &mut canvas,
                 x as i32,
                 y as i32,
-                [r.clamp(0.0, 255.0) as u8, g.clamp(0.0, 255.0) as u8, b.clamp(0.0, 255.0) as u8],
+                [
+                    r.clamp(0.0, 255.0) as u8,
+                    g.clamp(0.0, 255.0) as u8,
+                    b.clamp(0.0, 255.0) as u8,
+                ],
                 fade * (p[3] as f32 / 255.0),
             );
         }
     }
 
     // Subtle hairline border around card
-    stroke_rounded_rect(&mut canvas, 12.0, 12.0, (w - 24) as f32, (h - 24) as f32, 14.0, 1.5, rgb(0xFFFFFF), 0.06);
+    stroke_rounded_rect(
+        &mut canvas,
+        12.0,
+        12.0,
+        (w - 24) as f32,
+        (h - 24) as f32,
+        14.0,
+        1.5,
+        rgb(0xFFFFFF),
+        0.06,
+    );
 
     // Champagne gold opening quote mark
     let serif = fonts::serif();
@@ -1126,7 +1207,16 @@ fn render_quote_card_frame(
     } else {
         "\""
     };
-    draw_text(&mut canvas, serif, 128.0, 422.0, 146.0, gold, 0.94, quote_mark);
+    draw_text(
+        &mut canvas,
+        serif,
+        128.0,
+        422.0,
+        146.0,
+        gold,
+        0.94,
+        quote_mark,
+    );
 
     // Quote text auto-scaling
     let cleaned_quote = quote_text.trim();
@@ -1182,7 +1272,16 @@ fn render_quote_card_frame(
     // Thin champagne gold accent rule below quote
     let rule_y = 324.0;
     fill_rounded_rect(&mut canvas, text_x, rule_y, 64.0, 3.0, 1.5, gold, 0.95);
-    fill_rounded_rect(&mut canvas, text_x + 74.0, rule_y + 1.0, 160.0, 1.0, 0.5, muted, 0.28);
+    fill_rounded_rect(
+        &mut canvas,
+        text_x + 74.0,
+        rule_y + 1.0,
+        160.0,
+        1.0,
+        0.5,
+        muted,
+        0.28,
+    );
 
     // Author block
     let author = if author_display.trim().is_empty() {
@@ -1193,7 +1292,16 @@ fn render_quote_card_frame(
     let sans_b = fonts::sans_bold();
     let sans_r = fonts::sans();
     let author_line = truncate_with_ellipsis(sans_b, 24.0, author, max_text_w);
-    draw_text(&mut canvas, sans_b, 24.0, text_x, 364.0, ink, 0.98, &author_line);
+    draw_text(
+        &mut canvas,
+        sans_b,
+        24.0,
+        text_x,
+        364.0,
+        ink,
+        0.98,
+        &author_line,
+    );
 
     let handle_trim = author_handle.trim().trim_start_matches('@');
     let date_trim = date_str.trim();
@@ -1212,7 +1320,16 @@ fn render_quote_card_frame(
     };
     if !meta.is_empty() {
         let meta_line = truncate_with_ellipsis(sans_r, 16.0, &meta, max_text_w);
-        draw_text(&mut canvas, sans_r, 16.0, text_x, 390.0, muted, 0.95, &meta_line);
+        draw_text(
+            &mut canvas,
+            sans_r,
+            16.0,
+            text_x,
+            390.0,
+            muted,
+            0.95,
+            &meta_line,
+        );
     }
 
     canvas
@@ -1323,7 +1440,15 @@ fn render_ship_card_frame(
     let avatars = [&av1, &av2];
     for i in 0..2 {
         fill_soft_glow(&mut canvas, ring_cx[i], ring_cy, 88.0, tier_color, 0.22);
-        stroke_circle(&mut canvas, ring_cx[i], ring_cy, 79.0, 3.0, tier_color, 0.42);
+        stroke_circle(
+            &mut canvas,
+            ring_cx[i],
+            ring_cy,
+            79.0,
+            3.0,
+            tier_color,
+            0.42,
+        );
         fill_circle(&mut canvas, ring_cx[i], ring_cy, 75.0, rgb(0x160F24), 0.95);
         blit_circle_avatar(&mut canvas, avatars[i], ring_cx[i], ring_cy, 140);
         stroke_circle(&mut canvas, ring_cx[i], ring_cy, 71.5, 2.5, tier_hi, 0.92);
@@ -1349,13 +1474,39 @@ fn render_ship_card_frame(
         }
     }
     // Crisp specular highlight on left heart lobe
-    fill_ellipse(&mut canvas, hcx - 14.0, hcy - 14.0, 7.5, 4.5, rgb(0xFFE6EE), 0.45);
+    fill_ellipse(
+        &mut canvas,
+        hcx - 14.0,
+        hcy - 14.0,
+        7.5,
+        4.5,
+        rgb(0xFFE6EE),
+        0.45,
+    );
 
     // Percentage readout
     let sans_b = fonts::sans_bold();
     let pct_label = format!("{pct}%");
-    draw_text_centered(&mut canvas, sans_b, 48.0, 400.0, 198.0, rgb(0x0D0816), 0.55, &pct_label);
-    draw_text_centered(&mut canvas, sans_b, 48.0, 400.0, 196.0, rgb(0xF7F8FC), 1.0, &pct_label);
+    draw_text_centered(
+        &mut canvas,
+        sans_b,
+        48.0,
+        400.0,
+        198.0,
+        rgb(0x0D0816),
+        0.55,
+        &pct_label,
+    );
+    draw_text_centered(
+        &mut canvas,
+        sans_b,
+        48.0,
+        400.0,
+        196.0,
+        rgb(0xF7F8FC),
+        1.0,
+        &pct_label,
+    );
 
     // Rounded pill progress bar
     let bar_x = 248.0;
@@ -1363,8 +1514,27 @@ fn render_ship_card_frame(
     let bar_w = 304.0;
     let bar_h = 22.0;
     let bar_r = bar_h * 0.5;
-    fill_rounded_rect(&mut canvas, bar_x, bar_y, bar_w, bar_h, bar_r, rgb(0x110B1C), 0.92);
-    stroke_rounded_rect(&mut canvas, bar_x, bar_y, bar_w, bar_h, bar_r, 1.5, rgb(0xFFFFFF), 0.12);
+    fill_rounded_rect(
+        &mut canvas,
+        bar_x,
+        bar_y,
+        bar_w,
+        bar_h,
+        bar_r,
+        rgb(0x110B1C),
+        0.92,
+    );
+    stroke_rounded_rect(
+        &mut canvas,
+        bar_x,
+        bar_y,
+        bar_w,
+        bar_h,
+        bar_r,
+        1.5,
+        rgb(0xFFFFFF),
+        0.12,
+    );
 
     if pct > 0 {
         let fill_w = (bar_w * (pct as f32 / 100.0)).max(bar_h);
@@ -1377,7 +1547,13 @@ fn render_ship_card_frame(
         let cy = bar_y + bar_r;
         for py in sy..ey {
             for px in sx..ex {
-                let d = sd_rounded_box(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy, fill_w * 0.5, bar_r, bar_r);
+                let d = sd_rounded_box(
+                    px as f32 + 0.5 - cx,
+                    py as f32 + 0.5 - cy,
+                    fill_w * 0.5,
+                    bar_r,
+                    bar_r,
+                );
                 let cov = (0.5 - d).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     let gx = ((px as f32 - bar_x) / bar_w).clamp(0.0, 1.0);
@@ -1393,15 +1569,51 @@ fn render_ship_card_frame(
     }
 
     // Names centered below each avatar
-    let n1 = if name1.trim().is_empty() { "User 1" } else { name1.trim() };
-    let n2 = if name2.trim().is_empty() { "User 2" } else { name2.trim() };
+    let n1 = if name1.trim().is_empty() {
+        "User 1"
+    } else {
+        name1.trim()
+    };
+    let n2 = if name2.trim().is_empty() {
+        "User 2"
+    } else {
+        name2.trim()
+    };
     let n1_t = truncate_with_ellipsis(sans_b, 22.0, n1, 220.0);
     let n2_t = truncate_with_ellipsis(sans_b, 22.0, n2, 220.0);
-    draw_text_centered(&mut canvas, sans_b, 22.0, 152.0, 246.0, rgb(0xF1F4F9), 0.96, &n1_t);
-    draw_text_centered(&mut canvas, sans_b, 22.0, 648.0, 246.0, rgb(0xF1F4F9), 0.96, &n2_t);
+    draw_text_centered(
+        &mut canvas,
+        sans_b,
+        22.0,
+        152.0,
+        246.0,
+        rgb(0xF1F4F9),
+        0.96,
+        &n1_t,
+    );
+    draw_text_centered(
+        &mut canvas,
+        sans_b,
+        22.0,
+        648.0,
+        246.0,
+        rgb(0xF1F4F9),
+        0.96,
+        &n2_t,
+    );
 
     // Subtle outer frame
-    stroke_rounded_rect(&mut canvas, 10.0, 10.0, (w - 20) as f32, (h - 20) as f32, 16.0, 1.5, rgb(0xFFFFFF), 0.08);
+    stroke_rounded_rect(
+        &mut canvas,
+        10.0,
+        10.0,
+        (w - 20) as f32,
+        (h - 20) as f32,
+        16.0,
+        1.5,
+        rgb(0xFFFFFF),
+        0.08,
+    );
 
     canvas
 }
@@ -1455,9 +1667,34 @@ fn render_wanted_poster_frame(
     }
 
     // Double espresso border + corner ticks
-    stroke_rounded_rect(&mut canvas, 22.0, 22.0, (w - 44) as f32, (h - 44) as f32, 4.0, 5.0, ink, 0.92);
-    stroke_rounded_rect(&mut canvas, 34.0, 34.0, (w - 68) as f32, (h - 68) as f32, 2.0, 2.0, ink, 0.85);
-    for &(cx, cy) in &[(34.0f32, 34.0f32), (566.0, 34.0), (34.0, 786.0), (566.0, 786.0)] {
+    stroke_rounded_rect(
+        &mut canvas,
+        22.0,
+        22.0,
+        (w - 44) as f32,
+        (h - 44) as f32,
+        4.0,
+        5.0,
+        ink,
+        0.92,
+    );
+    stroke_rounded_rect(
+        &mut canvas,
+        34.0,
+        34.0,
+        (w - 68) as f32,
+        (h - 68) as f32,
+        2.0,
+        2.0,
+        ink,
+        0.85,
+    );
+    for &(cx, cy) in &[
+        (34.0f32, 34.0f32),
+        (566.0, 34.0),
+        (34.0, 786.0),
+        (566.0, 786.0),
+    ] {
         fill_rounded_rect(&mut canvas, cx - 5.0, cy - 5.0, 10.0, 10.0, 1.0, ink, 0.92);
     }
 
@@ -1466,27 +1703,73 @@ fn render_wanted_poster_frame(
     let serif = fonts::serif();
     let sans_r = fonts::sans();
     let wanted_w = measure_text_tracked(disp, 108.0, "WANTED", 6.0);
-    draw_text_tracked(&mut canvas, disp, 108.0, (w as f32 - wanted_w) * 0.5, 134.0, ink, 0.96, 6.0, "WANTED");
+    draw_text_tracked(
+        &mut canvas,
+        disp,
+        108.0,
+        (w as f32 - wanted_w) * 0.5,
+        134.0,
+        ink,
+        0.96,
+        6.0,
+        "WANTED",
+    );
 
     // Decorative rules around DEAD OR ALIVE
     fill_rect(&mut canvas, 72, 148, 528, 151, ink, 0.88);
     let doa = "DEAD OR ALIVE";
     let doa_w = measure_text_tracked(serif, 34.0, doa, 4.0);
-    draw_text_tracked(&mut canvas, serif, 34.0, (w as f32 - doa_w) * 0.5, 186.0, sub_ink, 0.95, 4.0, doa);
+    draw_text_tracked(
+        &mut canvas,
+        serif,
+        34.0,
+        (w as f32 - doa_w) * 0.5,
+        186.0,
+        sub_ink,
+        0.95,
+        4.0,
+        doa,
+    );
     fill_rect(&mut canvas, 72, 198, 286, 200, ink, 0.82);
     fill_rect(&mut canvas, 314, 198, 528, 200, ink, 0.82);
     // Tiny center diamond
     for dy in -5i32..=5 {
         let span = 5 - dy.abs();
-        fill_rect(&mut canvas, 300 - span, 199 + dy, 301 + span, 200 + dy, ink, 0.88);
+        fill_rect(
+            &mut canvas,
+            300 - span,
+            199 + dy,
+            301 + span,
+            200 + dy,
+            ink,
+            0.88,
+        );
     }
 
     // Sepia framed portrait (380x380)
     let px0 = 110u32;
     let py0 = 216u32;
     let psize = 380u32;
-    fill_rect(&mut canvas, px0 as i32 - 8, py0 as i32 - 8, (px0 + psize) as i32 + 8, (py0 + psize) as i32 + 8, rgb(0xD8C190), 0.9);
-    stroke_rounded_rect(&mut canvas, px0 as f32 - 6.0, py0 as f32 - 6.0, psize as f32 + 12.0, psize as f32 + 12.0, 2.0, 3.0, ink, 0.92);
+    fill_rect(
+        &mut canvas,
+        px0 as i32 - 8,
+        py0 as i32 - 8,
+        (px0 + psize) as i32 + 8,
+        (py0 + psize) as i32 + 8,
+        rgb(0xD8C190),
+        0.9,
+    );
+    stroke_rounded_rect(
+        &mut canvas,
+        px0 as f32 - 6.0,
+        py0 as f32 - 6.0,
+        psize as f32 + 12.0,
+        psize as f32 + 12.0,
+        2.0,
+        3.0,
+        ink,
+        0.92,
+    );
 
     let portrait = cover_crop(src, psize, psize);
     let sepia_dark = rgb(0x2B1C11);
@@ -1512,10 +1795,26 @@ fn render_wanted_poster_frame(
             for ch in &mut col {
                 *ch = (*ch as f32 + gn).round().clamp(0.0, 255.0) as u8;
             }
-            blend_over_rgb(&mut canvas, (px0 + x) as i32, (py0 + y) as i32, col, p[3] as f32 / 255.0);
+            blend_over_rgb(
+                &mut canvas,
+                (px0 + x) as i32,
+                (py0 + y) as i32,
+                col,
+                p[3] as f32 / 255.0,
+            );
         }
     }
-    stroke_rounded_rect(&mut canvas, px0 as f32, py0 as f32, psize as f32, psize as f32, 0.0, 2.0, ink, 0.85);
+    stroke_rounded_rect(
+        &mut canvas,
+        px0 as f32,
+        py0 as f32,
+        psize as f32,
+        psize as f32,
+        0.0,
+        2.0,
+        ink,
+        0.85,
+    );
 
     // Uppercase display name
     let name_raw = if display_name.trim().is_empty() {
@@ -1526,7 +1825,16 @@ fn render_wanted_poster_frame(
     let name_upper = name_raw.to_uppercase();
     let name_sz = fit_single_line_size(serif, &name_upper, 36.0, 22.0, 480.0);
     let name_t = truncate_with_ellipsis(serif, name_sz, &name_upper, 480.0);
-    draw_text_centered(&mut canvas, serif, name_sz, 300.0, 636.0, ink, 0.96, &name_t);
+    draw_text_centered(
+        &mut canvas,
+        serif,
+        name_sz,
+        300.0,
+        636.0,
+        ink,
+        0.96,
+        &name_t,
+    );
 
     // Bounty divider + readout
     fill_rect(&mut canvas, 120, 650, 480, 652, ink, 0.6);
@@ -1537,7 +1845,16 @@ fn render_wanted_poster_frame(
     };
     let bounty_sz = fit_single_line_size(disp, bounty_str, 58.0, 32.0, 480.0);
     let bounty_t = truncate_with_ellipsis(disp, bounty_sz, bounty_str, 480.0);
-    draw_text_centered(&mut canvas, disp, bounty_sz, 300.0, 710.0, rgb(0x3D1E13), 0.98, &bounty_t);
+    draw_text_centered(
+        &mut canvas,
+        disp,
+        bounty_sz,
+        300.0,
+        710.0,
+        rgb(0x3D1E13),
+        0.98,
+        &bounty_t,
+    );
 
     // Crime caption wrapped
     let crime_text = if crime.trim().is_empty() {
@@ -1548,7 +1865,16 @@ fn render_wanted_poster_frame(
     let crime_lines = wrap_text(sans_r, 18.0, crime_text, 470.0, 2);
     let base_y = if crime_lines.len() == 1 { 750.0 } else { 738.0 };
     for (i, line) in crime_lines.iter().enumerate() {
-        draw_text_centered(&mut canvas, sans_r, 18.0, 300.0, base_y + i as f32 * 24.0, sub_ink, 0.94, line);
+        draw_text_centered(
+            &mut canvas,
+            sans_r,
+            18.0,
+            300.0,
+            base_y + i as f32 * 24.0,
+            sub_ink,
+            0.94,
+            line,
+        );
     }
 
     canvas
@@ -1568,11 +1894,7 @@ pub fn render_jail_overlay(
     })
 }
 
-fn render_jail_overlay_frame(
-    src: &RgbaImage,
-    inmate_label: &str,
-    bail_paid: bool,
-) -> RgbaImage {
+fn render_jail_overlay_frame(src: &RgbaImage, inmate_label: &str, bail_paid: bool) -> RgbaImage {
     let (w, h) = (512u32, 560u32);
     let cell_h = 488u32;
 
@@ -1593,9 +1915,15 @@ fn render_jail_overlay_frame(
             ];
             let vig = smoothstep(0.45, 1.38, (nx * nx + ny * ny).sqrt()) * 0.42;
             let col = [
-                lerp(lerp(steel[0], p[0] as f32, 0.16), 16.0, vig).round().clamp(0.0, 255.0) as u8,
-                lerp(lerp(steel[1], p[1] as f32, 0.16), 19.0, vig).round().clamp(0.0, 255.0) as u8,
-                lerp(lerp(steel[2], p[2] as f32, 0.16), 25.0, vig).round().clamp(0.0, 255.0) as u8,
+                lerp(lerp(steel[0], p[0] as f32, 0.16), 16.0, vig)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
+                lerp(lerp(steel[1], p[1] as f32, 0.16), 19.0, vig)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
+                lerp(lerp(steel[2], p[2] as f32, 0.16), 25.0, vig)
+                    .round()
+                    .clamp(0.0, 255.0) as u8,
             ];
             blend_over_rgb(&mut canvas, x as i32, y as i32, col, p[3] as f32 / 255.0);
         }
@@ -1603,14 +1931,33 @@ fn render_jail_overlay_frame(
 
     // Subtle height-chart horizontal lines behind bars
     let sans_r = fonts::sans();
-    let heights = ["6'6\"", "6'3\"", "6'0\"", "5'9\"", "5'6\"", "5'3\"", "5'0\"", "4'9\""];
+    let heights = [
+        "6'6\"", "6'3\"", "6'0\"", "5'9\"", "5'6\"", "5'3\"", "5'0\"", "4'9\"",
+    ];
     for (idx, label) in heights.iter().enumerate() {
         let ly = 56 + idx as i32 * 52;
         if ly < cell_h as i32 - 20 {
             let major = idx % 2 == 0;
-            fill_rect(&mut canvas, 0, ly, w as i32, ly + if major { 2 } else { 1 }, rgb(0xC5D0DF), if major { 0.24 } else { 0.12 });
+            fill_rect(
+                &mut canvas,
+                0,
+                ly,
+                w as i32,
+                ly + if major { 2 } else { 1 },
+                rgb(0xC5D0DF),
+                if major { 0.24 } else { 0.12 },
+            );
             if major {
-                draw_text(&mut canvas, sans_r, 12.0, 10.0, ly as f32 - 4.0, rgb(0xD8E1EE), 0.36, label);
+                draw_text(
+                    &mut canvas,
+                    sans_r,
+                    12.0,
+                    10.0,
+                    ly as f32 - 4.0,
+                    rgb(0xD8E1EE),
+                    0.36,
+                    label,
+                );
             }
         }
     }
@@ -1629,7 +1976,13 @@ fn render_jail_overlay_frame(
         for sy in 0..cell_h {
             for dx in 0..14 {
                 let t = dx as f32 / 14.0;
-                blend_over_rgb(&mut canvas, (bx + bar_w) as i32 + dx, sy as i32, rgb(0x090B0E), (1.0 - t) * 0.42);
+                blend_over_rgb(
+                    &mut canvas,
+                    (bx + bar_w) as i32 + dx,
+                    sy as i32,
+                    rgb(0x090B0E),
+                    (1.0 - t) * 0.42,
+                );
             }
         }
         // Cylindrical shaded bar
@@ -1646,7 +1999,15 @@ fn render_jail_overlay_frame(
             } else {
                 lerp_rgb(gunmetal, dark_edge, (u - 0.62) / 0.38)
             };
-            fill_rect(&mut canvas, bxi + dx, 0, bxi + dx + 1, cell_h as i32, col, 1.0);
+            fill_rect(
+                &mut canvas,
+                bxi + dx,
+                0,
+                bxi + dx + 1,
+                cell_h as i32,
+                col,
+                1.0,
+            );
         }
     }
 
@@ -1676,9 +2037,38 @@ fn render_jail_overlay_frame(
         let mut stamp = RgbaImage::new(sw, sh);
         let stamp_green = rgb(0x22C55E);
         let stamp_bg = rgb(0x0D3B1E);
-        fill_rounded_rect(&mut stamp, 4.0, 4.0, (sw - 8) as f32, (sh - 8) as f32, 12.0, stamp_bg, 0.84);
-        stroke_rounded_rect(&mut stamp, 6.0, 6.0, (sw - 12) as f32, (sh - 12) as f32, 10.0, 6.0, stamp_green, 0.98);
-        stroke_rounded_rect(&mut stamp, 16.0, 16.0, (sw - 32) as f32, (sh - 32) as f32, 6.0, 2.5, stamp_green, 0.92);
+        fill_rounded_rect(
+            &mut stamp,
+            4.0,
+            4.0,
+            (sw - 8) as f32,
+            (sh - 8) as f32,
+            12.0,
+            stamp_bg,
+            0.84,
+        );
+        stroke_rounded_rect(
+            &mut stamp,
+            6.0,
+            6.0,
+            (sw - 12) as f32,
+            (sh - 12) as f32,
+            10.0,
+            6.0,
+            stamp_green,
+            0.98,
+        );
+        stroke_rounded_rect(
+            &mut stamp,
+            16.0,
+            16.0,
+            (sw - 32) as f32,
+            (sh - 32) as f32,
+            6.0,
+            2.5,
+            stamp_green,
+            0.92,
+        );
         let disp = fonts::display();
         let text = "BAIL PAID";
         let tw = measure_text_tracked(disp, 64.0, text, 4.0);
@@ -1706,8 +2096,24 @@ fn render_jail_overlay_frame(
     }
 
     // Bottom prison slate band
-    fill_rect(&mut canvas, 0, cell_h as i32, w as i32, h as i32, rgb(0x1B2029), 1.0);
-    fill_rect(&mut canvas, 0, cell_h as i32, w as i32, cell_h as i32 + 3, highlight, 0.55);
+    fill_rect(
+        &mut canvas,
+        0,
+        cell_h as i32,
+        w as i32,
+        h as i32,
+        rgb(0x1B2029),
+        1.0,
+    );
+    fill_rect(
+        &mut canvas,
+        0,
+        cell_h as i32,
+        w as i32,
+        cell_h as i32 + 3,
+        highlight,
+        0.55,
+    );
 
     let label = if inmate_label.trim().is_empty() {
         "INMATE"
@@ -1718,7 +2124,16 @@ fn render_jail_overlay_frame(
     let label_up = label.to_uppercase();
     let lsz = fit_single_line_size(disp, &label_up, 40.0, 24.0, 440.0);
     let label_t = truncate_with_ellipsis(disp, lsz, &label_up, 440.0);
-    draw_text_centered(&mut canvas, disp, lsz, w as f32 * 0.5, cell_h as f32 + 50.0, rgb(0xE8EDF5), 0.98, &label_t);
+    draw_text_centered(
+        &mut canvas,
+        disp,
+        lsz,
+        w as f32 * 0.5,
+        cell_h as f32 + 50.0,
+        rgb(0xE8EDF5),
+        0.98,
+        &label_t,
+    );
 
     canvas
 }
@@ -1773,7 +2188,6 @@ pub fn render_bonkify(bonker_avatar: &[u8], target_avatar: &[u8]) -> Result<Vec<
 }
 
 fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
-
     let (w, h) = (760u32, 440u32);
     let cream = rgb(0xFDF6E3);
     let cream_shade = rgb(0xEFE1C1);
@@ -1835,9 +2249,39 @@ fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
     // Comic starburst at impact point
     let icx = 468.0;
     let icy = 152.0;
-    draw_starburst(&mut canvas, icx, icy, 122.0, 62.0, 11, 0.22, rgb(0xE63946), Some(ink));
-    draw_starburst(&mut canvas, icx, icy, 98.0, 50.0, 11, 0.22, rgb(0xFF8A2B), None);
-    draw_starburst(&mut canvas, icx, icy, 72.0, 38.0, 11, 0.22, rgb(0xFFD43B), None);
+    draw_starburst(
+        &mut canvas,
+        icx,
+        icy,
+        122.0,
+        62.0,
+        11,
+        0.22,
+        rgb(0xE63946),
+        Some(ink),
+    );
+    draw_starburst(
+        &mut canvas,
+        icx,
+        icy,
+        98.0,
+        50.0,
+        11,
+        0.22,
+        rgb(0xFF8A2B),
+        None,
+    );
+    draw_starburst(
+        &mut canvas,
+        icx,
+        icy,
+        72.0,
+        38.0,
+        11,
+        0.22,
+        rgb(0xFFD43B),
+        None,
+    );
 
     // Target avatar on right — vertically squashed (scale_y = 0.62, widened)
     let target_base = 182.0f32;
@@ -1847,7 +2291,14 @@ fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
     let tcy = 314.0f32;
     blit_ellipse_avatar(&mut canvas, target, tcx, tcy, trx, try_);
     // Tiny comedic impact redness near crown
-    fill_soft_glow(&mut canvas, tcx - 24.0, tcy - try_ * 0.55, 42.0, rgb(0xFF4D4D), 0.24);
+    fill_soft_glow(
+        &mut canvas,
+        tcx - 24.0,
+        tcy - try_ * 0.55,
+        42.0,
+        rgb(0xFF4D4D),
+        0.24,
+    );
     stroke_ellipse(&mut canvas, tcx, tcy, trx, try_, 5.0, ink, 1.0);
 
     // Wooden bat angled from bonker toward target's head
@@ -1860,13 +2311,43 @@ fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
     // Main bat body
     fill_capsule(&mut canvas, bx0, by0, bx1, by1, 8.5, 21.0, bat_wood, 1.0);
     // Wood shade along lower edge
-    fill_capsule(&mut canvas, bx0 + 1.0, by0 + 4.0, bx1 + 1.0, by1 + 7.0, 4.0, 11.0, bat_shade, 0.55);
+    fill_capsule(
+        &mut canvas,
+        bx0 + 1.0,
+        by0 + 4.0,
+        bx1 + 1.0,
+        by1 + 7.0,
+        4.0,
+        11.0,
+        bat_shade,
+        0.55,
+    );
     // Specular wood highlight along upper edge
-    fill_capsule(&mut canvas, bx0 + 8.0, by0 - 4.0, bx1 - 14.0, by1 - 8.0, 2.5, 6.5, bat_hi, 0.72);
+    fill_capsule(
+        &mut canvas,
+        bx0 + 8.0,
+        by0 - 4.0,
+        bx1 - 14.0,
+        by1 - 8.0,
+        2.5,
+        6.5,
+        bat_hi,
+        0.72,
+    );
     // Wrapped dark grip handle
     let gx1 = lerp(bx0, bx1, 0.30);
     let gy1 = lerp(by0, by1, 0.30);
-    fill_capsule(&mut canvas, bx0, by0, gx1, gy1, 9.0, 10.5, rgb(0x3B2F2F), 1.0);
+    fill_capsule(
+        &mut canvas,
+        bx0,
+        by0,
+        gx1,
+        gy1,
+        9.0,
+        10.5,
+        rgb(0x3B2F2F),
+        1.0,
+    );
     fill_circle(&mut canvas, bx0 - 3.0, by0 + 1.0, 11.5, ink, 1.0);
     fill_circle(&mut canvas, bx0 - 3.0, by0 + 1.0, 7.5, rgb(0x5C4636), 1.0);
 
@@ -1880,11 +2361,31 @@ fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
     // "BONK!" rotated comic lettering inside starburst
     let mut bonk_buf = RgbaImage::new(220, 96);
     let disp = fonts::display();
-    draw_text_outlined_centered(&mut bonk_buf, disp, 64.0, 110.0, 70.0, rgb(0xFFFDF5), ink, 5, "BONK!");
+    draw_text_outlined_centered(
+        &mut bonk_buf,
+        disp,
+        64.0,
+        110.0,
+        70.0,
+        rgb(0xFFFDF5),
+        ink,
+        5,
+        "BONK!",
+    );
     blit_rotated(&mut canvas, &bonk_buf, icx + 4.0, icy - 6.0, -0.18, 1.0);
 
     // Outer comic panel border
-    stroke_rounded_rect(&mut canvas, 10.0, 10.0, (w - 20) as f32, (h - 20) as f32, 6.0, 8.0, ink, 1.0);
+    stroke_rounded_rect(
+        &mut canvas,
+        10.0,
+        10.0,
+        (w - 20) as f32,
+        (h - 20) as f32,
+        6.0,
+        8.0,
+        ink,
+        1.0,
+    );
 
     canvas
 }
@@ -1913,22 +2414,8 @@ pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
         .collect();
 
     // Deterministic violent jitter offsets (±8px)
-    let av_offsets: [(i32, i32); 6] = [
-        (-8, -6),
-        (7, -8),
-        (-5, 8),
-        (8, 5),
-        (-7, 2),
-        (4, -7),
-    ];
-    let txt_offsets: [(i32, i32); 6] = [
-        (3, 1),
-        (-3, -2),
-        (2, -1),
-        (-2, 2),
-        (3, -1),
-        (-3, 1),
-    ];
+    let av_offsets: [(i32, i32); 6] = [(-8, -6), (7, -8), (-5, 8), (8, 5), (-7, 2), (4, -7)];
+    let txt_offsets: [(i32, i32); 6] = [(3, 1), (-3, -2), (2, -1), (-2, 2), (3, -1), (-3, 1)];
 
     let mut frames = Vec::with_capacity(frame_count);
     for i in 0..frame_count {
@@ -1947,7 +2434,9 @@ pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
                 let alpha = p[3] as f32 / 255.0;
                 // Blend crimson rage tint #FF1E2D onto RGB, then alpha-blend over crimson background
                 let tinted = [
-                    lerp(p[0] as f32, 255.0, red_mix + 0.05).round().clamp(0.0, 255.0) as u8,
+                    lerp(p[0] as f32, 255.0, red_mix + 0.05)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
                     lerp(p[1] as f32, 30.0, red_mix).round().clamp(0.0, 255.0) as u8,
                     lerp(p[2] as f32, 45.0, red_mix).round().clamp(0.0, 255.0) as u8,
                 ];
@@ -1956,14 +2445,48 @@ pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
         }
 
         // Solid crimson bottom banner
-        fill_rect(&mut frame, 0, top_h as i32, w as i32, h as i32, rgb(0xE01122), 1.0);
-        fill_rect(&mut frame, 0, top_h as i32, w as i32, top_h as i32 + 3, rgb(0x7A0913), 1.0);
+        fill_rect(
+            &mut frame,
+            0,
+            top_h as i32,
+            w as i32,
+            h as i32,
+            rgb(0xE01122),
+            1.0,
+        );
+        fill_rect(
+            &mut frame,
+            0,
+            top_h as i32,
+            w as i32,
+            top_h as i32 + 3,
+            rgb(0x7A0913),
+            1.0,
+        );
 
         let (tx, ty) = txt_offsets[i % txt_offsets.len()];
         let tcx = w as f32 * 0.5 + tx as f32;
         let tby = top_h as f32 + 39.0 + ty as f32;
-        draw_text_centered(&mut frame, disp, 40.0, tcx + 2.0, tby + 2.0, rgb(0x5B060D), 0.9, "TRIGGERED");
-        draw_text_centered(&mut frame, disp, 40.0, tcx, tby, rgb(0xFFFFFF), 1.0, "TRIGGERED");
+        draw_text_centered(
+            &mut frame,
+            disp,
+            40.0,
+            tcx + 2.0,
+            tby + 2.0,
+            rgb(0x5B060D),
+            0.9,
+            "TRIGGERED",
+        );
+        draw_text_centered(
+            &mut frame,
+            disp,
+            40.0,
+            tcx,
+            tby,
+            rgb(0xFFFFFF),
+            1.0,
+            "TRIGGERED",
+        );
 
         frames.push((frame.into_raw(), 5)); // 5 centiseconds = 50ms
     }
@@ -2001,7 +2524,17 @@ fn draw_pet_hand(canvas: &mut RgbaImage, cx: f32, top_y: f32, tilt: f32, squash:
 
     // Dark outline layer
     for &(a, b, ra, rb) in &segments {
-        fill_capsule(&mut hand, a.0, a.1, b.0, b.1, ra + 2.8, rb + 2.8, outline, 1.0);
+        fill_capsule(
+            &mut hand,
+            a.0,
+            a.1,
+            b.0,
+            b.1,
+            ra + 2.8,
+            rb + 2.8,
+            outline,
+            1.0,
+        );
     }
     // Main peach skin fill
     for &(a, b, ra, rb) in &segments {
@@ -2009,13 +2542,33 @@ fn draw_pet_hand(canvas: &mut RgbaImage, cx: f32, top_y: f32, tilt: f32, squash:
     }
     // Subtle shading on underside of fingers & palm
     for &((ax, ay), (bx, by), ra, rb) in &segments[2..6] {
-        fill_capsule(&mut hand, ax, ay + 2.0, bx, by + 2.0, ra * 0.55, rb * 0.55, skin_shade, 0.55);
+        fill_capsule(
+            &mut hand,
+            ax,
+            ay + 2.0,
+            bx,
+            by + 2.0,
+            ra * 0.55,
+            rb * 0.55,
+            skin_shade,
+            0.55,
+        );
     }
     // Highlight on back of hand
     fill_ellipse(&mut hand, 54.0, 20.0, 18.0, 7.0, skin_hi, 0.65);
     // Tiny knuckle creases
     for &(kx, ky) in &[(28.0f32, 38.0f32), (39.0, 43.0), (52.0, 44.0)] {
-        fill_capsule(&mut hand, kx, ky - 2.0, kx + 5.0, ky + 3.0, 0.9, 0.9, outline, 0.45);
+        fill_capsule(
+            &mut hand,
+            kx,
+            ky - 2.0,
+            kx + 5.0,
+            ky + 3.0,
+            0.9,
+            0.9,
+            outline,
+            0.45,
+        );
     }
 
     // Squash hand slightly wider on impact
@@ -2023,7 +2576,14 @@ fn draw_pet_hand(canvas: &mut RgbaImage, cx: f32, top_y: f32, tilt: f32, squash:
     let stretch_h = (hh as f32 * (1.0 - 0.10 * squash)).round() as u32;
     let scaled_hand = imageops::resize(&hand, stretch_w, stretch_h, FilterType::Triangle);
 
-    blit_rotated(canvas, &scaled_hand, cx, top_y + stretch_h as f32 * 0.5, tilt, 1.0);
+    blit_rotated(
+        canvas,
+        &scaled_hand,
+        cx,
+        top_y + stretch_h as f32 * 0.5,
+        tilt,
+        1.0,
+    );
 }
 
 pub fn render_petpet_gif(avatar: &[u8], fps: u8) -> Result<Vec<u8>, String> {
@@ -2062,14 +2622,28 @@ pub fn render_petpet_gif(avatar: &[u8], fps: u8) -> Result<Vec<u8>, String> {
         let cx = 64.0f32;
 
         // Subtle soft drop shadow below avatar
-        fill_ellipse(&mut frame, cx, bottom_y - 2.0, rx * 0.92, 6.0, rgb(0x282032), 0.25);
+        fill_ellipse(
+            &mut frame,
+            cx,
+            bottom_y - 2.0,
+            rx * 0.92,
+            6.0,
+            rgb(0x282032),
+            0.25,
+        );
 
         blit_ellipse_avatar(&mut frame, base_av, cx, cy, rx, ry);
 
         // Cartoon hand patting in sync with squish curve
         let hand_top_y = 2.0 + squash * 22.0;
         let hand_tilt = -0.10 + squash * 0.16;
-        draw_pet_hand(&mut frame, 66.0 + (phase.sin() * 2.0), hand_top_y, hand_tilt, squash);
+        draw_pet_hand(
+            &mut frame,
+            66.0 + (phase.sin() * 2.0),
+            hand_top_y,
+            hand_tilt,
+            squash,
+        );
 
         // GIF transparency is binary; snap near-transparent pixels cleanly to prevent halo fringes
         for p in frame.pixels_mut() {

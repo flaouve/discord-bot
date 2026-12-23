@@ -567,7 +567,9 @@ impl DiscordClient for FakeClient {
         if let Some(url) = st.user_avatars.get(user_id) {
             return Ok(url.clone());
         }
-        Ok(format!("https://cdn.discordapp.com/embed/avatars/0.png?u={user_id}"))
+        Ok(format!(
+            "https://cdn.discordapp.com/embed/avatars/0.png?u={user_id}"
+        ))
     }
 
     async fn channel_message_send(
@@ -1251,7 +1253,10 @@ impl DiscordClient for FakeClient {
             .unwrap_or_default())
     }
 
-    async fn fetch_discord_template(&self, code: &str) -> Result<DiscordTemplateData, DiscordError> {
+    async fn fetch_discord_template(
+        &self,
+        code: &str,
+    ) -> Result<DiscordTemplateData, DiscordError> {
         let st = self.state.lock().unwrap();
         st.discord_templates
             .get(code)

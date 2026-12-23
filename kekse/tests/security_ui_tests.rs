@@ -213,12 +213,7 @@ fn component_click(actor_id: &str, perms: u64, custom_id: &str) -> Interaction {
     component_select(actor_id, perms, custom_id, vec![])
 }
 
-fn component_select(
-    actor_id: &str,
-    perms: u64,
-    custom_id: &str,
-    values: Vec<&str>,
-) -> Interaction {
+fn component_select(actor_id: &str, perms: u64, custom_id: &str, values: Vec<&str>) -> Interaction {
     Interaction {
         id: "int-comp".to_string(),
         kind: InteractionType::MessageComponent,
@@ -242,7 +237,12 @@ fn component_select(
     }
 }
 
-fn modal_submit(actor_id: &str, perms: u64, custom_id: &str, pairs: &[(&str, &str)]) -> Interaction {
+fn modal_submit(
+    actor_id: &str,
+    perms: u64,
+    custom_id: &str,
+    pairs: &[(&str, &str)],
+) -> Interaction {
     Interaction {
         id: "int-modal".to_string(),
         kind: InteractionType::ModalSubmit,
@@ -451,7 +451,14 @@ async fn security_overview_preserves_legacy_ids_theme_and_limits() {
             let vals: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
             assert_eq!(
                 vals,
-                vec!["overview", "honeypot", "filters", "antiraid", "antinuke", "isolation"]
+                vec![
+                    "overview",
+                    "honeypot",
+                    "filters",
+                    "antiraid",
+                    "antinuke",
+                    "isolation"
+                ]
             );
         }
         other => panic!("expected StringSelectMenu in row 1, got {other:?}"),
@@ -685,7 +692,11 @@ async fn security_antiraid_and_antinuke_tabs_are_admin_gated_and_validate_modals
     let client = setup_client();
 
     // Non-admin (MANAGE_GUILD only) cannot open antiraid/antinuke or toggle antinuke
-    for cid in ["security_ui:toggle_antinuke", "security_ui:toggle_webhook", "security_ui:toggle_autorestore"] {
+    for cid in [
+        "security_ui:toggle_antinuke",
+        "security_ui:toggle_webhook",
+        "security_ui:toggle_autorestore",
+    ] {
         app.router
             .handle_interaction(
                 client.clone(),
@@ -1200,7 +1211,10 @@ async fn bare_bypass_command_rejects_user_without_manage_guild() {
 
     let resp = last_resp(&client);
     let data = resp.data.expect("expected ephemeral rejection data");
-    assert!(data.embeds.is_empty(), "unauthorized user must not see panel");
+    assert!(
+        data.embeds.is_empty(),
+        "unauthorized user must not see panel"
+    );
     assert_eq!(
         data.content,
         "You need Manage Server permission to manage bypass entries."

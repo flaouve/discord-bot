@@ -136,55 +136,130 @@ const WYR_QUESTIONS: [(&str, &str); 52] = [
     ("Always be 10 minutes early", "Always be 5 minutes late"),
     ("Have the ability to fly", "Have the ability to teleport"),
     ("Live without music", "Live without movies and TV"),
-    ("Know all of history's secrets", "Know all of the future's tech"),
-    ("Only eat sweet foods forever", "Only eat savory foods forever"),
-    ("Have a rewind button for life", "Have a pause button for life"),
-    ("Speak every human language fluently", "Speak with every animal"),
-    ("Always have perfect Wi-Fi", "Always have a full phone battery"),
+    (
+        "Know all of history's secrets",
+        "Know all of the future's tech",
+    ),
+    (
+        "Only eat sweet foods forever",
+        "Only eat savory foods forever",
+    ),
+    (
+        "Have a rewind button for life",
+        "Have a pause button for life",
+    ),
+    (
+        "Speak every human language fluently",
+        "Speak with every animal",
+    ),
+    (
+        "Always have perfect Wi-Fi",
+        "Always have a full phone battery",
+    ),
     ("Explore the deepest ocean", "Explore outer space"),
-    ("Live in a cozy mountain cabin", "Live in a sleek seaside loft"),
-    ("Never wait in traffic again", "Never wait in a checkout line again"),
+    (
+        "Live in a cozy mountain cabin",
+        "Live in a sleek seaside loft",
+    ),
+    (
+        "Never wait in traffic again",
+        "Never wait in a checkout line again",
+    ),
     ("Have unlimited books", "Have unlimited travel miles"),
-    ("Always know when someone is joking", "Always have the perfect comeback"),
+    (
+        "Always know when someone is joking",
+        "Always have the perfect comeback",
+    ),
     ("Give up coffee/tea forever", "Give up desserts forever"),
-    ("Read minds for 10 minutes a day", "Be invisible for 10 minutes a day"),
+    (
+        "Read minds for 10 minutes a day",
+        "Be invisible for 10 minutes a day",
+    ),
     ("Be a master chef", "Be a master musician"),
     ("Have a pet dragon", "Have a pet phoenix"),
     ("Live 100 years in the past", "Live 100 years in the future"),
     ("Only watch comedies", "Only watch sci-fi & fantasy"),
-    ("Sleep 4 hours and feel fully rested", "Have zero need for food"),
+    (
+        "Sleep 4 hours and feel fully rested",
+        "Have zero need for food",
+    ),
     ("Win an Olympic gold medal", "Win a Nobel Prize"),
     ("Always have warm socks", "Always have a cool pillow"),
-    ("Spend a week in total silence", "Spend a week without any screens"),
-    ("Have every movie spoiled forever", "Never watch sequels again"),
-    ("Have a photographic memory", "Learn any new skill twice as fast"),
-    ("Always find $20 in your pocket", "Always get the best seat everywhere"),
+    (
+        "Spend a week in total silence",
+        "Spend a week without any screens",
+    ),
+    (
+        "Have every movie spoiled forever",
+        "Never watch sequels again",
+    ),
+    (
+        "Have a photographic memory",
+        "Learn any new skill twice as fast",
+    ),
+    (
+        "Always find $20 in your pocket",
+        "Always get the best seat everywhere",
+    ),
     ("Fight one horse-sized duck", "Fight 100 duck-sized horses"),
     ("Control the weather", "Control traffic lights"),
     ("Own a private island", "Own a private retro arcade"),
     ("Never lose your keys again", "Never stub your toe again"),
-    ("Have permanently messy hair", "Always wear slightly damp shoes"),
-    ("Live inside your favorite video game", "Live inside your favorite book"),
-    ("Always smell fresh baked bread", "Always smell rain on warm pavement"),
+    (
+        "Have permanently messy hair",
+        "Always wear slightly damp shoes",
+    ),
+    (
+        "Live inside your favorite video game",
+        "Live inside your favorite book",
+    ),
+    (
+        "Always smell fresh baked bread",
+        "Always smell rain on warm pavement",
+    ),
     ("Type at 200 WPM", "Speak like a movie trailer narrator"),
     ("Skip winter every year", "Skip summer every year"),
-    ("Eat tacos every Tuesday forever", "Eat pizza every Friday forever"),
-    ("Have a tiny personal cloud", "Have fireflies follow you at night"),
+    (
+        "Eat tacos every Tuesday forever",
+        "Eat pizza every Friday forever",
+    ),
+    (
+        "Have a tiny personal cloud",
+        "Have fireflies follow you at night",
+    ),
     ("Never have to do laundry", "Never have to wash dishes"),
     ("Master drawing and painting", "Master coding and robotics"),
     ("Be famous on the internet", "Be quietly rich and anonymous"),
-    ("Wake up effortlessly at 6 AM", "Focus deeply on anything for 4 hours"),
+    (
+        "Wake up effortlessly at 6 AM",
+        "Focus deeply on anything for 4 hours",
+    ),
     ("Visit every country on Earth", "Visit the Moon once"),
     ("Only use dark mode forever", "Only use light mode forever"),
-    ("Find every lost sock in existence", "Find the perfect playlist every time"),
+    (
+        "Find every lost sock in existence",
+        "Find the perfect playlist every time",
+    ),
     ("Have a lightsaber", "Have a working hoverboard"),
-    ("Spend a night in a museum", "Spend a night in an empty theme park"),
+    (
+        "Spend a night in a museum",
+        "Spend a night in an empty theme park",
+    ),
     ("Be able to breathe underwater", "Be able to walk on clouds"),
     ("Always win at board games", "Always win at trivia nights"),
-    ("Have a talking cat", "Have a loyal golden retriever sidekick"),
-    ("Be the funniest person in the room", "Be the wisest person in the room"),
+    (
+        "Have a talking cat",
+        "Have a loyal golden retriever sidekick",
+    ),
+    (
+        "Be the funniest person in the room",
+        "Be the wisest person in the room",
+    ),
     ("Write a bestselling novel", "Direct a blockbuster film"),
-    ("Have free streaming forever", "Have free concert tickets forever"),
+    (
+        "Have free streaming forever",
+        "Have free concert tickets forever",
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -591,7 +666,9 @@ fn extract_opponent(interaction: &Interaction) -> Result<Option<(String, String)
     }
     if let Some(resolved) = cmd.get_resolved_user(opp_id) {
         if resolved.bot {
-            return Err("You cannot challenge a bot — omit `opponent` to play against me!".to_string());
+            return Err(
+                "You cannot challenge a bot — omit `opponent` to play against me!".to_string(),
+            );
         }
         let name = if !resolved.global_name.trim().is_empty() {
             resolved.global_name.trim().to_string()
@@ -617,11 +694,36 @@ pub fn register_games(router: &Router, svc: Arc<GamesService>) {
     let contexts = Some(helpers::all_contexts());
     let integration_types = Some(helpers::all_installations());
 
-    register_rps(router, svc.clone(), contexts.clone(), integration_types.clone());
-    register_ttt(router, svc.clone(), contexts.clone(), integration_types.clone());
-    register_c4(router, svc.clone(), contexts.clone(), integration_types.clone());
-    register_tod(router, svc.clone(), contexts.clone(), integration_types.clone());
-    register_wyr(router, svc.clone(), contexts.clone(), integration_types.clone());
+    register_rps(
+        router,
+        svc.clone(),
+        contexts.clone(),
+        integration_types.clone(),
+    );
+    register_ttt(
+        router,
+        svc.clone(),
+        contexts.clone(),
+        integration_types.clone(),
+    );
+    register_c4(
+        router,
+        svc.clone(),
+        contexts.clone(),
+        integration_types.clone(),
+    );
+    register_tod(
+        router,
+        svc.clone(),
+        contexts.clone(),
+        integration_types.clone(),
+    );
+    register_wyr(
+        router,
+        svc.clone(),
+        contexts.clone(),
+        integration_types.clone(),
+    );
     register_guess(router, svc, contexts, integration_types);
 }
 
@@ -761,7 +863,9 @@ fn register_rps(
                                             s.finished = true;
                                             let (o1, o2) = match choice.beats(p2_pick) {
                                                 Some(true) => (GameOutcome::Win, GameOutcome::Loss),
-                                                Some(false) => (GameOutcome::Loss, GameOutcome::Win),
+                                                Some(false) => {
+                                                    (GameOutcome::Loss, GameOutcome::Win)
+                                                }
                                                 None => (GameOutcome::Draw, GameOutcome::Draw),
                                             };
                                             let mut outcomes = vec![(s.p1_id.clone(), o1)];
@@ -1166,11 +1270,8 @@ fn register_ttt(
                                                 }
                                             }
                                         }
-                                        let outcomes = if s.finished {
-                                            ttt_outcomes(s)
-                                        } else {
-                                            vec![]
-                                        };
+                                        let outcomes =
+                                            if s.finished { ttt_outcomes(s) } else { vec![] };
                                         TttStep::Update {
                                             data: render_ttt(s, game_id),
                                             outcomes,
@@ -1188,7 +1289,12 @@ fn register_ttt(
 
             match step {
                 TttStep::Expired => {
-                    reply_ephemeral(client.as_ref(), &interaction, "This Tic-Tac-Toe game expired.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "This Tic-Tac-Toe game expired.",
+                    )
+                    .await;
                 }
                 TttStep::Err(msg) => {
                     reply_ephemeral(client.as_ref(), &interaction, msg).await;
@@ -1451,7 +1557,8 @@ fn register_c4(
                                         s.turn = if s.turn == 1 { 2 } else { 1 };
                                         if s.p2_id.is_none() && s.turn == 2 {
                                             if let Some(ai_col) = c4_best_column(&s.board, 2) {
-                                                if let Some(ai_row) = c4_drop_row(&s.board, ai_col) {
+                                                if let Some(ai_row) = c4_drop_row(&s.board, ai_col)
+                                                {
                                                     s.board[ai_row][ai_col] = 2;
                                                     if c4_check_win(&s.board, 2) {
                                                         s.winner = Some(2);
@@ -1484,7 +1591,12 @@ fn register_c4(
 
             match step {
                 C4Step::Expired => {
-                    reply_ephemeral(client.as_ref(), &interaction, "This Connect 4 game expired.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        "This Connect 4 game expired.",
+                    )
+                    .await;
                 }
                 C4Step::Err(msg) => {
                     reply_ephemeral(client.as_ref(), &interaction, msg).await;
@@ -1878,10 +1990,12 @@ fn render_wyr(s: &WyrSession, game_id: &str) -> InteractionResponseData {
     let votes_a = s.votes.values().filter(|&&v| v == 0).count();
     let votes_b = s.votes.values().filter(|&&v| v == 1).count();
     let total = votes_a + votes_b;
-    let pct_a = (votes_a * 100 + total / 2)
-        .checked_div(total)
-        .unwrap_or(0) as u8;
-    let pct_b = if total == 0 { 0 } else { 100u8.saturating_sub(pct_a) };
+    let pct_a = (votes_a * 100 + total / 2).checked_div(total).unwrap_or(0) as u8;
+    let pct_b = if total == 0 {
+        0
+    } else {
+        100u8.saturating_sub(pct_a)
+    };
     let bar_a = helpers::progress_bar(pct_a, 10);
     let bar_b = helpers::progress_bar(pct_b, 10);
 
@@ -2421,7 +2535,10 @@ async fn send_ephemeral_followup(
         flags: EPHEMERAL_FLAG,
         ..Default::default()
     };
-    if let Err(err) = client.followup_message_create_complex(interaction, data).await {
+    if let Err(err) = client
+        .followup_message_create_complex(interaction, data)
+        .await
+    {
         error!(error = %err, "failed to send ephemeral game followup");
     }
 }

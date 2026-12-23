@@ -65,9 +65,14 @@ pub fn parse_template_code(input: &str) -> Result<String, String> {
 }
 
 fn strip_http_scheme(s: &str) -> (&str, bool) {
-    if s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+    if s.get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
         (s.get(8..).unwrap_or(""), true)
-    } else if s.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) {
+    } else if s
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+    {
         (s.get(7..).unwrap_or(""), true)
     } else {
         (s, false)
@@ -80,8 +85,7 @@ fn strip_known_template_prefix(s: &str) -> Option<&str> {
         "discord.com/template/",
         "discordapp.com/template/",
     ] {
-        if s
-            .get(..prefix.len())
+        if s.get(..prefix.len())
             .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
         {
             return s.get(prefix.len()..);
@@ -500,7 +504,12 @@ mod tests {
         let parsed = parse_discord_template_json(json).expect("valid template json");
         assert_eq!(parsed.snapshot.guild_id, "0");
 
-        let role_ids: Vec<&str> = parsed.snapshot.roles.iter().map(|r| r.id.as_str()).collect();
+        let role_ids: Vec<&str> = parsed
+            .snapshot
+            .roles
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect();
         assert_eq!(role_ids, vec!["5", "10", "20"]);
 
         let channel_ids: Vec<&str> = parsed

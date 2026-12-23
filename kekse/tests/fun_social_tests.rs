@@ -383,14 +383,20 @@ async fn marriage_full_lifecycle_in_group_dm() {
         .handle_interaction(dc.clone(), dm_button("u1", &acc_id))
         .await;
     let err_r = client.responses().pop().unwrap();
-    assert_eq!(err_r.resp.data.unwrap().flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert_eq!(
+        err_r.resp.data.unwrap().flags & EPHEMERAL_FLAG,
+        EPHEMERAL_FLAG
+    );
     assert!(repo.get_marriage("u1").await.unwrap().is_none());
 
     router
         .handle_interaction(dc.clone(), dm_button("u3", &acc_id))
         .await;
     let err_r = client.responses().pop().unwrap();
-    assert_eq!(err_r.resp.data.unwrap().flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert_eq!(
+        err_r.resp.data.unwrap().flags & EPHEMERAL_FLAG,
+        EPHEMERAL_FLAG
+    );
     assert!(repo.get_marriage("u1").await.unwrap().is_none());
 
     // Target accepts
@@ -551,8 +557,10 @@ async fn marriage_full_lifecycle_in_group_dm() {
         HashMap::new(),
     );
     router.handle_interaction(dc.clone(), single_status).await;
-    assert!(embed_all_text(&client.responses().pop().unwrap().resp.data.unwrap().embeds[0])
-        .contains("Currently single"));
+    assert!(
+        embed_all_text(&client.responses().pop().unwrap().resp.data.unwrap().embeds[0])
+            .contains("Currently single")
+    );
 
     // Never uses channel_message_send
     assert!(client.state.lock().unwrap().messages.is_empty());
@@ -587,12 +595,17 @@ async fn profile_aggregates_stats_and_all_badges_in_group_dm() {
         repo.increment_interaction("u1", "u2", "hug").await.unwrap();
     }
     for _ in 0..5 {
-        repo.increment_interaction("u1", "u3", "bonk").await.unwrap();
+        repo.increment_interaction("u1", "u3", "bonk")
+            .await
+            .unwrap();
     }
     for _ in 0..10 {
         repo.increment_interaction("u2", "u1", "pat").await.unwrap();
     }
-    let prop = repo.create_proposal("u1", "u2", "Diamond Ring").await.unwrap();
+    let prop = repo
+        .create_proposal("u1", "u2", "Diamond Ring")
+        .await
+        .unwrap();
     repo.accept_proposal(prop.id, "u2").await.unwrap();
     repo.adopt("u1", "kid1").await.unwrap();
     repo.adopt("mom1", "u1").await.unwrap();
@@ -819,7 +832,10 @@ async fn confess_direct_publish_is_anonymous_and_supports_thread_and_reply() {
         .await;
 
     let eph = client.responses().pop().unwrap();
-    assert_eq!(eph.resp.data.unwrap().flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert_eq!(
+        eph.resp.data.unwrap().flags & EPHEMERAL_FLAG,
+        EPHEMERAL_FLAG
+    );
 
     let sent = client.state.lock().unwrap().complex_messages.clone();
     assert_eq!(sent.len(), 1);
@@ -976,7 +992,10 @@ async fn confess_mod_queue_approve_reject_and_cross_guild_isolation() {
 
     // Non-mod rejected
     router
-        .handle_interaction(dc.clone(), guild_button("g1", "ch-mod", "normie", 0, &app_1))
+        .handle_interaction(
+            dc.clone(),
+            guild_button("g1", "ch-mod", "normie", 0, &app_1),
+        )
         .await;
     assert_eq!(
         client.responses().pop().unwrap().resp.data.unwrap().flags & EPHEMERAL_FLAG,
@@ -1115,7 +1134,13 @@ async fn confess_require_approval_without_channel_fails_closed() {
     assert_eq!(data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
     assert!(data.content.to_lowercase().contains("approval_channel"));
     // Settings were NOT saved.
-    assert!(!repo.get_confession_settings("g1").await.unwrap().require_approval);
+    assert!(
+        !repo
+            .get_confession_settings("g1")
+            .await
+            .unwrap()
+            .require_approval
+    );
 
     // Even if misconfigured row already exists in DB, modal submit MUST fail closed.
     repo.upsert_confession_settings(ConfessionSettings {
@@ -1175,16 +1200,31 @@ async fn confess_atomic_review_prevents_double_approve_and_reverts_on_send_failu
 
     let f1 = router.handle_interaction(
         dc.clone(),
-        guild_button("g1", "ch-mod", "mod-a", Permissions::MODERATE_MEMBERS, &app_1),
+        guild_button(
+            "g1",
+            "ch-mod",
+            "mod-a",
+            Permissions::MODERATE_MEMBERS,
+            &app_1,
+        ),
     );
     let f2 = router.handle_interaction(
         dc.clone(),
-        guild_button("g1", "ch-mod", "mod-b", Permissions::MODERATE_MEMBERS, &app_1),
+        guild_button(
+            "g1",
+            "ch-mod",
+            "mod-b",
+            Permissions::MODERATE_MEMBERS,
+            &app_1,
+        ),
     );
     tokio::join!(f1, f2);
 
     assert_eq!(client.state.lock().unwrap().complex_messages.len(), 1);
-    assert_eq!(repo.get_confession(c1.id).await.unwrap().unwrap().status, "approved");
+    assert_eq!(
+        repo.get_confession(c1.id).await.unwrap().unwrap().status,
+        "approved"
+    );
 
     // Reject after approve fails cleanly.
     router
@@ -1197,7 +1237,10 @@ async fn confess_atomic_review_prevents_double_approve_and_reverts_on_send_failu
         client.responses().pop().unwrap().resp.data.unwrap().flags & EPHEMERAL_FLAG,
         EPHEMERAL_FLAG
     );
-    assert_eq!(repo.get_confession(c1.id).await.unwrap().unwrap().status, "approved");
+    assert_eq!(
+        repo.get_confession(c1.id).await.unwrap().unwrap().status,
+        "approved"
+    );
 
     // Create confession #2, reject it, then verify approve-after-reject fails cleanly.
     let c2 = repo
@@ -1210,15 +1253,30 @@ async fn confess_atomic_review_prevents_double_approve_and_reverts_on_send_failu
     router
         .handle_interaction(
             dc.clone(),
-            guild_button("g1", "ch-mod", "mod-a", Permissions::MODERATE_MEMBERS, &rej_2),
+            guild_button(
+                "g1",
+                "ch-mod",
+                "mod-a",
+                Permissions::MODERATE_MEMBERS,
+                &rej_2,
+            ),
         )
         .await;
-    assert_eq!(repo.get_confession(c2.id).await.unwrap().unwrap().status, "rejected");
+    assert_eq!(
+        repo.get_confession(c2.id).await.unwrap().unwrap().status,
+        "rejected"
+    );
 
     router
         .handle_interaction(
             dc.clone(),
-            guild_button("g1", "ch-mod", "mod-b", Permissions::MODERATE_MEMBERS, &app_2),
+            guild_button(
+                "g1",
+                "ch-mod",
+                "mod-b",
+                Permissions::MODERATE_MEMBERS,
+                &app_2,
+            ),
         )
         .await;
     assert_eq!(
@@ -1248,24 +1306,42 @@ async fn confess_atomic_review_prevents_double_approve_and_reverts_on_send_failu
     router
         .handle_interaction(
             dc.clone(),
-            guild_button("g1", "ch-mod", "mod-a", Permissions::MODERATE_MEMBERS, &app_3),
+            guild_button(
+                "g1",
+                "ch-mod",
+                "mod-a",
+                Permissions::MODERATE_MEMBERS,
+                &app_3,
+            ),
         )
         .await;
     assert_eq!(
         client.responses().pop().unwrap().resp.data.unwrap().flags & EPHEMERAL_FLAG,
         EPHEMERAL_FLAG
     );
-    assert_eq!(repo.get_confession(c3.id).await.unwrap().unwrap().status, "pending");
+    assert_eq!(
+        repo.get_confession(c3.id).await.unwrap().unwrap().status,
+        "pending"
+    );
     assert_eq!(client.state.lock().unwrap().complex_messages.len(), 1);
 
     // Retry succeeds.
     router
         .handle_interaction(
             dc.clone(),
-            guild_button("g1", "ch-mod", "mod-a", Permissions::MODERATE_MEMBERS, &app_3),
+            guild_button(
+                "g1",
+                "ch-mod",
+                "mod-a",
+                Permissions::MODERATE_MEMBERS,
+                &app_3,
+            ),
         )
         .await;
-    assert_eq!(repo.get_confession(c3.id).await.unwrap().unwrap().status, "approved");
+    assert_eq!(
+        repo.get_confession(c3.id).await.unwrap().unwrap().status,
+        "approved"
+    );
     assert_eq!(client.state.lock().unwrap().complex_messages.len(), 2);
 }
 

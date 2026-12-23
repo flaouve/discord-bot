@@ -95,10 +95,8 @@ fn fake_client_with_members() -> Arc<FakeClient> {
             ("guild-1".to_string(), "mod-1".to_string()),
             Ok(Permissions::MANAGE_GUILD),
         );
-        st.member_permissions.insert(
-            ("guild-1".to_string(), "member-1".to_string()),
-            Ok(0),
-        );
+        st.member_permissions
+            .insert(("guild-1".to_string(), "member-1".to_string()), Ok(0));
     }
     client
 }
@@ -144,7 +142,11 @@ fn assert_discord_limits(embed: &Embed, rows: &[ActionRow]) {
                 "SelectMenu must be sole component in row"
             );
             if let Component::SelectMenu { options, .. } = &row.components[0] {
-                assert!(options.len() <= 25, "too many SelectOptions: {}", options.len());
+                assert!(
+                    options.len() <= 25,
+                    "too many SelectOptions: {}",
+                    options.len()
+                );
             }
         } else {
             assert!(
@@ -171,7 +173,12 @@ fn assert_discord_limits(embed: &Embed, rows: &[ActionRow]) {
 }
 
 fn assert_themed(embed: &Embed) {
-    assert_eq!(embed.color, Some(0x12AB34), "expected guild theme color on {:?}", embed.title);
+    assert_eq!(
+        embed.color,
+        Some(0x12AB34),
+        "expected guild theme color on {:?}",
+        embed.title
+    );
     assert_eq!(
         embed.footer.as_ref().map(|f| f.text.as_str()),
         Some("Unified Footer"),
@@ -200,11 +207,20 @@ async fn settings_round_trip_navigation_across_all_new_features() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_cmd("guild-1", "admin-1", Permissions::ADMINISTRATOR, "settings", vec![]),
+            slash_cmd(
+                "guild-1",
+                "admin-1",
+                Permissions::ADMINISTRATOR,
+                "settings",
+                vec![],
+            ),
         )
         .await;
     let resp = client.responses().pop().unwrap();
-    assert_eq!(resp.resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        resp.resp.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
     let data = resp.resp.data.unwrap();
     assert_eq!(data.flags, EPHEMERAL_FLAG);
     let ov_embed = &data.embeds[0];
@@ -219,14 +235,27 @@ async fn settings_round_trip_navigation_across_all_new_features() {
         "settings_ui:nav:profile",
         "settings_ui:nav:logging",
     ] {
-        assert!(has_button(&data.components, id), "missing original button {id}");
+        assert!(
+            has_button(&data.components, id),
+            "missing original button {id}"
+        );
     }
 
     // Row 2 nav_select contains all 6 feature sections
     let select_vals = find_select_option_values(&data.components, "settings_ui:nav_select")
         .expect("expected settings_ui:nav_select on overview");
-    for sec in ["security", "bypass", "escalation", "tickets", "snapshots", "templates"] {
-        assert!(select_vals.contains(&sec.to_string()), "missing nav_select option {sec}");
+    for sec in [
+        "security",
+        "bypass",
+        "escalation",
+        "tickets",
+        "snapshots",
+        "templates",
+    ] {
+        assert!(
+            select_vals.contains(&sec.to_string()),
+            "missing nav_select option {sec}"
+        );
     }
 
     // Row 3 quick-access buttons
@@ -237,7 +266,10 @@ async fn settings_round_trip_navigation_across_all_new_features() {
         "settings_ui:nav:tickets",
         "settings_ui:nav:snapshots",
     ] {
-        assert!(has_button(&data.components, id), "missing quick-access button {id}");
+        assert!(
+            has_button(&data.components, id),
+            "missing quick-access button {id}"
+        );
     }
 
     // Round-trip through all 6 feature panels via settings_ui:nav:* and back
@@ -263,7 +295,11 @@ async fn settings_round_trip_navigation_across_all_new_features() {
             )
             .await;
         let r = client.responses().pop().unwrap();
-        assert_eq!(r.resp.kind, InteractionResponseType::UpdateMessage, "expected UpdateMessage for {sec}");
+        assert_eq!(
+            r.resp.kind,
+            InteractionResponseType::UpdateMessage,
+            "expected UpdateMessage for {sec}"
+        );
         let d = r.resp.data.unwrap();
         assert_themed(&d.embeds[0]);
         assert!(
@@ -292,7 +328,10 @@ async fn settings_round_trip_navigation_across_all_new_features() {
             .await;
         let back = client.responses().pop().unwrap();
         assert_eq!(back.resp.kind, InteractionResponseType::UpdateMessage);
-        assert_eq!(back.resp.data.unwrap().embeds[0].title, "Kekse Settings — Overview");
+        assert_eq!(
+            back.resp.data.unwrap().embeds[0].title,
+            "Kekse Settings — Overview"
+        );
     }
 
     // Navigate via settings_ui:nav_select
@@ -338,7 +377,10 @@ async fn settings_round_trip_navigation_across_all_new_features() {
             )
             .await;
         let r = client.responses().pop().unwrap();
-        assert_eq!(r.resp.kind, InteractionResponseType::ChannelMessageWithSource);
+        assert_eq!(
+            r.resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+        );
         let d = r.resp.data.unwrap();
         assert_eq!(d.flags, EPHEMERAL_FLAG);
         assert_themed(&d.embeds[0]);
@@ -376,7 +418,10 @@ async fn settings_snapshots_and_templates_require_admin_or_owner() {
             .await;
         let r1 = client.responses().pop().unwrap().resp.data.unwrap();
         assert_eq!(r1.flags, EPHEMERAL_FLAG);
-        assert!(r1.embeds.is_empty(), "non-admin should be rejected for /settings section:{sec}");
+        assert!(
+            r1.embeds.is_empty(),
+            "non-admin should be rejected for /settings section:{sec}"
+        );
 
         // 2. settings_ui:nav:<sec>
         app.router
@@ -393,7 +438,10 @@ async fn settings_snapshots_and_templates_require_admin_or_owner() {
             .await;
         let r2 = client.responses().pop().unwrap().resp.data.unwrap();
         assert_eq!(r2.flags, EPHEMERAL_FLAG);
-        assert!(r2.embeds.is_empty(), "non-admin should be rejected for settings_ui:nav:{sec}");
+        assert!(
+            r2.embeds.is_empty(),
+            "non-admin should be rejected for settings_ui:nav:{sec}"
+        );
 
         // 3. settings_ui:nav_select
         app.router
@@ -410,7 +458,10 @@ async fn settings_snapshots_and_templates_require_admin_or_owner() {
             .await;
         let r3 = client.responses().pop().unwrap().resp.data.unwrap();
         assert_eq!(r3.flags, EPHEMERAL_FLAG);
-        assert!(r3.embeds.is_empty(), "non-admin should be rejected for nav_select {sec}");
+        assert!(
+            r3.embeds.is_empty(),
+            "non-admin should be rejected for nav_select {sec}"
+        );
     }
 }
 
@@ -504,7 +555,13 @@ async fn settings_overview_live_summary_counts_update_after_db_edits() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_cmd("guild-1", "admin-1", Permissions::ADMINISTRATOR, "settings", vec![]),
+            slash_cmd(
+                "guild-1",
+                "admin-1",
+                Permissions::ADMINISTRATOR,
+                "settings",
+                vec![],
+            ),
         )
         .await;
     let emb = &client.responses().pop().unwrap().resp.data.unwrap().embeds[0];
@@ -514,18 +571,45 @@ async fn settings_overview_live_summary_counts_update_after_db_edits() {
         .map(|f| (f.name.as_str(), f.value.as_str()))
         .collect();
 
-    let sec_val = fields.get("Security & Protection").expect("missing Security & Protection field");
-    assert!(sec_val.contains("🔴"), "expected lockdown badge in {sec_val:?}");
-    assert!(sec_val.contains("1"), "expected bypass count 1 in {sec_val:?}");
+    let sec_val = fields
+        .get("Security & Protection")
+        .expect("missing Security & Protection field");
+    assert!(
+        sec_val.contains("🔴"),
+        "expected lockdown badge in {sec_val:?}"
+    );
+    assert!(
+        sec_val.contains("1"),
+        "expected bypass count 1 in {sec_val:?}"
+    );
 
-    let esc_tkt_val = fields.get("Escalation & Tickets").expect("missing Escalation & Tickets field");
-    assert!(esc_tkt_val.contains("🟢"), "expected escalation enabled badge in {esc_tkt_val:?}");
-    assert!(esc_tkt_val.contains("2"), "expected 2 ticket categories in {esc_tkt_val:?}");
-    assert!(esc_tkt_val.contains("1"), "expected 1 escalation tier in {esc_tkt_val:?}");
+    let esc_tkt_val = fields
+        .get("Escalation & Tickets")
+        .expect("missing Escalation & Tickets field");
+    assert!(
+        esc_tkt_val.contains("🟢"),
+        "expected escalation enabled badge in {esc_tkt_val:?}"
+    );
+    assert!(
+        esc_tkt_val.contains("2"),
+        "expected 2 ticket categories in {esc_tkt_val:?}"
+    );
+    assert!(
+        esc_tkt_val.contains("1"),
+        "expected 1 escalation tier in {esc_tkt_val:?}"
+    );
 
-    let snap_val = fields.get("Snapshots & Templates").expect("missing Snapshots & Templates field");
-    assert!(snap_val.contains("1/"), "expected snapshot count 1/ in {snap_val:?}");
-    assert!(snap_val.contains("11"), "expected 11 templates in {snap_val:?}");
+    let snap_val = fields
+        .get("Snapshots & Templates")
+        .expect("missing Snapshots & Templates field");
+    assert!(
+        snap_val.contains("1/"),
+        "expected snapshot count 1/ in {snap_val:?}"
+    );
+    assert!(
+        snap_val.contains("11"),
+        "expected 11 templates in {snap_val:?}"
+    );
 }
 
 #[tokio::test]

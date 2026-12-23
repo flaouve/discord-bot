@@ -556,7 +556,11 @@ impl EscalationService {
         ))
     }
 
-    pub(super) async fn validate_rule_exists(&self, guild_id: &str, rule_number: i64) -> Result<(), String> {
+    pub(super) async fn validate_rule_exists(
+        &self,
+        guild_id: &str,
+        rule_number: i64,
+    ) -> Result<(), String> {
         match self.rules.get(guild_id, rule_number).await {
             Ok(_) => Ok(()),
             Err(StoreError::RuleNotFound) => Err(format!(

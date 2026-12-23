@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use common::{open_memory_db, FakeClient};
 use kekse_bot::bot::{
-    ApplicationCommandData, ButtonStyle, CommandOption, CommandOptionValue, Component, Interaction,
-    InteractionContextType, InstallationContextType, InteractionData, InteractionResponse,
-    InteractionResponseData, InteractionResponseType, InteractionType, MessageComponentData,
-    ModalInputValue, ModalSubmitData, ResolvedUser, Router, User, DEFAULT_EMBED_COLOR,
-    EPHEMERAL_FLAG,
+    ApplicationCommandData, ButtonStyle, CommandOption, CommandOptionValue, Component,
+    InstallationContextType, Interaction, InteractionContextType, InteractionData,
+    InteractionResponse, InteractionResponseData, InteractionResponseType, InteractionType,
+    MessageComponentData, ModalInputValue, ModalSubmitData, ResolvedUser, Router, User,
+    DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use kekse_bot::fun::chance::{
     detect_turkish, evaluate_roulette_bet, is_red_number, parse_dice_notation, register_chance,
@@ -60,7 +60,12 @@ fn make_user(id: &str, name: &str, bot: bool) -> User {
     }
 }
 
-fn make_dm_cmd(user_id: &str, username: &str, cmd: &str, options: Vec<CommandOption>) -> Interaction {
+fn make_dm_cmd(
+    user_id: &str,
+    username: &str,
+    cmd: &str,
+    options: Vec<CommandOption>,
+) -> Interaction {
     make_dm_cmd_with_resolved(user_id, username, cmd, options, vec![])
 }
 
@@ -111,7 +116,13 @@ fn make_dm_component(user_id: &str, username: &str, custom_id: &str) -> Interact
     }
 }
 
-fn make_dm_modal(user_id: &str, username: &str, custom_id: &str, field: &str, value: &str) -> Interaction {
+fn make_dm_modal(
+    user_id: &str,
+    username: &str,
+    custom_id: &str,
+    field: &str,
+    value: &str,
+) -> Interaction {
     Interaction {
         id: format!("ix-modal-{user_id}"),
         token: format!("tok-modal-{user_id}"),
@@ -139,7 +150,9 @@ fn last_data(client: &FakeClient) -> InteractionResponseData {
     last_resp(client).data.expect("expected response data")
 }
 
-fn collect_buttons(components: &[kekse_bot::bot::ActionRow]) -> Vec<(String, String, ButtonStyle, bool)> {
+fn collect_buttons(
+    components: &[kekse_bot::bot::ActionRow],
+) -> Vec<(String, String, ButtonStyle, bool)> {
     let mut out = Vec::new();
     for row in components {
         for c in &row.components {
@@ -160,7 +173,10 @@ fn collect_buttons(components: &[kekse_bot::bot::ActionRow]) -> Vec<(String, Str
 
 fn assert_all_custom_ids_within_limit(components: &[kekse_bot::bot::ActionRow]) {
     for row in components {
-        assert!(row.components.len() <= 5, "Discord allows at most 5 components per row");
+        assert!(
+            row.components.len() <= 5,
+            "Discord allows at most 5 components per row"
+        );
         for c in &row.components {
             if let Component::Button { custom_id, .. } = c {
                 assert!(
@@ -188,7 +204,10 @@ fn parse_dice_notation_handles_valid_invalid_and_bounds() {
     assert_eq!((minus.count, minus.sides, minus.modifier), (3, 8, -2));
 
     let max_ok = parse_dice_notation("25d1000+1000").unwrap();
-    assert_eq!((max_ok.count, max_ok.sides, max_ok.modifier), (25, 1000, 1000));
+    assert_eq!(
+        (max_ok.count, max_ok.sides, max_ok.modifier),
+        (25, 1000, 1000)
+    );
 
     assert!(parse_dice_notation("0d6").is_err());
     assert!(parse_dice_notation("26d6").is_err());
@@ -302,7 +321,9 @@ async fn all_chance_commands_work_in_group_dm_and_persist_roulette() {
     assert!(!coin_resp.embeds.is_empty());
     assert_all_custom_ids_within_limit(&coin_resp.components);
     let coin_btns = collect_buttons(&coin_resp.components);
-    assert!(coin_btns.iter().any(|(id, _, _, _)| id.starts_with(COIN_UI_PREFIX)));
+    assert!(coin_btns
+        .iter()
+        .any(|(id, _, _, _)| id.starts_with(COIN_UI_PREFIX)));
     // Trigger Flip Again button in Group DM
     let flip_id = coin_btns
         .iter()
@@ -443,11 +464,15 @@ async fn all_chance_commands_work_in_group_dm_and_persist_roulette() {
     assert!(!roul_resp.embeds.is_empty());
     assert_all_custom_ids_within_limit(&roul_resp.components);
     let roul_btns = collect_buttons(&roul_resp.components);
-    assert!(roul_btns
-        .iter()
-        .any(|(id, label, _, _)| id.starts_with(ROULETTE_UI_PREFIX) && label.contains("Spin Again")));
+    assert!(roul_btns.iter().any(
+        |(id, label, _, _)| id.starts_with(ROULETTE_UI_PREFIX) && label.contains("Spin Again")
+    ));
 
-    let stats = env.fun_repo.get_game_stats(P1_ID, "roulette").await.unwrap();
+    let stats = env
+        .fun_repo
+        .get_game_stats(P1_ID, "roulette")
+        .await
+        .unwrap();
     assert_eq!(stats.wins + stats.losses, 1);
     assert!(stats.points == 125 || stats.points == 75);
 
@@ -485,17 +510,29 @@ async fn all_chance_commands_work_in_group_dm_and_persist_roulette() {
 fn ttt_best_move_takes_win_and_blocks_opponent() {
     // AI (1) has two in top row -> must take index 2
     let win_board = [
-        Some(1), Some(1), None,
-        Some(0), Some(0), None,
-        None,    None,    None,
+        Some(1),
+        Some(1),
+        None,
+        Some(0),
+        Some(0),
+        None,
+        None,
+        None,
+        None,
     ];
     assert_eq!(ttt_best_move(&win_board, 1), Some(2));
 
     // Opponent (0) threatens diagonal 0-4-8 -> AI (1) must block at index 8
     let block_board = [
-        Some(0), None,    Some(1),
-        None,    Some(0), None,
-        None,    None,    None,
+        Some(0),
+        None,
+        Some(1),
+        None,
+        Some(0),
+        None,
+        None,
+        None,
+        None,
     ];
     assert_eq!(ttt_best_move(&block_board, 1), Some(8));
 }
@@ -567,11 +604,23 @@ async fn tictactoe_2p_enforces_turns_and_highlights_win_green() {
             .iter()
             .find(|(id, _, _, _)| id.ends_with(&format!(":{idx}")))
             .unwrap();
-        assert_eq!(btn.2, ButtonStyle::Success, "winning cell {idx} should be green");
+        assert_eq!(
+            btn.2,
+            ButtonStyle::Success,
+            "winning cell {idx} should be green"
+        );
     }
 
-    let p1_stats = env.fun_repo.get_game_stats(P1_ID, "tictactoe").await.unwrap();
-    let p2_stats = env.fun_repo.get_game_stats(P2_ID, "tictactoe").await.unwrap();
+    let p1_stats = env
+        .fun_repo
+        .get_game_stats(P1_ID, "tictactoe")
+        .await
+        .unwrap();
+    let p2_stats = env
+        .fun_repo
+        .get_game_stats(P2_ID, "tictactoe")
+        .await
+        .unwrap();
     assert_eq!(p1_stats.wins, 1);
     assert_eq!(p2_stats.losses, 1);
 }
@@ -624,7 +673,11 @@ async fn connect4_full_column_disabled_and_diagonal_win_detected() {
     let start = last_data(&env.client);
     assert_all_custom_ids_within_limit(&start.components);
     let btns = collect_buttons(&start.components);
-    assert_eq!(start.components.len(), 2, "Connect 4 should use 2 button rows");
+    assert_eq!(
+        start.components.len(),
+        2,
+        "Connect 4 should use 2 button rows"
+    );
     let prefix = btns[0].0.split(':').take(2).collect::<Vec<_>>().join(":");
     assert!(btns[0].0.starts_with(C4_UI_PREFIX));
 
@@ -700,8 +753,16 @@ async fn connect4_full_column_disabled_and_diagonal_win_detected() {
             .await;
     }
 
-    let p1_c4 = env.fun_repo.get_game_stats(P1_ID, "connect4").await.unwrap();
-    let p2_c4 = env.fun_repo.get_game_stats(P2_ID, "connect4").await.unwrap();
+    let p1_c4 = env
+        .fun_repo
+        .get_game_stats(P1_ID, "connect4")
+        .await
+        .unwrap();
+    let p2_c4 = env
+        .fun_repo
+        .get_game_stats(P2_ID, "connect4")
+        .await
+        .unwrap();
     assert_eq!(p1_c4.wins, 1);
     assert_eq!(p2_c4.losses, 1);
 }
@@ -1039,7 +1100,11 @@ async fn roulette_green_14x_payout_and_stimulus_rescue() {
             ),
         )
         .await;
-    let p1_stats = env.fun_repo.get_game_stats(P1_ID, "roulette").await.unwrap();
+    let p1_stats = env
+        .fun_repo
+        .get_game_stats(P1_ID, "roulette")
+        .await
+        .unwrap();
     assert!(
         p1_stats.points == 230 || p1_stats.points == 90,
         "unexpected green roulette balance: {}",
@@ -1106,21 +1171,33 @@ async fn guess_validation_turn_enforcement_non_participant_and_midgame_again() {
 
     // Non-participant rejected on open and modal
     env.router
-        .handle_interaction(env.client.clone(), make_dm_component(P3_ID, "Charlie", &open_id))
+        .handle_interaction(
+            env.client.clone(),
+            make_dm_component(P3_ID, "Charlie", &open_id),
+        )
         .await;
     assert_ne!(last_data(&env.client).flags & EPHEMERAL_FLAG, 0);
     env.router
-        .handle_interaction(env.client.clone(), make_dm_modal(P3_ID, "Charlie", &modal_cid, "number", "5"))
+        .handle_interaction(
+            env.client.clone(),
+            make_dm_modal(P3_ID, "Charlie", &modal_cid, "number", "5"),
+        )
         .await;
     assert_ne!(last_data(&env.client).flags & EPHEMERAL_FLAG, 0);
 
     // Wrong player's turn (P2) rejected on open and modal
     env.router
-        .handle_interaction(env.client.clone(), make_dm_component(P2_ID, "Bob", &open_id))
+        .handle_interaction(
+            env.client.clone(),
+            make_dm_component(P2_ID, "Bob", &open_id),
+        )
         .await;
     assert_ne!(last_data(&env.client).flags & EPHEMERAL_FLAG, 0);
     env.router
-        .handle_interaction(env.client.clone(), make_dm_modal(P2_ID, "Bob", &modal_cid, "number", "5"))
+        .handle_interaction(
+            env.client.clone(),
+            make_dm_modal(P2_ID, "Bob", &modal_cid, "number", "5"),
+        )
         .await;
     assert_ne!(last_data(&env.client).flags & EPHEMERAL_FLAG, 0);
 

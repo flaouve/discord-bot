@@ -40,10 +40,15 @@ pub fn register(
     default_embed_color: u32,
 ) -> Arc<FunService> {
     let gif_provider: Arc<dyn GifProvider> = Arc::new(HttpGifProvider::new());
-    let image_fetcher: Arc<dyn ImageFetcher> = Arc::new(
-        HttpImageFetcher::new().expect("failed to build SSRF-safe HttpImageFetcher"),
-    );
-    register_with_providers(router, fun_repo, gif_provider, image_fetcher, default_embed_color)
+    let image_fetcher: Arc<dyn ImageFetcher> =
+        Arc::new(HttpImageFetcher::new().expect("failed to build SSRF-safe HttpImageFetcher"));
+    register_with_providers(
+        router,
+        fun_repo,
+        gif_provider,
+        image_fetcher,
+        default_embed_color,
+    )
 }
 
 /// Registers the full Fun, Interactive & Social suite with injected GIF and image providers.

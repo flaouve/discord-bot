@@ -1,7 +1,6 @@
 use kekse_bot::store::{
     ConfessionRecord, ConfessionSettings, FamilyInfo, FunRepo, GameOutcome, GameStats,
-    MarriageProposal, MarriageRecord, RouletteUpdate, SqliteDb, StoreError,
-    UserInteractionSummary,
+    MarriageProposal, MarriageRecord, RouletteUpdate, SqliteDb, StoreError, UserInteractionSummary,
 };
 
 fn setup_test_db() -> SqliteDb {
@@ -72,20 +71,42 @@ async fn interactions_increment_and_summarize_with_top_partner_excluding_self() 
     let db = setup_test_db();
     let repo = FunRepo::new(db);
 
-    assert_eq!(repo.increment_interaction("u1", "u2", "hug").await.unwrap(), 1);
-    assert_eq!(repo.increment_interaction("u1", "u2", "HUG").await.unwrap(), 2);
-    assert_eq!(repo.increment_interaction("u1", "u3", "pat").await.unwrap(), 1);
-    assert_eq!(repo.increment_interaction("u2", "u1", "boop").await.unwrap(), 1);
-    assert_eq!(repo.increment_interaction("u3", "u1", "hug").await.unwrap(), 1);
-    assert_eq!(repo.increment_interaction("u3", "u1", "hug").await.unwrap(), 2);
-    assert_eq!(repo.increment_interaction("u3", "u1", "hug").await.unwrap(), 3);
+    assert_eq!(
+        repo.increment_interaction("u1", "u2", "hug").await.unwrap(),
+        1
+    );
+    assert_eq!(
+        repo.increment_interaction("u1", "u2", "HUG").await.unwrap(),
+        2
+    );
+    assert_eq!(
+        repo.increment_interaction("u1", "u3", "pat").await.unwrap(),
+        1
+    );
+    assert_eq!(
+        repo.increment_interaction("u2", "u1", "boop")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        repo.increment_interaction("u3", "u1", "hug").await.unwrap(),
+        1
+    );
+    assert_eq!(
+        repo.increment_interaction("u3", "u1", "hug").await.unwrap(),
+        2
+    );
+    assert_eq!(
+        repo.increment_interaction("u3", "u1", "hug").await.unwrap(),
+        3
+    );
     // Huge self-interaction count must NOT win top_partner.
     for _ in 0..10 {
         repo.increment_interaction("u1", "u1", "pat").await.unwrap();
     }
 
-    let summary: UserInteractionSummary =
-        repo.get_user_interaction_summary("u1").await.unwrap();
+    let summary: UserInteractionSummary = repo.get_user_interaction_summary("u1").await.unwrap();
     assert_eq!(summary.total_given, 13);
     assert_eq!(summary.total_received, 14);
     assert_eq!(
@@ -192,8 +213,14 @@ async fn marriage_proposal_accept_decline_and_divorce_lifecycle() {
     ));
 
     // Lookup works for both spouses
-    assert_eq!(repo.get_marriage("u_amy").await.unwrap(), Some(marriage.clone()));
-    assert_eq!(repo.get_marriage("u_zoe").await.unwrap(), Some(marriage.clone()));
+    assert_eq!(
+        repo.get_marriage("u_amy").await.unwrap(),
+        Some(marriage.clone())
+    );
+    assert_eq!(
+        repo.get_marriage("u_zoe").await.unwrap(),
+        Some(marriage.clone())
+    );
     assert_eq!(repo.get_marriage("u_other").await.unwrap(), None);
 
     // Cannot create proposal when either party is already married
@@ -282,12 +309,20 @@ async fn adoption_validates_and_returns_family() {
 
     let child_family: FamilyInfo = repo.get_family("child_1").await.unwrap();
     assert!(child_family.children.is_empty());
-    let parent_ids: Vec<&str> = child_family.parents.iter().map(|(id, _)| id.as_str()).collect();
+    let parent_ids: Vec<&str> = child_family
+        .parents
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
     assert_eq!(parent_ids, vec!["parent_1", "parent_2"]);
 
     let parent_family: FamilyInfo = repo.get_family("parent_1").await.unwrap();
     assert!(parent_family.parents.is_empty());
-    let child_ids: Vec<&str> = parent_family.children.iter().map(|(id, _)| id.as_str()).collect();
+    let child_ids: Vec<&str> = parent_family
+        .children
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
     assert_eq!(child_ids, vec!["child_1", "child_2"]);
 }
 
@@ -341,8 +376,20 @@ async fn confessions_settings_numbering_status_and_thread() {
     assert_eq!(c1.confession_number, 1);
     assert_eq!(c2.confession_number, 2);
     assert_eq!(c_other.confession_number, 1);
-    assert_eq!(repo.get_confession_settings("g1").await.unwrap().next_number, 3);
-    assert_eq!(repo.get_confession_settings("g2").await.unwrap().next_number, 2);
+    assert_eq!(
+        repo.get_confession_settings("g1")
+            .await
+            .unwrap()
+            .next_number,
+        3
+    );
+    assert_eq!(
+        repo.get_confession_settings("g2")
+            .await
+            .unwrap()
+            .next_number,
+        2
+    );
 
     // Upserting settings preserves existing next_number
     repo.upsert_confession_settings(ConfessionSettings {
@@ -375,7 +422,9 @@ async fn confessions_settings_numbering_status_and_thread() {
     assert_eq!(updated.message_id, "msg-101");
     assert_eq!(updated.reviewer_id, "mod-9");
 
-    repo.set_confession_thread(c1.id, "thread-202").await.unwrap();
+    repo.set_confession_thread(c1.id, "thread-202")
+        .await
+        .unwrap();
     let fetched = repo.get_confession(c1.id).await.unwrap().unwrap();
     assert_eq!(fetched.thread_id, "thread-202");
 }
@@ -393,28 +442,101 @@ async fn game_stats_outcomes_and_roulette_stimulus() {
     assert_eq!(default_roulette.points, 100);
 
     // Record outcomes: Win (+10), Win (+10, streak 2), Draw (+3, streak 0), Loss (+0, streak 0)
-    let s1 = repo.record_game_outcome("u1", "Trivia", GameOutcome::Win).await.unwrap();
+    let s1 = repo
+        .record_game_outcome("u1", "Trivia", GameOutcome::Win)
+        .await
+        .unwrap();
     assert_eq!(s1.game, "trivia");
-    assert_eq!((s1.wins, s1.losses, s1.draws, s1.points, s1.streak, s1.best_streak), (1, 0, 0, 10, 1, 1));
+    assert_eq!(
+        (
+            s1.wins,
+            s1.losses,
+            s1.draws,
+            s1.points,
+            s1.streak,
+            s1.best_streak
+        ),
+        (1, 0, 0, 10, 1, 1)
+    );
 
-    let s2 = repo.record_game_outcome("u1", "trivia", GameOutcome::Win).await.unwrap();
-    assert_eq!((s2.wins, s2.losses, s2.draws, s2.points, s2.streak, s2.best_streak), (2, 0, 0, 20, 2, 2));
+    let s2 = repo
+        .record_game_outcome("u1", "trivia", GameOutcome::Win)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            s2.wins,
+            s2.losses,
+            s2.draws,
+            s2.points,
+            s2.streak,
+            s2.best_streak
+        ),
+        (2, 0, 0, 20, 2, 2)
+    );
 
-    let s3 = repo.record_game_outcome("u1", "trivia", GameOutcome::Draw).await.unwrap();
-    assert_eq!((s3.wins, s3.losses, s3.draws, s3.points, s3.streak, s3.best_streak), (2, 0, 1, 23, 0, 2));
+    let s3 = repo
+        .record_game_outcome("u1", "trivia", GameOutcome::Draw)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            s3.wins,
+            s3.losses,
+            s3.draws,
+            s3.points,
+            s3.streak,
+            s3.best_streak
+        ),
+        (2, 0, 1, 23, 0, 2)
+    );
 
-    let s4 = repo.record_game_outcome("u1", "trivia", GameOutcome::Loss).await.unwrap();
-    assert_eq!((s4.wins, s4.losses, s4.draws, s4.points, s4.streak, s4.best_streak), (2, 1, 1, 23, 0, 2));
+    let s4 = repo
+        .record_game_outcome("u1", "trivia", GameOutcome::Loss)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            s4.wins,
+            s4.losses,
+            s4.draws,
+            s4.points,
+            s4.streak,
+            s4.best_streak
+        ),
+        (2, 1, 1, 23, 0, 2)
+    );
 
     // Roulette: starts at 100
     let r1: RouletteUpdate = repo.update_roulette_result("u1", 40, true).await.unwrap();
     assert!(!r1.stimulus_granted);
-    assert_eq!((r1.stats.points, r1.stats.wins, r1.stats.losses, r1.stats.streak, r1.stats.best_streak), (140, 1, 0, 1, 1));
+    assert_eq!(
+        (
+            r1.stats.points,
+            r1.stats.wins,
+            r1.stats.losses,
+            r1.stats.streak,
+            r1.stats.best_streak
+        ),
+        (140, 1, 0, 1, 1)
+    );
 
     // Lose more than balance -> clamped to 0 -> +50 stimulus granted
-    let r2 = repo.update_roulette_result("u1", -200, false).await.unwrap();
+    let r2 = repo
+        .update_roulette_result("u1", -200, false)
+        .await
+        .unwrap();
     assert!(r2.stimulus_granted);
-    assert_eq!((r2.stats.points, r2.stats.wins, r2.stats.losses, r2.stats.streak, r2.stats.best_streak), (50, 1, 1, 0, 1));
+    assert_eq!(
+        (
+            r2.stats.points,
+            r2.stats.wins,
+            r2.stats.losses,
+            r2.stats.streak,
+            r2.stats.best_streak
+        ),
+        (50, 1, 1, 0, 1)
+    );
 
     // Normal loss leaving positive balance -> no stimulus
     let r3 = repo.update_roulette_result("u1", -10, false).await.unwrap();

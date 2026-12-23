@@ -369,28 +369,36 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
     }
     {
         let svc = svc.clone();
-        router.register_component_with_perm(COIN_UI_PREFIX, 0, false, move |client, interaction| {
-            let svc = svc.clone();
-            Box::pin(async move {
-                let Some(comp) = interaction.message_component_data() else {
-                    return;
-                };
-                let action = comp.custom_id.strip_prefix(COIN_UI_PREFIX).unwrap_or("flip");
-                let call = match action {
-                    "heads" => Some("heads"),
-                    "tails" => Some("tails"),
-                    _ => None,
-                };
-                let data = build_coin_response(&svc, &interaction, call);
-                send_response(
-                    client.as_ref(),
-                    &interaction,
-                    InteractionResponseType::UpdateMessage,
-                    data,
-                )
-                .await;
-            })
-        });
+        router.register_component_with_perm(
+            COIN_UI_PREFIX,
+            0,
+            false,
+            move |client, interaction| {
+                let svc = svc.clone();
+                Box::pin(async move {
+                    let Some(comp) = interaction.message_component_data() else {
+                        return;
+                    };
+                    let action = comp
+                        .custom_id
+                        .strip_prefix(COIN_UI_PREFIX)
+                        .unwrap_or("flip");
+                    let call = match action {
+                        "heads" => Some("heads"),
+                        "tails" => Some("tails"),
+                        _ => None,
+                    };
+                    let data = build_coin_response(&svc, &interaction, call);
+                    send_response(
+                        client.as_ref(),
+                        &interaction,
+                        InteractionResponseType::UpdateMessage,
+                        data,
+                    )
+                    .await;
+                })
+            },
+        );
     }
 
     // /dice
@@ -440,27 +448,33 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
     }
     {
         let svc = svc.clone();
-        router.register_component_with_perm(DICE_UI_PREFIX, 0, false, move |client, interaction| {
-            let svc = svc.clone();
-            Box::pin(async move {
-                let Some(comp) = interaction.message_component_data() else {
-                    return;
-                };
-                let raw = comp.custom_id.strip_prefix(DICE_UI_PREFIX).unwrap_or("d6");
-                let Ok(spec) = parse_dice_notation(raw) else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Invalid dice notation.").await;
-                    return;
-                };
-                let data = build_dice_response(&svc, &interaction, &spec);
-                send_response(
-                    client.as_ref(),
-                    &interaction,
-                    InteractionResponseType::UpdateMessage,
-                    data,
-                )
-                .await;
-            })
-        });
+        router.register_component_with_perm(
+            DICE_UI_PREFIX,
+            0,
+            false,
+            move |client, interaction| {
+                let svc = svc.clone();
+                Box::pin(async move {
+                    let Some(comp) = interaction.message_component_data() else {
+                        return;
+                    };
+                    let raw = comp.custom_id.strip_prefix(DICE_UI_PREFIX).unwrap_or("d6");
+                    let Ok(spec) = parse_dice_notation(raw) else {
+                        reply_ephemeral(client.as_ref(), &interaction, "Invalid dice notation.")
+                            .await;
+                        return;
+                    };
+                    let data = build_dice_response(&svc, &interaction, &spec);
+                    send_response(
+                        client.as_ref(),
+                        &interaction,
+                        InteractionResponseType::UpdateMessage,
+                        data,
+                    )
+                    .await;
+                })
+            },
+        );
     }
 
     // /try
@@ -602,12 +616,8 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                     };
                     let raw_question = cmd.get_string("question").unwrap_or("").trim();
                     if raw_question.is_empty() {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            "Please ask a question!",
-                        )
-                        .await;
+                        reply_ephemeral(client.as_ref(), &interaction, "Please ask a question!")
+                            .await;
                         return;
                     }
                     let question = truncate_runes(raw_question, 500);
@@ -782,11 +792,7 @@ fn build_coin_response(
     } else {
         "tails"
     };
-    let label = if result == "heads" {
-        "Heads"
-    } else {
-        "Tails"
-    };
+    let label = if result == "heads" { "Heads" } else { "Tails" };
     let (description, color) = match call {
         Some(c) if c == "heads" || c == "tails" => {
             let called_label = if c == "heads" { "Heads" } else { "Tails" };
@@ -1057,7 +1063,10 @@ async fn handle_roulette(
                 },
                 EmbedField {
                     name: "Streak".to_string(),
-                    value: format!("{} (best {})", update.stats.streak, update.stats.best_streak),
+                    value: format!(
+                        "{} (best {})",
+                        update.stats.streak, update.stats.best_streak
+                    ),
                     inline: true,
                 },
             ],

@@ -73,7 +73,9 @@ impl TicketService {
                     "categories"
                 }
             ));
-            desc.push_str("Select a category below to edit its roles, channels, questions, or enabled state.");
+            desc.push_str(
+                "Select a category below to edit its roles, channels, questions, or enabled state.",
+            );
         }
 
         let mut fields = Vec::new();
@@ -648,11 +650,7 @@ impl TicketService {
         notice: &str,
     ) {
         let now_ms = (self.clock)().timestamp_millis();
-        match self
-            .tickets
-            .upsert_category(cat_to_new(&cat), now_ms)
-            .await
-        {
+        match self.tickets.upsert_category(cat_to_new(&cat), now_ms).await {
             Ok(updated) => {
                 self.open_category_editor(client, interaction, &updated, notice)
                     .await;
@@ -684,8 +682,7 @@ impl TicketService {
                 .await;
             return;
         };
-        if !crate::bot::permissions::is_valid_snowflake(role_id)
-            || role_id == &interaction.guild_id
+        if !crate::bot::permissions::is_valid_snowflake(role_id) || role_id == &interaction.guild_id
         {
             self.open_category_editor(
                 client,
@@ -760,13 +757,9 @@ impl TicketService {
             .await;
             return;
         };
-        if let Err(err) = validate_channel_in_guild(
-            client,
-            &interaction.guild_id,
-            channel_id,
-            "parent category",
-        )
-        .await
+        if let Err(err) =
+            validate_channel_in_guild(client, &interaction.guild_id, channel_id, "parent category")
+                .await
         {
             self.open_category_editor(client, interaction, &cat, &err)
                 .await;
@@ -893,11 +886,7 @@ impl TicketService {
         }
     }
 
-    pub async fn handle_mgr_modal(
-        &self,
-        client: Arc<dyn DiscordClient>,
-        interaction: Interaction,
-    ) {
+    pub async fn handle_mgr_modal(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         if interaction.guild_id.is_empty() {
             return;
         }
@@ -915,8 +904,12 @@ impl TicketService {
             return;
         };
         let Some(action) = data.custom_id.strip_prefix(TICKET_MGR_MODAL_PREFIX) else {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown ticket manager form.")
-                .await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Unknown ticket manager form.",
+            )
+            .await;
             return;
         };
 
@@ -994,7 +987,8 @@ impl TicketService {
                 return;
             }
             cat.name = truncate_runes(&name, 80);
-            cat.description = truncate_runes(modal_value(&data.components, "description").trim(), 100);
+            cat.description =
+                truncate_runes(modal_value(&data.components, "description").trim(), 100);
             cat.questions = parse_questions(modal_value(&data.components, "questions"));
             self.save_cat_and_render_editor(
                 client.as_ref(),
@@ -1006,7 +1000,12 @@ impl TicketService {
             return;
         }
 
-        reply_ephemeral(client.as_ref(), &interaction, "Unknown ticket manager form.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            "Unknown ticket manager form.",
+        )
+        .await;
     }
 }
 

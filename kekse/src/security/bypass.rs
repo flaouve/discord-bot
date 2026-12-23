@@ -18,13 +18,33 @@ pub const BYPASS_UI_PREFIX: &str = "bypass_ui:";
 const BACK_TO_SETTINGS_ID: &str = "settings_ui:nav:overview";
 
 const ALL_BYPASS_SCOPES: &[(BypassScope, &str, &str)] = &[
-    (BypassScope::All, "all", "Admin/Owner: bypass all protections"),
-    (BypassScope::FileFilter, "file_filter", "File extension allowlist filter"),
-    (BypassScope::LinkFilter, "link_filter", "Phishing & masked link filter"),
+    (
+        BypassScope::All,
+        "all",
+        "Admin/Owner: bypass all protections",
+    ),
+    (
+        BypassScope::FileFilter,
+        "file_filter",
+        "File extension allowlist filter",
+    ),
+    (
+        BypassScope::LinkFilter,
+        "link_filter",
+        "Phishing & masked link filter",
+    ),
     (BypassScope::Honeypot, "honeypot", "Honeypot trap channel"),
     (BypassScope::AntiRaid, "anti_raid", "Anti-raid join checks"),
-    (BypassScope::AntiNuke, "anti_nuke", "Admin/Owner: anti-nuke protection"),
-    (BypassScope::Webhook, "webhook", "Admin/Owner: webhook spam guard"),
+    (
+        BypassScope::AntiNuke,
+        "anti_nuke",
+        "Admin/Owner: anti-nuke protection",
+    ),
+    (
+        BypassScope::Webhook,
+        "webhook",
+        "Admin/Owner: webhook spam guard",
+    ),
 ];
 
 #[derive(Clone)]
@@ -608,7 +628,12 @@ impl BypassService {
         } else if let Some(s) = action.strip_prefix("toggle_user:") {
             (BypassTargetKind::User, s)
         } else {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown bypass panel action.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Unknown bypass panel action.",
+            )
+            .await;
             return;
         };
 

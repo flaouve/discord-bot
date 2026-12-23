@@ -21,7 +21,10 @@ fn config_default_includes_empty_feedback_config() {
 fn feedback_target_round_trip() {
     assert_eq!(FeedbackTarget::Server.as_str(), "server");
     assert_eq!(FeedbackTarget::Bot.as_str(), "bot");
-    assert_eq!(FeedbackTarget::parse("server"), Some(FeedbackTarget::Server));
+    assert_eq!(
+        FeedbackTarget::parse("server"),
+        Some(FeedbackTarget::Server)
+    );
     assert_eq!(FeedbackTarget::parse("bot"), Some(FeedbackTarget::Bot));
     assert_eq!(FeedbackTarget::parse("unknown"), None);
 }

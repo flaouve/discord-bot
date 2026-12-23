@@ -11,8 +11,8 @@ use crate::bot::client::DiscordClient;
 use crate::bot::router::{reply_ephemeral, Router};
 use crate::bot::types::{
     ActionRow, ApplicationCommandData, ButtonStyle, CommandDef, CommandKind, CommandOptionDef,
-    CommandOptionType, Component, Embed, EmbedAuthor, EmbedImage, Interaction,
-    InteractionResponse, InteractionResponseData, InteractionResponseType,
+    CommandOptionType, Component, Embed, EmbedAuthor, EmbedImage, Interaction, InteractionResponse,
+    InteractionResponseData, InteractionResponseType,
 };
 
 use super::{helpers, image_engine};
@@ -187,12 +187,7 @@ fn str_opt(name: &str, description: &str, required: bool) -> CommandOptionDef {
     }
 }
 
-fn int_opt(
-    name: &str,
-    description: &str,
-    min_value: i64,
-    max_value: i64,
-) -> CommandOptionDef {
+fn int_opt(name: &str, description: &str, min_value: i64, max_value: i64) -> CommandOptionDef {
     CommandOptionDef {
         kind: CommandOptionType::Integer,
         name: name.to_string(),
@@ -425,18 +420,13 @@ async fn resolve_source_image_url(
         if let Some(ct) = &att.content_type {
             let lower = ct.trim().to_ascii_lowercase();
             if !lower.starts_with("image/") {
-                return Err(
-                    "Attached file must be an image (PNG, JPG, WebP, or GIF).".to_string(),
-                );
+                return Err("Attached file must be an image (PNG, JPG, WebP, or GIF).".to_string());
             }
         }
         if att.url.trim().is_empty() {
             return Err("Attached image URL was empty.".to_string());
         }
-        let target_id = data
-            .get_user_id("user")
-            .unwrap_or(&invoker_id)
-            .to_string();
+        let target_id = data.get_user_id("user").unwrap_or(&invoker_id).to_string();
         let display_name = data
             .get_user_id("user")
             .and_then(|uid| data.get_resolved_user(uid))
@@ -527,8 +517,15 @@ async fn defer_update(client: &dyn DiscordClient, interaction: &Interaction) -> 
     true
 }
 
-async fn send_ephemeral_followup(client: &dyn DiscordClient, interaction: &Interaction, message: &str) {
-    if let Err(err) = client.followup_message_create(interaction, true, message).await {
+async fn send_ephemeral_followup(
+    client: &dyn DiscordClient,
+    interaction: &Interaction,
+    message: &str,
+) {
+    if let Err(err) = client
+        .followup_message_create(interaction, true, message)
+        .await
+    {
         error!(error = %err, "failed to send ephemeral media followup");
     }
 }
@@ -555,7 +552,10 @@ async fn edit_media_response(
         files: vec![(filename.to_string(), bytes)],
         ..Default::default()
     };
-    if let Err(err) = client.interaction_response_edit_complex(interaction, data).await {
+    if let Err(err) = client
+        .interaction_response_edit_complex(interaction, data)
+        .await
+    {
         error!(error = %err, filename, "failed to edit media response");
     }
 }
@@ -621,21 +621,30 @@ async fn handle_pet(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
-    let rendered = match helpers::run_bounded_render(move || {
-        image_engine::render_petpet_gif(&img_bytes, fps)
-    })
-    .await
-    {
-        Ok(b) => b,
-        Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
-            return;
-        }
-    };
+    let rendered =
+        match helpers::run_bounded_render(move || image_engine::render_petpet_gif(&img_bytes, fps))
+            .await
+        {
+            Ok(b) => b,
+            Err(err) => {
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not render GIF: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "PetPet",
@@ -680,7 +689,12 @@ async fn handle_wanted(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -692,19 +706,18 @@ async fn handle_wanted(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render wanted poster: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render wanted poster: {err}"),
+            )
+            .await;
             return;
         }
     };
     let filename = output_filename("wanted", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
-    let embed = media_embed(
-        "WANTED",
-        &filename,
-        0xB89A67,
-        invoker_name,
-        invoker_avatar,
-    );
+    let embed = media_embed("WANTED", &filename, 0xB89A67, invoker_name, invoker_avatar);
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -741,7 +754,12 @@ async fn handle_jailpic(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -753,13 +771,21 @@ async fn handle_jailpic(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render jail image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render jail image: {err}"),
+            )
+            .await;
             return;
         }
     };
 
     let components = if include_bail {
-        let cid = truncate_custom_id(&format!("{JAIL_UI_PREFIX}bail:{}:{owner_id}", source.target_id));
+        let cid = truncate_custom_id(&format!(
+            "{JAIL_UI_PREFIX}bail:{}:{owner_id}",
+            source.target_id
+        ));
         vec![ActionRow {
             components: vec![Component::Button {
                 custom_id: cid,
@@ -821,18 +847,33 @@ async fn handle_jail_button(
     let avatar_url = match client.user_avatar_url(&target_id).await {
         Ok(u) if !u.trim().is_empty() => u,
         Ok(_) => {
-            send_ephemeral_followup(client.as_ref(), &interaction, "Could not resolve inmate avatar.").await;
+            send_ephemeral_followup(
+                client.as_ref(),
+                &interaction,
+                "Could not resolve inmate avatar.",
+            )
+            .await;
             return;
         }
         Err(err) => {
-            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not resolve inmate avatar: {err}")).await;
+            send_ephemeral_followup(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not resolve inmate avatar: {err}"),
+            )
+            .await;
             return;
         }
     };
     let img_bytes = match svc.fetcher.fetch_image(&avatar_url).await {
         Ok(b) => b,
         Err(err) => {
-            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not fetch avatar: {err}")).await;
+            send_ephemeral_followup(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch avatar: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -859,7 +900,12 @@ async fn handle_jail_button(
     {
         Ok(b) => b,
         Err(err) => {
-            send_ephemeral_followup(client.as_ref(), &interaction, &format!("Could not render bail stamp: {err}")).await;
+            send_ephemeral_followup(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render bail stamp: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -875,13 +921,7 @@ async fn handle_jail_button(
         }],
     }];
     let filename = output_filename("jail_released", &rendered);
-    let embed = media_embed(
-        "Bail Paid!",
-        &filename,
-        0x22C55E,
-        payer_name,
-        payer_avatar,
-    );
+    let embed = media_embed("Bail Paid!", &filename, 0x22C55E, payer_name, payer_avatar);
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -904,12 +944,22 @@ async fn handle_quote_message(
         return;
     };
     let Some(msg) = data.get_target_message() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Could not resolve the target message.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            "Could not resolve the target message.",
+        )
+        .await;
         return;
     };
     let quote_text = msg.content.trim().to_string();
     if quote_text.is_empty() {
-        reply_ephemeral(client.as_ref(), &interaction, "That message has no text to quote.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            "That message has no text to quote.",
+        )
+        .await;
         return;
     }
 
@@ -935,7 +985,12 @@ async fn handle_quote_message(
         match client.user_avatar_url(&author_id).await {
             Ok(u) => u,
             Err(err) => {
-                edit_error(client.as_ref(), &interaction, &format!("Could not resolve author avatar: {err}")).await;
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not resolve author avatar: {err}"),
+                )
+                .await;
                 return;
             }
         }
@@ -944,7 +999,12 @@ async fn handle_quote_message(
     let avatar_bytes = match svc.fetcher.fetch_image(&avatar_url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch avatar: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch avatar: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -961,20 +1021,19 @@ async fn handle_quote_message(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render quote card: {err}"),
+            )
+            .await;
             return;
         }
     };
 
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let filename = output_filename("quote", &rendered);
-    let embed = media_embed(
-        "Quote",
-        &filename,
-        0xE8C468,
-        invoker_name,
-        invoker_avatar,
-    );
+    let embed = media_embed("Quote", &filename, 0xE8C468, invoker_name, invoker_avatar);
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -996,7 +1055,11 @@ async fn handle_quote_slash(
         reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
         return;
     };
-    let Some(text) = data.get_string("text").map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(text) = data
+        .get_string("text")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         reply_ephemeral(client.as_ref(), &interaction, "Please provide quote text.").await;
         return;
     };
@@ -1009,12 +1072,8 @@ async fn handle_quote_slash(
             let display = resolved
                 .map(resolved_display_name)
                 .unwrap_or_else(|| "User".to_string());
-            let handle = resolved
-                .map(|u| u.username.clone())
-                .unwrap_or_default();
-            let av = resolved
-                .map(|u| u.avatar_url.clone())
-                .unwrap_or_default();
+            let handle = resolved.map(|u| u.username.clone()).unwrap_or_default();
+            let av = resolved.map(|u| u.avatar_url.clone()).unwrap_or_default();
             (uid.to_string(), display, handle, av)
         } else {
             let handle = interaction
@@ -1024,7 +1083,12 @@ async fn handle_quote_slash(
                 .or(interaction.user.as_ref())
                 .map(|u| u.username.clone())
                 .unwrap_or_default();
-            (invoker_id, invoker_name.clone(), handle, invoker_avatar.clone())
+            (
+                invoker_id,
+                invoker_name.clone(),
+                handle,
+                invoker_avatar.clone(),
+            )
         };
 
     if !defer_response(client.as_ref(), &interaction).await {
@@ -1037,7 +1101,12 @@ async fn handle_quote_slash(
         match client.user_avatar_url(&author_id).await {
             Ok(u) => u,
             Err(err) => {
-                edit_error(client.as_ref(), &interaction, &format!("Could not resolve author avatar: {err}")).await;
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not resolve author avatar: {err}"),
+                )
+                .await;
                 return;
             }
         }
@@ -1045,7 +1114,12 @@ async fn handle_quote_slash(
     let avatar_bytes = match svc.fetcher.fetch_image(&avatar_url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch avatar: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch avatar: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -1063,19 +1137,18 @@ async fn handle_quote_slash(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render quote card: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render quote card: {err}"),
+            )
+            .await;
             return;
         }
     };
 
     let filename = output_filename("quote", &rendered);
-    let embed = media_embed(
-        "Quote",
-        &filename,
-        0xE8C468,
-        invoker_name,
-        invoker_avatar,
-    );
+    let embed = media_embed("Quote", &filename, 0xE8C468, invoker_name, invoker_avatar);
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -1110,21 +1183,30 @@ async fn handle_trigger(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
-    let rendered = match helpers::run_bounded_render(move || {
-        image_engine::render_triggered_gif(&img_bytes)
-    })
-    .await
-    {
-        Ok(b) => b,
-        Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render GIF: {err}")).await;
-            return;
-        }
-    };
+    let rendered =
+        match helpers::run_bounded_render(move || image_engine::render_triggered_gif(&img_bytes))
+            .await
+        {
+            Ok(b) => b,
+            Err(err) => {
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not render GIF: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "TRIGGERED",
@@ -1155,11 +1237,19 @@ async fn handle_bonkify(
         return;
     };
     let Some(target_id) = data.get_user_id("target") else {
-        reply_ephemeral(client.as_ref(), &interaction, "Please select a target user.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            "Please select a target user.",
+        )
+        .await;
         return;
     };
     let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
-    let bonker_id = data.get_user_id("bonker").unwrap_or(&invoker_id).to_string();
+    let bonker_id = data
+        .get_user_id("bonker")
+        .unwrap_or(&invoker_id)
+        .to_string();
 
     let (bonker_url, _) = match resolve_user_avatar(client.as_ref(), data, &bonker_id).await {
         Ok(v) => v,
@@ -1186,7 +1276,12 @@ async fn handle_bonkify(
     ) {
         Ok(pair) => pair,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch avatars: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch avatars: {err}"),
+            )
+            .await;
             return;
         }
     };
@@ -1198,19 +1293,18 @@ async fn handle_bonkify(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not render bonk image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not render bonk image: {err}"),
+            )
+            .await;
             return;
         }
     };
 
     let filename = output_filename("bonk", &rendered);
-    let embed = media_embed(
-        "BONK!",
-        &filename,
-        0xFF7A45,
-        invoker_name,
-        invoker_avatar,
-    );
+    let embed = media_embed("BONK!", &filename, 0xFF7A45, invoker_name, invoker_avatar);
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -1246,21 +1340,30 @@ async fn handle_blur(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
-    let rendered = match helpers::run_bounded_render(move || {
-        image_engine::apply_blur(&img_bytes, strength)
-    })
-    .await
-    {
-        Ok(b) => b,
-        Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not blur image: {err}")).await;
-            return;
-        }
-    };
+    let rendered =
+        match helpers::run_bounded_render(move || image_engine::apply_blur(&img_bytes, strength))
+            .await
+        {
+            Ok(b) => b,
+            Err(err) => {
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not blur image: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
     let filename = output_filename("blur", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
@@ -1305,21 +1408,30 @@ async fn handle_pixelate(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
-    let rendered = match helpers::run_bounded_render(move || {
-        image_engine::apply_pixelate(&img_bytes, size)
-    })
-    .await
-    {
-        Ok(b) => b,
-        Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not pixelate image: {err}")).await;
-            return;
-        }
-    };
+    let rendered =
+        match helpers::run_bounded_render(move || image_engine::apply_pixelate(&img_bytes, size))
+            .await
+        {
+            Ok(b) => b,
+            Err(err) => {
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not pixelate image: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
     let filename = output_filename("pixelate", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
@@ -1363,19 +1475,28 @@ async fn handle_invert(
     let img_bytes = match svc.fetcher.fetch_image(&source.url).await {
         Ok(b) => b,
         Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not fetch image: {err}")).await;
+            edit_error(
+                client.as_ref(),
+                &interaction,
+                &format!("Could not fetch image: {err}"),
+            )
+            .await;
             return;
         }
     };
-    let rendered = match helpers::run_bounded_render(move || image_engine::apply_invert(&img_bytes))
-        .await
-    {
-        Ok(b) => b,
-        Err(err) => {
-            edit_error(client.as_ref(), &interaction, &format!("Could not invert image: {err}")).await;
-            return;
-        }
-    };
+    let rendered =
+        match helpers::run_bounded_render(move || image_engine::apply_invert(&img_bytes)).await {
+            Ok(b) => b,
+            Err(err) => {
+                edit_error(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("Could not invert image: {err}"),
+                )
+                .await;
+                return;
+            }
+        };
     let filename = output_filename("invert", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(

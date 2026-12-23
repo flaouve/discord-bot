@@ -1474,8 +1474,10 @@ async fn apply_custom_template_aborts_when_permission_missing_or_lock_held() {
     // Restore bot permissions
     {
         let mut st = client.state.lock().unwrap();
-        st.member_permissions
-            .insert((GUILD_ID.to_string(), BOT_ID.to_string()), Ok(Permissions::ALL));
+        st.member_permissions.insert(
+            (GUILD_ID.to_string(), BOT_ID.to_string()),
+            Ok(Permissions::ALL),
+        );
     }
 
     // 2. Active restore lock held aborts without deleting anything
@@ -1558,7 +1560,10 @@ async fn apply_custom_template_slash_command_prompts_and_applies_on_confirm() {
                 ADMIN_ID,
                 Permissions::ADMINISTRATOR,
                 "template",
-                vec![subcmd("custom", vec![opt_str("link", "https://evil.com/abc")])],
+                vec![subcmd(
+                    "custom",
+                    vec![opt_str("link", "https://evil.com/abc")],
+                )],
             ),
         )
         .await;
@@ -1599,7 +1604,14 @@ async fn apply_custom_template_slash_command_prompts_and_applies_on_confirm() {
     assert!(snaps
         .iter()
         .any(|s| s.label == "pre-custom-template-8Cs5nqcZ8ytv"));
-    let channels = client.state.lock().unwrap().channels.get(GUILD_ID).cloned().unwrap();
+    let channels = client
+        .state
+        .lock()
+        .unwrap()
+        .channels
+        .get(GUILD_ID)
+        .cloned()
+        .unwrap();
     assert!(channels.iter().any(|c| c.name == "Lobby"));
     assert!(channels.iter().any(|c| c.name == "general"));
 }

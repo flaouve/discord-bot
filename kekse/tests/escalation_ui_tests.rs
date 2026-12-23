@@ -10,6 +10,7 @@ use kekse_bot::bot::{
     InteractionResponseType, InteractionType, Member, MessageComponentData, ModalInputValue,
     ModalSubmitData, Permissions, SelectMenuKind, User, EPHEMERAL_FLAG,
 };
+use kekse_bot::build_app;
 use kekse_bot::escalation::{EscalationService, ESC_MODAL_PREFIX, ESC_UI_PREFIX};
 use kekse_bot::logging::LoggingService;
 use kekse_bot::moderation::ModerationService;
@@ -17,7 +18,6 @@ use kekse_bot::store::{
     EscalationRepo, GuildRepo, GuildSettings, LogRepo, RuleRepo, SecurityRepo, TimedBanRepo,
     WarningRepo,
 };
-use kekse_bot::build_app;
 
 const GUILD_ID: &str = "100000000000000030";
 const BOT_ID: &str = "100000000000000031";
@@ -155,12 +155,7 @@ fn comp_ix(user_id: &str, perms: u64, custom_id: &str, values: Vec<&str>) -> Int
     }
 }
 
-fn modal_ix(
-    user_id: &str,
-    perms: u64,
-    custom_id: &str,
-    fields: Vec<(&str, &str)>,
-) -> Interaction {
+fn modal_ix(user_id: &str, perms: u64, custom_id: &str, fields: Vec<(&str, &str)>) -> Interaction {
     let components = fields
         .into_iter()
         .map(|(id, val)| {
@@ -264,7 +259,11 @@ fn assert_discord_bounds(data: &InteractionResponseData, is_modal: bool) {
             }
         }
         if selects > 0 {
-            assert_eq!(row.components.len(), 1, "SelectMenu must be sole component in row");
+            assert_eq!(
+                row.components.len(),
+                1,
+                "SelectMenu must be sole component in row"
+            );
         }
         assert!(buttons <= 5, "too many buttons in row: {buttons}");
     }
@@ -433,7 +432,13 @@ async fn toggle_config_rules_tiers_and_inspection_flows() {
     let data = resp.data.as_ref().unwrap();
     assert_discord_bounds(data, false);
     assert!(data.embeds[0].description.starts_with("> "));
-    assert!(h.security.get_settings(GUILD_ID).await.unwrap().escalation_enabled);
+    assert!(
+        h.security
+            .get_settings(GUILD_ID)
+            .await
+            .unwrap()
+            .escalation_enabled
+    );
 
     // Open config modal
     h.esc_svc
@@ -753,10 +758,10 @@ async fn toggle_config_rules_tiers_and_inspection_flows() {
         .iter()
         .any(|f| f.name == "Inspected Member" && f.value.contains("8")));
     let buttons = collect_buttons(&insp_data.components);
-    assert!(buttons
-        .iter()
-        .any(|(id, _, style)| id == &format!("esc_ui:reset_user:{USER_ID}")
-            && *style == ButtonStyle::Danger));
+    assert!(buttons.iter().any(
+        |(id, _, style)| id == &format!("esc_ui:reset_user:{USER_ID}")
+            && *style == ButtonStyle::Danger
+    ));
     assert!(buttons.iter().any(|(id, _, _)| id == "esc_ui:refresh"));
 
     // Reset user points

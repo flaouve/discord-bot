@@ -487,11 +487,7 @@ pub trait DiscordClient: Send + Sync {
         Ok(None)
     }
 
-    async fn user_dm_send_embed(
-        &self,
-        _user_id: &str,
-        _embed: Embed,
-    ) -> Result<(), DiscordError> {
+    async fn user_dm_send_embed(&self, _user_id: &str, _embed: Embed) -> Result<(), DiscordError> {
         Err(DiscordError::Api(
             "user_dm_send_embed not implemented".to_string(),
         ))

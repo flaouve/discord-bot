@@ -15,9 +15,9 @@ use crate::bot::{
     ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
     CommandOptionValue, Component, CreateChannelSpec, DiscordClient, DiscordError, Embed,
     EmbedField, GuildMemberProfile, Interaction, InteractionContextType, InteractionResponse,
-    InteractionResponseData,
-    InteractionResponseType, MessageSend, ModAuditEntry, ModAuditLogger, PermissionOverwriteData,
-    Permissions, Router, SelectMenuKind, SelectOption, TextInputStyle, DEFAULT_EMBED_COLOR,
+    InteractionResponseData, InteractionResponseType, MessageSend, ModAuditEntry, ModAuditLogger,
+    PermissionOverwriteData, Permissions, Router, SelectMenuKind, SelectOption, TextInputStyle,
+    DEFAULT_EMBED_COLOR,
 };
 use crate::config::TicketsConfig;
 use crate::store::{

@@ -242,7 +242,11 @@ fn assert_modal_bounds(data: &InteractionResponseData) {
         data.components.len()
     );
     for row in &data.components {
-        assert_eq!(row.components.len(), 1, "expected 1 TextInput per modal row");
+        assert_eq!(
+            row.components.len(),
+            1,
+            "expected 1 TextInput per modal row"
+        );
         if let Component::TextInput {
             custom_id, label, ..
         } = &row.components[0]
@@ -360,8 +364,14 @@ async fn ticket_manage_cmd_and_no_subcommand_open_themed_overview() {
         )
         .await;
     let resp2 = last_response(&h.client);
-    assert_eq!(resp2.kind, InteractionResponseType::ChannelMessageWithSource);
-    assert_eq!(resp2.data.unwrap().embeds[0].title, "Support Tickets — Manager");
+    assert_eq!(
+        resp2.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
+    assert_eq!(
+        resp2.data.unwrap().embeds[0].title,
+        "Support Tickets — Manager"
+    );
 }
 
 #[tokio::test]
@@ -407,7 +417,10 @@ async fn seed_defaults_and_add_category_modal_work_end_to_end() {
     let modal_resp = last_response(&h.client);
     assert_eq!(modal_resp.kind, InteractionResponseType::Modal);
     let modal_data = modal_resp.data.unwrap();
-    assert_eq!(modal_data.custom_id, format!("{TICKET_MGR_MODAL_PREFIX}add"));
+    assert_eq!(
+        modal_data.custom_id,
+        format!("{TICKET_MGR_MODAL_PREFIX}add")
+    );
     assert_modal_bounds(&modal_data);
     assert_eq!(modal_data.components.len(), 4);
 
@@ -433,7 +446,9 @@ async fn seed_defaults_and_add_category_modal_work_end_to_end() {
     let data = after_add.data.unwrap();
     assert_message_bounds(&data);
     assert!(data.embeds[0].description.starts_with("> "));
-    assert!(data.embeds[0].description.contains("🟢 5 categories configured"));
+    assert!(data.embeds[0]
+        .description
+        .contains("🟢 5 categories configured"));
 
     let cat = h
         .tickets
@@ -641,13 +656,14 @@ async fn category_editor_toggles_staff_channels_enabled_edit_and_delete() {
             .0,
         "Enabled: OFF"
     );
-    assert!(!h
-        .tickets
-        .get_category_by_slug(GUILD_ID, "appeal")
-        .await
-        .unwrap()
-        .unwrap()
-        .enabled);
+    assert!(
+        !h.tickets
+            .get_category_by_slug(GUILD_ID, "appeal")
+            .await
+            .unwrap()
+            .unwrap()
+            .enabled
+    );
 
     // Open Edit Details modal (pre-filled)
     h.router
@@ -804,7 +820,12 @@ async fn non_manager_is_rejected_on_cmd_components_and_modals() {
             comp_ix("ticket_ui:mgr:seed_defaults", vec![], USER_ID, 0),
         )
         .await;
-    assert!(h.tickets.list_categories(GUILD_ID).await.unwrap().is_empty());
+    assert!(h
+        .tickets
+        .list_categories(GUILD_ID)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(last_response(&h.client)
         .data
         .unwrap()
@@ -824,7 +845,12 @@ async fn non_manager_is_rejected_on_cmd_components_and_modals() {
             ),
         )
         .await;
-    assert!(h.tickets.list_categories(GUILD_ID).await.unwrap().is_empty());
+    assert!(h
+        .tickets
+        .list_categories(GUILD_ID)
+        .await
+        .unwrap()
+        .is_empty());
 
     // Constants preserved
     assert_eq!(TICKET_UI_PREFIX, "ticket_ui:");

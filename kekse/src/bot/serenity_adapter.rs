@@ -436,7 +436,9 @@ impl DiscordClient for SerenityAdapter {
         channel_id: &str,
         data: MessageSend,
     ) -> Result<(), DiscordError> {
-        let _ = self.channel_message_send_returning_id(channel_id, data).await?;
+        let _ = self
+            .channel_message_send_returning_id(channel_id, data)
+            .await?;
         Ok(())
     }
 
@@ -1228,7 +1230,10 @@ impl DiscordClient for SerenityAdapter {
             .collect())
     }
 
-    async fn fetch_discord_template(&self, code: &str) -> Result<DiscordTemplateData, DiscordError> {
+    async fn fetch_discord_template(
+        &self,
+        code: &str,
+    ) -> Result<DiscordTemplateData, DiscordError> {
         self.fetch_discord_template_with_base("https://discord.com/api/v10", code)
             .await
     }
@@ -3217,7 +3222,10 @@ mod tests {
         ));
     }
 
-    fn spawn_single_response_server(status_line: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+    fn spawn_single_response_server(
+        status_line: &str,
+        body: &str,
+    ) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
@@ -3257,15 +3265,19 @@ mod tests {
     async fn fetch_discord_template_maps_404_and_other_non_2xx_statuses() {
         let adapter = SerenityAdapter::empty();
 
-        let (base_404, handle_404) =
-            spawn_single_response_server("404 Not Found", r#"{"code":10057,"message":"Unknown Guild Template"}"#);
+        let (base_404, handle_404) = spawn_single_response_server(
+            "404 Not Found",
+            r#"{"code":10057,"message":"Unknown Guild Template"}"#,
+        );
         let err_404 = adapter
             .fetch_discord_template_with_base(&base_404, "8Cs5nqcZ8ytv")
             .await
             .unwrap_err();
         let req_404 = handle_404.join().unwrap();
         assert!(req_404.starts_with("GET /guilds/templates/8Cs5nqcZ8ytv "));
-        assert!(req_404.to_ascii_lowercase().contains("user-agent: discordbot (kekse-bot, 0.1)"));
+        assert!(req_404
+            .to_ascii_lowercase()
+            .contains("user-agent: discordbot (kekse-bot, 0.1)"));
         assert_eq!(
             err_404,
             DiscordError::Api("Discord template not found or expired.".to_string())

@@ -295,7 +295,9 @@ fn gif_url_validation_and_parsers() {
         "https://nekos.best/api/v2/hug/123.gif"
     );
     assert!(parse_nekos_best_response(br#"{"results":[]}"#).is_err());
-    assert!(parse_nekos_best_response(br#"{"results":[{"url":"http://bad.test/a.gif"}]}"#).is_err());
+    assert!(
+        parse_nekos_best_response(br#"{"results":[{"url":"http://bad.test/a.gif"}]}"#).is_err()
+    );
 
     let otaku_json = br#"{"url":"https://cdn.otakugifs.xyz/gifs/hug/123.gif"}"#;
     assert_eq!(
@@ -322,11 +324,7 @@ async fn reaction_succeeds_without_image_when_gif_provider_fails() {
         calls: Mutex::new(Vec::new()),
         fail: true,
     });
-    let svc = Arc::new(InteractiveService::new(
-        fun_repo,
-        gif.clone(),
-        0x5865F2,
-    ));
+    let svc = Arc::new(InteractiveService::new(fun_repo, gif.clone(), 0x5865F2));
     let router = Arc::new(Router::new());
     register_interactive(&router, svc);
     let client = Arc::new(FakeClient::new(BOT_ID));
@@ -382,7 +380,12 @@ fn command_def_has_all_19_subcommands_and_global_contexts() {
     );
     assert_eq!(
         cmd.integration_types.as_deref(),
-        Some(&[InstallationContextType::Guild, InstallationContextType::User][..])
+        Some(
+            &[
+                InstallationContextType::Guild,
+                InstallationContextType::User
+            ][..]
+        )
     );
 
     assert_eq!(cmd.options.len(), 19, "expected exactly 19 subcommands");
@@ -444,7 +447,10 @@ async fn all_17_reactions_work_in_guild_and_group_dm_with_exact_buttons() {
         let g_ix = guild_subcmd(ALICE_ID, reaction, opts.clone(), resolved.clone());
         h.router.handle_interaction(h.client.clone(), g_ix).await;
         let g_resp = last_response(&h.client);
-        assert_eq!(g_resp.kind, InteractionResponseType::ChannelMessageWithSource);
+        assert_eq!(
+            g_resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+        );
         let g_data = g_resp.data.as_ref().unwrap();
         assert_eq!(g_data.flags & EPHEMERAL_FLAG, 0);
         assert_eq!(g_data.embeds.len(), 1);
@@ -471,7 +477,10 @@ async fn all_17_reactions_work_in_guild_and_group_dm_with_exact_buttons() {
         let d_ix = dm_subcmd(ALICE_ID, reaction, opts, resolved);
         h.router.handle_interaction(h.client.clone(), d_ix).await;
         let d_resp = last_response(&h.client);
-        assert_eq!(d_resp.kind, InteractionResponseType::ChannelMessageWithSource);
+        assert_eq!(
+            d_resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+        );
         let d_data = d_resp.data.as_ref().unwrap();
         assert_eq!(d_data.flags & EPHEMERAL_FLAG, 0);
         assert!(d_data.embeds[0].image.is_some());
@@ -546,7 +555,10 @@ async fn reaction_button_authorization_and_actions() {
         .handle_interaction(h.client.clone(), component_ix(BOB_ID, "", &blush_id))
         .await;
     let blush_resp = last_response(&h.client);
-    assert_eq!(blush_resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        blush_resp.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
     assert_eq!(blush_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
     assert!(blush_resp.data.as_ref().unwrap().embeds[0]
         .image
@@ -557,10 +569,16 @@ async fn reaction_button_authorization_and_actions() {
 
     // Bob clicks ImKiss -> public response with kiss gif
     h.router
-        .handle_interaction(h.client.clone(), component_ix(BOB_ID, GUILD_ID, &im_kiss_id))
+        .handle_interaction(
+            h.client.clone(),
+            component_ix(BOB_ID, GUILD_ID, &im_kiss_id),
+        )
         .await;
     let back_resp = last_response(&h.client);
-    assert_eq!(back_resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        back_resp.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
     assert_eq!(back_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
     assert!(back_resp.data.as_ref().unwrap().embeds[0]
         .image
@@ -583,7 +601,10 @@ async fn reaction_button_authorization_and_actions() {
     let slap_btns = buttons_of(&last_response(&h.client));
     let revenge_id = slap_btns[1].0.clone();
     h.router
-        .handle_interaction(h.client.clone(), component_ix(BOB_ID, GUILD_ID, &revenge_id))
+        .handle_interaction(
+            h.client.clone(),
+            component_ix(BOB_ID, GUILD_ID, &revenge_id),
+        )
         .await;
     let rev_resp = last_response(&h.client);
     assert_eq!(rev_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
@@ -611,7 +632,10 @@ async fn reaction_button_authorization_and_actions() {
         .handle_interaction(h.client.clone(), component_ix(CHARLIE_ID, "", &cry_btn_id))
         .await;
     let comfort_resp = last_response(&h.client);
-    assert_eq!(comfort_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
+    assert_eq!(
+        comfort_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG,
+        0
+    );
     assert!(comfort_resp.data.as_ref().unwrap().embeds[0]
         .image
         .as_ref()
@@ -621,7 +645,9 @@ async fn reaction_button_authorization_and_actions() {
 
     // Open reaction: dance -> sender rejected, anyone else succeeds
     let dance_ix = dm_subcmd(ALICE_ID, "dance", vec![], HashMap::new());
-    h.router.handle_interaction(h.client.clone(), dance_ix).await;
+    h.router
+        .handle_interaction(h.client.clone(), dance_ix)
+        .await;
     let dance_btn_id = buttons_of(&last_response(&h.client))[0].0.clone();
 
     h.router
@@ -653,7 +679,10 @@ async fn adopt_rejects_self_and_bot_and_handles_accept_decline_counter() {
 
     // Self-adoption rejected
     let mut self_res = HashMap::new();
-    self_res.insert(ALICE_ID.to_string(), make_resolved(ALICE_ID, "Alice", false));
+    self_res.insert(
+        ALICE_ID.to_string(),
+        make_resolved(ALICE_ID, "Alice", false),
+    );
     h.router
         .handle_interaction(
             h.client.clone(),
@@ -714,7 +743,10 @@ async fn adopt_rejects_self_and_bot_and_handles_accept_decline_counter() {
         .await;
     let prop_resp = last_response(&h.client);
     assert_eq!(prop_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
-    assert_eq!(prop_resp.data.as_ref().unwrap().embeds[0].color, Some(0xF5B731));
+    assert_eq!(
+        prop_resp.data.as_ref().unwrap().embeds[0].color,
+        Some(0xF5B731)
+    );
     let btns = buttons_of(&prop_resp);
     assert_eq!(
         btns.iter().map(|(_, l, _)| l.as_str()).collect::<Vec<_>>(),
@@ -727,10 +759,7 @@ async fn adopt_rejects_self_and_bot_and_handles_accept_decline_counter() {
 
     // Non-target rejected ephemerally
     h.router
-        .handle_interaction(
-            h.client.clone(),
-            component_ix(CHARLIE_ID, "", &accept_id),
-        )
+        .handle_interaction(h.client.clone(), component_ix(CHARLIE_ID, "", &accept_id))
         .await;
     assert_ne!(
         last_response(&h.client).data.as_ref().unwrap().flags & EPHEMERAL_FLAG,
@@ -744,17 +773,29 @@ async fn adopt_rejects_self_and_bot_and_handles_accept_decline_counter() {
     let dec_resp = last_response(&h.client);
     assert_eq!(dec_resp.kind, InteractionResponseType::UpdateMessage);
     assert!(buttons_of(&dec_resp).iter().all(|(_, _, d)| *d));
-    assert!(h.fun_repo.get_family(ALICE_ID).await.unwrap().children.is_empty());
+    assert!(h
+        .fun_repo
+        .get_family(ALICE_ID)
+        .await
+        .unwrap()
+        .children
+        .is_empty());
 
     // Counter-offer swaps roles (Bob -> Alice) with Accept/Decline buttons
     h.router
         .handle_interaction(h.client.clone(), component_ix(BOB_ID, "", &counter_id))
         .await;
     let ctr_resp = last_response(&h.client);
-    assert_eq!(ctr_resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        ctr_resp.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
     let ctr_btns = buttons_of(&ctr_resp);
     assert_eq!(
-        ctr_btns.iter().map(|(_, l, _)| l.as_str()).collect::<Vec<_>>(),
+        ctr_btns
+            .iter()
+            .map(|(_, l, _)| l.as_str())
+            .collect::<Vec<_>>(),
         vec!["Accept", "Decline"]
     );
     // Alice accepts counter-offer -> Bob becomes Alice's parent!
@@ -781,9 +822,15 @@ async fn adopt_rejects_self_and_bot_and_handles_accept_decline_counter() {
 
 #[tokio::test]
 async fn ship_command_is_deterministic_and_attaches_buttons() {
-    assert_eq!(ship_percent(ALICE_ID, BOB_ID, 0), ship_percent(BOB_ID, ALICE_ID, 0));
+    assert_eq!(
+        ship_percent(ALICE_ID, BOB_ID, 0),
+        ship_percent(BOB_ID, ALICE_ID, 0)
+    );
     assert!(ship_percent(ALICE_ID, BOB_ID, 0) <= 100);
-    assert_ne!(ship_percent(ALICE_ID, BOB_ID, 0), ship_percent(ALICE_ID, BOB_ID, 1));
+    assert_ne!(
+        ship_percent(ALICE_ID, BOB_ID, 0),
+        ship_percent(ALICE_ID, BOB_ID, 1)
+    );
 
     let h = setup();
     let mut resolved = HashMap::new();

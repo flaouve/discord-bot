@@ -200,12 +200,9 @@ impl ConfessService {
             return;
         }
         if let Some(approval_id) = data.get_channel_id("approval_channel") {
-            if let Err(msg) = verify_channel_belongs_to_guild(
-                client.as_ref(),
-                approval_id,
-                &interaction.guild_id,
-            )
-            .await
+            if let Err(msg) =
+                verify_channel_belongs_to_guild(client.as_ref(), approval_id, &interaction.guild_id)
+                    .await
             {
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
@@ -248,7 +245,12 @@ impl ConfessService {
                 },
                 EmbedField {
                     name: "Require Approval".to_string(),
-                    value: if updated.require_approval { "Yes" } else { "No" }.to_string(),
+                    value: if updated.require_approval {
+                        "Yes"
+                    } else {
+                        "No"
+                    }
+                    .to_string(),
                     inline: true,
                 },
                 EmbedField {
@@ -815,7 +817,7 @@ impl ConfessService {
                 }
             }
 
-        let Some(thread_id) = ensure_confession_thread(
+            let Some(thread_id) = ensure_confession_thread(
                 &self.fun_repo,
                 client.as_ref(),
                 &interaction,

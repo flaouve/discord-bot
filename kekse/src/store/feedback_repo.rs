@@ -91,7 +91,14 @@ impl FeedbackRepo {
             .call_mut(move |conn| {
                 conn.execute(
                     INSERT_QUERY,
-                    params![target.as_str(), guild_id, user_id, username, subject, content],
+                    params![
+                        target.as_str(),
+                        guild_id,
+                        user_id,
+                        username,
+                        subject,
+                        content
+                    ],
                 )?;
                 let id = conn.last_insert_rowid();
                 conn.query_row(SELECT_QUERY, [id], map_feedback_row)

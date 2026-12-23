@@ -71,7 +71,9 @@ fn decode_gif_info(bytes: &[u8]) -> (u16, u16, Vec<u16>) {
     assert!(is_gif_header(bytes), "expected GIF header");
     let mut decoder = gif::DecodeOptions::new();
     decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(Cursor::new(bytes)).expect("read GIF info");
+    let mut reader = decoder
+        .read_info(Cursor::new(bytes))
+        .expect("read GIF info");
     let (w, h) = (reader.width(), reader.height());
     let mut delays = Vec::new();
     while let Some(frame) = reader.read_next_frame().expect("read GIF frame") {
@@ -173,12 +175,23 @@ fn bonkify_dimensions() {
 fn triggered_gif_frames_dimensions_and_infinite_loop() {
     let av = make_gradient_png(128, 128, 110, 110, 210);
     let bytes = render_triggered_gif(&av).expect("render triggered gif");
-    assert!(gif_has_infinite_loop(&bytes), "triggered GIF must loop infinitely");
+    assert!(
+        gif_has_infinite_loop(&bytes),
+        "triggered GIF must loop infinitely"
+    );
 
     let (w, h, delays) = decode_gif_info(&bytes);
     assert_eq!((w, h), (256, 304));
-    assert!(delays.len() >= 6, "expected 6+ frames, got {}", delays.len());
-    assert!(delays.iter().all(|&d| d == 5), "expected 50ms (5cs) delay, got {:?}", delays);
+    assert!(
+        delays.len() >= 6,
+        "expected 6+ frames, got {}",
+        delays.len()
+    );
+    assert!(
+        delays.iter().all(|&d| d == 5),
+        "expected 50ms (5cs) delay, got {:?}",
+        delays
+    );
 }
 
 #[test]
@@ -231,12 +244,18 @@ fn invert_round_trip_is_pixel_exact_and_preserves_alpha() {
             img.put_pixel(
                 x,
                 y,
-                Rgba([(x * 8) as u8, (y * 8) as u8, ((x + y) * 4) as u8, ((x * 7) % 256) as u8]),
+                Rgba([
+                    (x * 8) as u8,
+                    (y * 8) as u8,
+                    ((x + y) * 4) as u8,
+                    ((x * 7) % 256) as u8,
+                ]),
             );
         }
     }
     let mut orig_bytes = Vec::new();
-    img.write_to(&mut Cursor::new(&mut orig_bytes), ImageFormat::Png).unwrap();
+    img.write_to(&mut Cursor::new(&mut orig_bytes), ImageFormat::Png)
+        .unwrap();
 
     let once = apply_invert(&orig_bytes).expect("first invert");
     let once_img = decode_png(&once);
@@ -247,7 +266,11 @@ fn invert_round_trip_is_pixel_exact_and_preserves_alpha() {
 
     let twice = apply_invert(&once).expect("second invert");
     let twice_img = decode_png(&twice);
-    assert_eq!(twice_img.as_raw(), img.as_raw(), "invert(invert(img)) must match original exactly");
+    assert_eq!(
+        twice_img.as_raw(),
+        img.as_raw(),
+        "invert(invert(img)) must match original exactly"
+    );
 }
 
 #[test]
@@ -277,7 +300,8 @@ fn weird_aspect_ratios_and_unicode_emoji_do_not_panic() {
     let long_quote = "🚀🔥 ".repeat(120) + "Çalışmak güzeldir ğüşıöç.";
 
     assert_eq!(
-        decode_png(&render_quote_card(&skinny, &long_quote, "Emoji 😎", "@🎉", "").unwrap()).dimensions(),
+        decode_png(&render_quote_card(&skinny, &long_quote, "Emoji 😎", "@🎉", "").unwrap())
+            .dimensions(),
         (900, 450)
     );
     assert_eq!(
@@ -304,16 +328,50 @@ fn weird_aspect_ratios_and_unicode_emoji_do_not_panic() {
 fn one_by_one_image_works_across_all_renderers_and_filters() {
     let pixel = make_gradient_png(1, 1, 200, 100, 50);
 
-    assert_eq!(decode_png(&render_quote_card(&pixel, "Hi", "One", "one", "today").unwrap()).dimensions(), (900, 450));
-    assert_eq!(decode_png(&render_ship_card(&pixel, "A", &pixel, "B", 50).unwrap()).dimensions(), (800, 320));
-    assert_eq!(decode_png(&render_wanted_poster(&pixel, "Tiny", "$1", "Being 1x1").unwrap()).dimensions(), (600, 820));
-    assert_eq!(decode_png(&render_jail_overlay(&pixel, "DOT", true).unwrap()).dimensions(), (512, 560));
-    assert_eq!(decode_png(&render_bonkify(&pixel, &pixel).unwrap()).dimensions(), (760, 440));
-    assert_eq!(decode_gif_info(&render_triggered_gif(&pixel).unwrap()).2.len(), 6);
-    assert_eq!(decode_gif_info(&render_petpet_gif(&pixel, 15).unwrap()).2.len(), 10);
-    assert_eq!(decode_png(&apply_blur(&pixel, 5).unwrap()).dimensions(), (1, 1));
-    assert_eq!(decode_png(&apply_pixelate(&pixel, 8).unwrap()).dimensions(), (1, 1));
-    assert_eq!(decode_png(&apply_invert(&pixel).unwrap()).dimensions(), (1, 1));
+    assert_eq!(
+        decode_png(&render_quote_card(&pixel, "Hi", "One", "one", "today").unwrap()).dimensions(),
+        (900, 450)
+    );
+    assert_eq!(
+        decode_png(&render_ship_card(&pixel, "A", &pixel, "B", 50).unwrap()).dimensions(),
+        (800, 320)
+    );
+    assert_eq!(
+        decode_png(&render_wanted_poster(&pixel, "Tiny", "$1", "Being 1x1").unwrap()).dimensions(),
+        (600, 820)
+    );
+    assert_eq!(
+        decode_png(&render_jail_overlay(&pixel, "DOT", true).unwrap()).dimensions(),
+        (512, 560)
+    );
+    assert_eq!(
+        decode_png(&render_bonkify(&pixel, &pixel).unwrap()).dimensions(),
+        (760, 440)
+    );
+    assert_eq!(
+        decode_gif_info(&render_triggered_gif(&pixel).unwrap())
+            .2
+            .len(),
+        6
+    );
+    assert_eq!(
+        decode_gif_info(&render_petpet_gif(&pixel, 15).unwrap())
+            .2
+            .len(),
+        10
+    );
+    assert_eq!(
+        decode_png(&apply_blur(&pixel, 5).unwrap()).dimensions(),
+        (1, 1)
+    );
+    assert_eq!(
+        decode_png(&apply_pixelate(&pixel, 8).unwrap()).dimensions(),
+        (1, 1)
+    );
+    assert_eq!(
+        decode_png(&apply_invert(&pixel).unwrap()).dimensions(),
+        (1, 1)
+    );
 }
 
 #[test]
@@ -321,14 +379,42 @@ fn extreme_1x4096_and_4096x1_images_render_safely_and_fast() {
     let tall = make_gradient_png(1, 4096, 80, 150, 220);
     let wide = make_gradient_png(4096, 1, 220, 150, 80);
 
-    assert_eq!(decode_png(&render_quote_card(&tall, "Tall", "A", "a", "").unwrap()).dimensions(), (900, 450));
-    assert_eq!(decode_png(&render_quote_card(&wide, "Wide", "B", "b", "").unwrap()).dimensions(), (900, 450));
-    assert_eq!(decode_png(&render_ship_card(&tall, "Tall", &wide, "Wide", 88).unwrap()).dimensions(), (800, 320));
-    assert_eq!(decode_png(&render_wanted_poster(&tall, "Slender", "$50", "Height").unwrap()).dimensions(), (600, 820));
-    assert_eq!(decode_png(&render_jail_overlay(&wide, "WIDE", false).unwrap()).dimensions(), (512, 560));
-    assert_eq!(decode_png(&render_bonkify(&tall, &wide).unwrap()).dimensions(), (760, 440));
-    assert_eq!(decode_gif_info(&render_triggered_gif(&tall).unwrap()).2.len(), 6);
-    assert_eq!(decode_gif_info(&render_petpet_gif(&wide, 16).unwrap()).2.len(), 10);
+    assert_eq!(
+        decode_png(&render_quote_card(&tall, "Tall", "A", "a", "").unwrap()).dimensions(),
+        (900, 450)
+    );
+    assert_eq!(
+        decode_png(&render_quote_card(&wide, "Wide", "B", "b", "").unwrap()).dimensions(),
+        (900, 450)
+    );
+    assert_eq!(
+        decode_png(&render_ship_card(&tall, "Tall", &wide, "Wide", 88).unwrap()).dimensions(),
+        (800, 320)
+    );
+    assert_eq!(
+        decode_png(&render_wanted_poster(&tall, "Slender", "$50", "Height").unwrap()).dimensions(),
+        (600, 820)
+    );
+    assert_eq!(
+        decode_png(&render_jail_overlay(&wide, "WIDE", false).unwrap()).dimensions(),
+        (512, 560)
+    );
+    assert_eq!(
+        decode_png(&render_bonkify(&tall, &wide).unwrap()).dimensions(),
+        (760, 440)
+    );
+    assert_eq!(
+        decode_gif_info(&render_triggered_gif(&tall).unwrap())
+            .2
+            .len(),
+        6
+    );
+    assert_eq!(
+        decode_gif_info(&render_petpet_gif(&wide, 16).unwrap())
+            .2
+            .len(),
+        10
+    );
 }
 
 #[test]
@@ -376,7 +462,9 @@ fn make_animated_gif(w: u16, h: u16, colors: &[[u8; 4]], delay_cs: u16) -> Vec<u
     let mut out = Vec::new();
     {
         let mut encoder = gif::Encoder::new(&mut out, w, h, &[]).expect("init test gif encoder");
-        encoder.set_repeat(gif::Repeat::Infinite).expect("set repeat");
+        encoder
+            .set_repeat(gif::Repeat::Infinite)
+            .expect("set repeat");
         for color in colors {
             let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
             for _ in 0..(w as usize * h as usize) {
@@ -399,12 +487,18 @@ fn decode_gif_frames(bytes: &[u8]) -> (u16, u16, Vec<(RgbaImage, u16)>) {
     );
     let mut decoder = gif::DecodeOptions::new();
     decoder.set_color_output(gif::ColorOutput::RGBA);
-    let mut reader = decoder.read_info(Cursor::new(bytes)).expect("read GIF info");
+    let mut reader = decoder
+        .read_info(Cursor::new(bytes))
+        .expect("read GIF info");
     let (w, h) = (reader.width(), reader.height());
     let mut frames = Vec::new();
     while let Some(frame) = reader.read_next_frame().expect("read GIF frame") {
-        let img = RgbaImage::from_raw(frame.width as u32, frame.height as u32, frame.buffer.to_vec())
-            .expect("frame buffer to RgbaImage");
+        let img = RgbaImage::from_raw(
+            frame.width as u32,
+            frame.height as u32,
+            frame.buffer.to_vec(),
+        )
+        .expect("frame buffer to RgbaImage");
         frames.push((img, frame.delay));
     }
     (w, h, frames)
@@ -415,11 +509,7 @@ fn animated_gif_invert_blur_pixelate_return_animated_gifs_with_distinct_frames()
     let anim = make_animated_gif(
         32,
         32,
-        &[
-            [255, 0, 0, 255],
-            [0, 255, 0, 255],
-            [0, 0, 255, 255],
-        ],
+        &[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
         8,
     );
 
@@ -432,7 +522,10 @@ fn animated_gif_invert_blur_pixelate_return_animated_gifs_with_distinct_frames()
     assert!(mean_abs_diff(&inv_frames[0].0, &inv_frames[1].0) > 10.0);
     // Inverted red (255,0,0) should be cyan-ish (0,255,255)
     let p0 = inv_frames[0].0.get_pixel(16, 16).0;
-    assert!(p0[0] < 20 && p0[1] > 235 && p0[2] > 235, "expected inverted red, got {p0:?}");
+    assert!(
+        p0[0] < 20 && p0[1] > 235 && p0[2] > 235,
+        "expected inverted red, got {p0:?}"
+    );
 
     let blurred = apply_blur(&anim, 4).expect("blur animated gif");
     let (_, _, blur_frames) = decode_gif_frames(&blurred);
@@ -491,15 +584,14 @@ fn animated_gif_cards_return_animated_gifs_with_distinct_frames() {
     assert_eq!(qf.len(), 2);
     assert!(mean_abs_diff(&qf[0].0, &qf[1].0) > 1.0);
 
-    let ship = render_ship_card(&anim, "Alice", &static_av, "Bob", 77)
-        .expect("ship animated gif");
+    let ship = render_ship_card(&anim, "Alice", &static_av, "Bob", 77).expect("ship animated gif");
     let (sw, sh, sf) = decode_gif_frames(&ship);
     assert_eq!((sw, sh), (800, 320));
     assert_eq!(sf.len(), 2);
     assert!(mean_abs_diff(&sf[0].0, &sf[1].0) > 0.5);
 
-    let wanted = render_wanted_poster(&anim, "Outlaw", "$999", "Testing")
-        .expect("wanted animated gif");
+    let wanted =
+        render_wanted_poster(&anim, "Outlaw", "$999", "Testing").expect("wanted animated gif");
     let (ww, wh, wf) = decode_gif_frames(&wanted);
     assert_eq!((ww, wh), (600, 820));
     assert_eq!(wf.len(), 2);
@@ -520,7 +612,8 @@ fn animated_gif_petpet_and_triggered_use_distinct_source_frames() {
     let static_first_frame = {
         let mut out = Vec::new();
         let img = RgbaImage::from_pixel(64, 64, Rgba([255, 0, 0, 255]));
-        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
         out
     };
 

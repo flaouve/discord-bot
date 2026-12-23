@@ -77,11 +77,7 @@ pub fn append_footer_note(embed: &mut Embed, note: &str) {
     if note.is_empty() {
         return;
     }
-    let existing = embed
-        .footer
-        .as_ref()
-        .map(|f| f.text.trim())
-        .unwrap_or("");
+    let existing = embed.footer.as_ref().map(|f| f.text.trim()).unwrap_or("");
     let merged = if existing.is_empty() {
         note.to_string()
     } else {
@@ -329,10 +325,7 @@ mod tests {
     fn append_footer_note_merges_and_truncates() {
         let mut embed = Embed::default();
         append_footer_note(&mut embed, "Expires in 60s");
-        assert_eq!(
-            embed.footer.as_ref().unwrap().text,
-            "Expires in 60s"
-        );
+        assert_eq!(embed.footer.as_ref().unwrap().text, "Expires in 60s");
 
         append_footer_note(&mut embed, "Admin only");
         assert_eq!(

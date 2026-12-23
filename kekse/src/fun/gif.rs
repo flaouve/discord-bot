@@ -64,10 +64,7 @@ pub fn validate_gif_url(url: &str) -> Result<String, String> {
             url.len()
         ));
     }
-    if url
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
-    {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("gif url contains whitespace or control characters".to_string());
     }
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid gif url: {e}"))?;
@@ -226,7 +223,10 @@ impl HttpGifProvider {
     }
 }
 
-async fn read_body_capped(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
+async fn read_body_capped(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
             return Err(format!(

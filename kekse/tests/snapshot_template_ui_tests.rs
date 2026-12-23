@@ -12,8 +12,8 @@ use kekse_bot::bot::{
 };
 use kekse_bot::build_app;
 use kekse_bot::snapshot::{
-    parse_discord_template_json, SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX,
-    TEMPLATE_MODAL_PREFIX, TEMPLATE_UI_PREFIX,
+    parse_discord_template_json, SNAPSHOT_MODAL_PREFIX, SNAPSHOT_UI_PREFIX, TEMPLATE_MODAL_PREFIX,
+    TEMPLATE_UI_PREFIX,
 };
 use kekse_bot::store::{GuildSettings, NewSnapshot, SnapshotPeriod};
 
@@ -140,7 +140,11 @@ fn modal_submit(
 }
 
 fn last_response(client: &FakeClient) -> InteractionResponse {
-    client.responses().pop().expect("expected interaction response").resp
+    client
+        .responses()
+        .pop()
+        .expect("expected interaction response")
+        .resp
 }
 
 fn last_data(client: &FakeClient) -> InteractionResponseData {
@@ -259,7 +263,10 @@ fn collect_buttons(rows: &[ActionRow]) -> Vec<(String, String, ButtonStyle)> {
     out
 }
 
-fn find_select<'a>(rows: &'a [ActionRow], id: &str) -> Option<(SelectMenuKind, &'a [kekse_bot::bot::SelectOption])> {
+fn find_select<'a>(
+    rows: &'a [ActionRow],
+    id: &str,
+) -> Option<(SelectMenuKind, &'a [kekse_bot::bot::SelectOption])> {
     for row in rows {
         for comp in &row.components {
             if let Component::SelectMenu {
@@ -302,7 +309,12 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
     app.router
         .handle_interaction(
             c_dyn.clone(),
-            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "snapshot", vec![subcmd("list", vec![])]),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "snapshot",
+                vec![subcmd("list", vec![])],
+            ),
         )
         .await;
     let data = last_data(&client);
@@ -325,18 +337,27 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
     assert!(btns.iter().any(|(id, _, _)| id == "snap_ui:create_modal"));
     assert!(btns.iter().any(|(id, _, _)| id == "snap_ui:quotas_modal"));
     assert!(btns.iter().any(|(id, _, _)| id == "snap_ui:refresh"));
-    assert!(btns.iter().any(|(id, _, _)| id == "settings_ui:nav:overview"));
+    assert!(btns
+        .iter()
+        .any(|(id, _, _)| id == "settings_ui:nav:overview"));
 
     // 2. /snapshot panel subcommand works identically
     app.router
         .handle_interaction(
             c_dyn.clone(),
-            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "snapshot", vec![subcmd("panel", vec![])]),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "snapshot",
+                vec![subcmd("panel", vec![])],
+            ),
         )
         .await;
     let panel_data = last_data(&client);
     assert_discord_bounds(&panel_data, false);
-    assert!(panel_data.embeds[0].title.starts_with("Server Snapshots (0/"));
+    assert!(panel_data.embeds[0]
+        .title
+        .starts_with("Server Snapshots (0/"));
 
     // 3. Create Snapshot modal open & submit
     app.router
@@ -367,7 +388,10 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
         after_create.kind,
         InteractionResponseType::DeferredChannelMessageWithSource
     );
-    let edit = client.edits().pop().expect("expected edited reply after defer");
+    let edit = client
+        .edits()
+        .pop()
+        .expect("expected edited reply after defer");
     assert!(edit.content.contains("🟢"));
     assert!(edit.content.contains("Pre-Event"));
     assert!(edit.content.contains("Refresh"));
@@ -383,13 +407,17 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
     assert_eq!(after_refresh.kind, InteractionResponseType::UpdateMessage);
     let after_create_data = after_refresh.data.unwrap();
     assert_discord_bounds(&after_create_data, false);
-    assert!(after_create_data.embeds[0].title.starts_with("Server Snapshots (1/"));
+    assert!(after_create_data.embeds[0]
+        .title
+        .starts_with("Server Snapshots (1/"));
     assert!(after_create_data.embeds[0]
         .fields
         .iter()
         .any(|f| f.name == "Status" && f.value.contains("🟢")));
     assert!(after_create_data.embeds[0].description.contains("> "));
-    assert!(after_create_data.embeds[0].description.contains("Pre-Event"));
+    assert!(after_create_data.embeds[0]
+        .description
+        .contains("Pre-Event"));
     assert!(!after_create_data.embeds[0].description.contains("🟢"));
     let (kind, opts) = find_select(&after_create_data.components, "snap_ui:restore_select")
         .expect("restore_select should appear once snapshot exists");
@@ -414,8 +442,12 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
     assert_eq!(confirm_data.embeds[0].color, Some(0x12AB34));
     assert_eq!(confirm_data.embeds[0].title, "Confirm Snapshot Restore");
     let confirm_btns = collect_buttons(&confirm_data.components);
-    assert!(confirm_btns.iter().any(|(id, _, _)| id.starts_with(CONFIRM_PREFIX)));
-    assert!(confirm_btns.iter().any(|(id, _, _)| id.starts_with(CANCEL_PREFIX)));
+    assert!(confirm_btns
+        .iter()
+        .any(|(id, _, _)| id.starts_with(CONFIRM_PREFIX)));
+    assert!(confirm_btns
+        .iter()
+        .any(|(id, _, _)| id.starts_with(CANCEL_PREFIX)));
 
     // 5. Edit Quotas modal open, invalid over-cap rejected, valid accepted
     app.router
@@ -468,21 +500,29 @@ async fn snapshot_panel_empty_create_quotas_and_restore_prompt() {
         .await;
     let q_ok_data = last_data(&client);
     assert_discord_bounds(&q_ok_data, false);
-    assert!(q_ok_data.embeds[0].fields.iter().any(|f| f.value.contains("40/40")));
+    assert!(q_ok_data.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.value.contains("40/40")));
 
     // 6. /snapshot quotas command returns themed embed with "40/40"
     app.router
         .handle_interaction(
             c_dyn.clone(),
-            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "snapshot", vec![subcmd("quotas", vec![])]),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "snapshot",
+                vec![subcmd("quotas", vec![])],
+            ),
         )
         .await;
     let quotas_cmd_data = last_data(&client);
     assert_discord_bounds(&quotas_cmd_data, false);
     assert_eq!(quotas_cmd_data.embeds[0].color, Some(0x12AB34));
-    assert!(quotas_cmd_data.embeds[0]
-        .description
-        .contains("Hourly: **10**, Daily: **10**, Weekly: **10**, Yearly: **10** (allocated: 40/40"));
+    assert!(quotas_cmd_data.embeds[0].description.contains(
+        "Hourly: **10**, Daily: **10**, Weekly: **10**, Yearly: **10** (allocated: 40/40"
+    ));
 
     // 7. Refresh button updates in place
     app.router
@@ -519,7 +559,12 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     app.router
         .handle_interaction(
             c_dyn.clone(),
-            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "template", vec![subcmd("list", vec![])]),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "template",
+                vec![subcmd("list", vec![])],
+            ),
         )
         .await;
     let list_data = last_data(&client);
@@ -532,12 +577,14 @@ async fn template_gallery_list_preview_apply_and_bounds() {
         "Template Footer"
     );
 
-    let (kind, opts) = find_select(&list_data.components, "tpl_ui:select")
-        .expect("tpl_ui:select must be present");
+    let (kind, opts) =
+        find_select(&list_data.components, "tpl_ui:select").expect("tpl_ui:select must be present");
     assert_eq!(kind, SelectMenuKind::String);
     assert_eq!(opts.len(), 11);
     let list_btns = collect_buttons(&list_data.components);
-    assert!(list_btns.iter().any(|(id, _, _)| id == "settings_ui:nav:overview"));
+    assert!(list_btns
+        .iter()
+        .any(|(id, _, _)| id == "settings_ui:nav:overview"));
 
     // 2. Selecting a template renders Template Preview card
     app.router
@@ -556,7 +603,9 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     let preview_data = preview_resp.data.unwrap();
     assert_discord_bounds(&preview_data, false);
     assert_eq!(preview_data.embeds[0].color, Some(0xABCDEF));
-    assert!(preview_data.embeds[0].title.starts_with("Template Preview — "));
+    assert!(preview_data.embeds[0]
+        .title
+        .starts_with("Template Preview — "));
     let preview_btns = collect_buttons(&preview_data.components);
     assert!(preview_btns
         .iter()
@@ -570,16 +619,27 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     app.router
         .handle_interaction(
             c_dyn.clone(),
-            btn(ADMIN_ID, Permissions::ADMINISTRATOR, "tpl_ui:apply:community"),
+            btn(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "tpl_ui:apply:community",
+            ),
         )
         .await;
     let confirm_data = last_data(&client);
     assert_discord_bounds(&confirm_data, false);
     assert_eq!(confirm_data.embeds[0].color, Some(0xABCDEF));
-    assert_eq!(confirm_data.embeds[0].title, "Confirm Server Template Apply");
+    assert_eq!(
+        confirm_data.embeds[0].title,
+        "Confirm Server Template Apply"
+    );
     let confirm_btns = collect_buttons(&confirm_data.components);
-    assert!(confirm_btns.iter().any(|(id, _, _)| id.starts_with(CONFIRM_PREFIX)));
-    assert!(confirm_btns.iter().any(|(id, _, _)| id.starts_with(CANCEL_PREFIX)));
+    assert!(confirm_btns
+        .iter()
+        .any(|(id, _, _)| id.starts_with(CONFIRM_PREFIX)));
+    assert!(confirm_btns
+        .iter()
+        .any(|(id, _, _)| id.starts_with(CANCEL_PREFIX)));
 
     // 4. All Templates button returns to 11-field list
     app.router
@@ -623,19 +683,43 @@ async fn snapshot_and_template_ui_reject_non_admins() {
         btn(USER_ID, Permissions::MANAGE_GUILD, "snap_ui:refresh"),
         btn(USER_ID, Permissions::MANAGE_GUILD, "snap_ui:create_modal"),
         btn(USER_ID, Permissions::MANAGE_GUILD, "snap_ui:quotas_modal"),
-        select(USER_ID, Permissions::MANAGE_GUILD, "snap_ui:restore_select", vec!["1"]),
-        modal_submit(USER_ID, Permissions::MANAGE_GUILD, "snap_modal:create", vec![("label", "x")]),
+        select(
+            USER_ID,
+            Permissions::MANAGE_GUILD,
+            "snap_ui:restore_select",
+            vec!["1"],
+        ),
+        modal_submit(
+            USER_ID,
+            Permissions::MANAGE_GUILD,
+            "snap_modal:create",
+            vec![("label", "x")],
+        ),
         modal_submit(
             USER_ID,
             Permissions::MANAGE_GUILD,
             "snap_modal:quotas",
-            vec![("hourly", "1"), ("daily", "1"), ("weekly", "1"), ("yearly", "1")],
+            vec![
+                ("hourly", "1"),
+                ("daily", "1"),
+                ("weekly", "1"),
+                ("yearly", "1"),
+            ],
         ),
-        select(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:select", vec!["community"]),
+        select(
+            USER_ID,
+            Permissions::MANAGE_GUILD,
+            "tpl_ui:select",
+            vec!["community"],
+        ),
         btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:apply:community"),
         btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:list"),
         btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:custom_modal"),
-        btn(USER_ID, Permissions::MANAGE_GUILD, "tpl_ui:custom_apply:8Cs5nqcZ8ytv"),
+        btn(
+            USER_ID,
+            Permissions::MANAGE_GUILD,
+            "tpl_ui:custom_apply:8Cs5nqcZ8ytv",
+        ),
         modal_submit(
             USER_ID,
             Permissions::MANAGE_GUILD,
@@ -655,14 +739,22 @@ async fn snapshot_and_template_ui_reject_non_admins() {
     }
 
     // Direct open_panel calls must also enforce check_invoker_admin_or_owner
-    let non_admin_ix = btn(USER_ID, Permissions::MANAGE_GUILD, "settings_ui:nav:snapshots");
+    let non_admin_ix = btn(
+        USER_ID,
+        Permissions::MANAGE_GUILD,
+        "settings_ui:nav:snapshots",
+    );
     app.snapshot_svc
         .open_panel(c_dyn.as_ref(), &non_admin_ix, true, "")
         .await;
     let d1 = last_data(&client);
     assert!(d1.embeds.is_empty() && !d1.content.is_empty());
 
-    let non_admin_tpl_ix = btn(USER_ID, Permissions::MANAGE_GUILD, "settings_ui:nav:templates");
+    let non_admin_tpl_ix = btn(
+        USER_ID,
+        Permissions::MANAGE_GUILD,
+        "settings_ui:nav:templates",
+    );
     app.template_svc
         .open_panel(c_dyn.as_ref(), &non_admin_tpl_ix, true, "")
         .await;
@@ -728,7 +820,12 @@ async fn template_panel_includes_custom_template_button() {
     app.router
         .handle_interaction(
             c_dyn,
-            slash(ADMIN_ID, Permissions::ADMINISTRATOR, "template", vec![subcmd("list", vec![])]),
+            slash(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "template",
+                vec![subcmd("list", vec![])],
+            ),
         )
         .await;
 
@@ -780,7 +877,10 @@ async fn template_custom_modal_and_preview_flow() {
     let modal_resp = last_response(&client);
     assert_eq!(modal_resp.kind, InteractionResponseType::Modal);
     let modal_data = modal_resp.data.unwrap();
-    assert_eq!(modal_data.custom_id, format!("{TEMPLATE_MODAL_PREFIX}custom"));
+    assert_eq!(
+        modal_data.custom_id,
+        format!("{TEMPLATE_MODAL_PREFIX}custom")
+    );
     assert_discord_bounds(&modal_data, true);
     assert!(matches!(
         &modal_data.components[0].components[0],
@@ -824,8 +924,12 @@ async fn template_custom_modal_and_preview_flow() {
             && label == "Apply Custom Template"
             && *style == ButtonStyle::Danger
     }));
-    assert!(btns.iter().any(|(id, _, _)| id == &format!("{TEMPLATE_UI_PREFIX}list")));
-    assert!(btns.iter().any(|(id, _, _)| id == "settings_ui:nav:overview"));
+    assert!(btns
+        .iter()
+        .any(|(id, _, _)| id == &format!("{TEMPLATE_UI_PREFIX}list")));
+    assert!(btns
+        .iter()
+        .any(|(id, _, _)| id == "settings_ui:nav:overview"));
 }
 
 #[tokio::test]

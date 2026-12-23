@@ -752,7 +752,8 @@ impl FunRepo {
         self.db
             .call_mut(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let changed = tx.execute(UPDATE_QUERY, params![status, message_id, reviewer_id, id])?;
+                let changed =
+                    tx.execute(UPDATE_QUERY, params![status, message_id, reviewer_id, id])?;
                 let record = if changed == 0 {
                     None
                 } else {
@@ -779,11 +780,7 @@ impl FunRepo {
             .await
     }
 
-    pub async fn get_game_stats(
-        &self,
-        user_id: &str,
-        game: &str,
-    ) -> Result<GameStats, StoreError> {
+    pub async fn get_game_stats(&self, user_id: &str, game: &str) -> Result<GameStats, StoreError> {
         let user_id = require_non_empty(user_id, "get_game_stats: user_id")?;
         let game = require_non_empty(game, "get_game_stats: game")?.to_ascii_lowercase();
 
@@ -869,7 +866,9 @@ impl FunRepo {
         self.update_roulette_result_checked(user_id, 0, delta_points, won)
             .await?
             .ok_or_else(|| {
-                StoreError::Validation("update_roulette_result: unexpected balance rejection".to_string())
+                StoreError::Validation(
+                    "update_roulette_result: unexpected balance rejection".to_string(),
+                )
             })
     }
 

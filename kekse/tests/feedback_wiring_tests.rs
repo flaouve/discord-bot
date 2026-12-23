@@ -162,7 +162,10 @@ async fn build_app_from_config_registers_feedback_and_wires_repo_and_svc() {
     let app = build_app_from_config(db, &cfg);
 
     let has_feedback_cmd = app.router.commands().iter().any(|c| c.name == "feedback");
-    assert!(has_feedback_cmd, "expected /feedback to be registered in router");
+    assert!(
+        has_feedback_cmd,
+        "expected /feedback to be registered in router"
+    );
 
     assert_eq!(app.feedback_repo.count_by_guild(GUILD_ID).await.unwrap(), 0);
     let _svc = app.feedback_svc.clone();
@@ -183,7 +186,11 @@ async fn build_app_from_config_forwards_bot_feedback_channel_id() {
         .await;
 
     let embeds = client.embeds();
-    assert_eq!(embeds.len(), 1, "expected embed posted to bot feedback channel");
+    assert_eq!(
+        embeds.len(),
+        1,
+        "expected embed posted to bot feedback channel"
+    );
     assert_eq!(embeds[0].channel_id, BOT_FB_CHANNEL);
     assert!(embeds[0].embed.description.contains("Steps to reproduce"));
 }
@@ -204,7 +211,11 @@ async fn build_app_from_config_forwards_bot_owner_id() {
         .await;
 
     let dms = client.user_dms();
-    assert_eq!(dms.len(), 1, "expected DM embed sent to configured bot_owner_id");
+    assert_eq!(
+        dms.len(),
+        1,
+        "expected DM embed sent to configured bot_owner_id"
+    );
     assert_eq!(dms[0].user_id, OWNER_ID);
     assert!(dms[0].embed.description.contains("Forwarded via config"));
 }

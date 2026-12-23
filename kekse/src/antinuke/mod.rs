@@ -513,7 +513,8 @@ impl AntiNukeService {
                 mention_limit,
                 msg_limit,
             })
-        }) else {
+        })
+        else {
             return false;
         };
 

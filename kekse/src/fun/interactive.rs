@@ -510,8 +510,7 @@ async fn handle_command(
         "adopt" => handle_adopt_command(svc, client, &interaction, data, sub_opts).await,
         other => {
             let Some(spec) = find_reaction(other) else {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown interactive action.")
-                    .await;
+                reply_ephemeral(client.as_ref(), &interaction, "Unknown interactive action.").await;
                 return;
             };
             handle_reaction_command(svc, client, &interaction, spec, sub_opts).await;
@@ -627,48 +626,12 @@ async fn handle_react_button(
     }
 
     let (db_action, title, verb_phrase, color, chain_spec) = match action_key {
-        "blush" => (
-            "blush",
-            "Blush",
-            "blushed at",
-            COLOR_AFFECTION,
-            None,
-        ),
-        "revenge" => (
-            "revenge",
-            "Revenge",
-            "got revenge on",
-            COLOR_COMBAT,
-            None,
-        ),
-        "hurt" => (
-            "hurt",
-            "Ouch!",
-            "cried out in pain at",
-            COLOR_SOCIAL,
-            None,
-        ),
-        "dodge" => (
-            "dodge",
-            "Dodge",
-            "smoothly dodged",
-            COLOR_SOCIAL,
-            None,
-        ),
-        "stare_back" => (
-            "stare_back",
-            "What?!",
-            "glared back at",
-            COLOR_SOCIAL,
-            None,
-        ),
-        "comfort" => (
-            "hug",
-            "Comfort Hug",
-            "comforted",
-            COLOR_AFFECTION,
-            None,
-        ),
+        "blush" => ("blush", "Blush", "blushed at", COLOR_AFFECTION, None),
+        "revenge" => ("revenge", "Revenge", "got revenge on", COLOR_COMBAT, None),
+        "hurt" => ("hurt", "Ouch!", "cried out in pain at", COLOR_SOCIAL, None),
+        "dodge" => ("dodge", "Dodge", "smoothly dodged", COLOR_SOCIAL, None),
+        "stare_back" => ("stare_back", "What?!", "glared back at", COLOR_SOCIAL, None),
+        "comfort" => ("hug", "Comfort Hug", "comforted", COLOR_AFFECTION, None),
         "join_dance" => (
             "dance",
             "Dance Together",
@@ -751,7 +714,12 @@ async fn handle_adopt_command(
 ) {
     let (proposer_id, proposer_name, proposer_avatar) = helpers::invoker_info(interaction);
     let Some(target_id) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-        reply_ephemeral(client.as_ref(), interaction, "Please select a user to adopt.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            interaction,
+            "Please select a user to adopt.",
+        )
+        .await;
         return;
     };
 
@@ -761,9 +729,7 @@ async fn handle_adopt_command(
     }
 
     let is_bot = target_id == client.bot_user_id()
-        || data
-            .get_resolved_user(target_id)
-            .is_some_and(|u| u.bot);
+        || data.get_resolved_user(target_id).is_some_and(|u| u.bot);
     if is_bot {
         reply_ephemeral(client.as_ref(), interaction, "You can't adopt a bot!").await;
         return;
@@ -804,9 +770,7 @@ async fn handle_adopt_command(
 
     let embed = Embed {
         title: "Adoption Offer".to_string(),
-        description: format!(
-            "<@{proposer_id}> wants to adopt <@{target_id}>!\nDo you accept?"
-        ),
+        description: format!("<@{proposer_id}> wants to adopt <@{target_id}>!\nDo you accept?"),
         color: Some(COLOR_ADOPT),
         author: Some(EmbedAuthor {
             name: proposer_name,
@@ -837,8 +801,7 @@ async fn handle_adopt_button(
     let Some(comp) = interaction.message_component_data() else {
         return;
     };
-    let Some((op, proposer_id, target_id)) =
-        parse_three_parts(&comp.custom_id, ADOPT_UI_PREFIX)
+    let Some((op, proposer_id, target_id)) = parse_three_parts(&comp.custom_id, ADOPT_UI_PREFIX)
     else {
         reply_ephemeral(client.as_ref(), &interaction, "Invalid adoption button.").await;
         return;
@@ -961,7 +924,12 @@ async fn handle_ship_command(
 ) {
     let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(interaction);
     let Some(u1) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-        reply_ephemeral(client.as_ref(), interaction, "Please select a user to ship.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            interaction,
+            "Please select a user to ship.",
+        )
+        .await;
         return;
     };
     let u2 = ApplicationCommandData::get_sub_user_id(sub_opts, "user2").unwrap_or(&invoker_id);
@@ -999,8 +967,22 @@ async fn handle_ship_command(
         return;
     }
 
-    let av1_url = ship_user_avatar_url(client.as_ref(), Some(data), u1, &invoker_id, &invoker_avatar).await;
-    let av2_url = ship_user_avatar_url(client.as_ref(), Some(data), u2, &invoker_id, &invoker_avatar).await;
+    let av1_url = ship_user_avatar_url(
+        client.as_ref(),
+        Some(data),
+        u1,
+        &invoker_id,
+        &invoker_avatar,
+    )
+    .await;
+    let av2_url = ship_user_avatar_url(
+        client.as_ref(),
+        Some(data),
+        u2,
+        &invoker_id,
+        &invoker_avatar,
+    )
+    .await;
     let card_png = render_ship_card_bytes(
         fetcher.as_ref(),
         av1_url,
@@ -1097,10 +1079,26 @@ async fn handle_ship_button(
         return;
     }
 
-    let name1 = ship_member_name(client.as_ref(), &interaction, u1, &invoker_id, &invoker_name).await;
-    let name2 = ship_member_name(client.as_ref(), &interaction, u2, &invoker_id, &invoker_name).await;
-    let av1_url = ship_user_avatar_url(client.as_ref(), None, u1, &invoker_id, &invoker_avatar).await;
-    let av2_url = ship_user_avatar_url(client.as_ref(), None, u2, &invoker_id, &invoker_avatar).await;
+    let name1 = ship_member_name(
+        client.as_ref(),
+        &interaction,
+        u1,
+        &invoker_id,
+        &invoker_name,
+    )
+    .await;
+    let name2 = ship_member_name(
+        client.as_ref(),
+        &interaction,
+        u2,
+        &invoker_id,
+        &invoker_name,
+    )
+    .await;
+    let av1_url =
+        ship_user_avatar_url(client.as_ref(), None, u1, &invoker_id, &invoker_avatar).await;
+    let av2_url =
+        ship_user_avatar_url(client.as_ref(), None, u2, &invoker_id, &invoker_avatar).await;
     let card_png = render_ship_card_bytes(
         fetcher.as_ref(),
         av1_url,

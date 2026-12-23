@@ -268,9 +268,13 @@ pub fn build_transcript_context<'a>(
             profile.map(|p| p.global_name.as_str()).unwrap_or(""),
             obs.global_name.as_str(),
         ]);
-        let display_name =
-            non_empty(&[nickname.as_str(), global_name, username.as_str(), user_id.as_str()])
-                .to_string();
+        let display_name = non_empty(&[
+            nickname.as_str(),
+            global_name,
+            username.as_str(),
+            user_id.as_str(),
+        ])
+        .to_string();
         let avatar_url = non_empty(&[
             profile.map(|p| p.avatar_url.as_str()).unwrap_or(""),
             obs.avatar_url.as_str(),
@@ -323,7 +327,11 @@ pub fn build_transcript_context<'a>(
         a.kind
             .cmp(&b.kind)
             .then_with(|| Reverse(a.message_count).cmp(&Reverse(b.message_count)))
-            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+            .then_with(|| {
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
+            })
             .then_with(|| a.user_id.cmp(&b.user_id))
     });
 
@@ -402,7 +410,10 @@ fn count_attachments(messages: &[ChannelMessageInfo]) -> usize {
         .count()
 }
 
-fn form_pairs<'a>(ticket: &'a TicketRecord, category: Option<&'a TicketCategory>) -> Vec<(String, &'a str)> {
+fn form_pairs<'a>(
+    ticket: &'a TicketRecord,
+    category: Option<&'a TicketCategory>,
+) -> Vec<(String, &'a str)> {
     let mut pairs = Vec::new();
     for (idx, answer) in ticket.form_answers.iter().enumerate() {
         let label = category
@@ -706,9 +717,13 @@ pub fn render_simple_html(ctx: &TranscriptContext<'_>) -> String {
         html.push_str("    <div class=\"msg-list\">\n");
         for msg in ctx.messages {
             let p = ctx.participant_map.get(&msg.author_id);
-            let display_name = p
-                .map(|u| u.display_name.as_str())
-                .unwrap_or_else(|| non_empty(&[msg.author_global_name.as_str(), msg.author_username.as_str(), msg.author_id.as_str()]));
+            let display_name = p.map(|u| u.display_name.as_str()).unwrap_or_else(|| {
+                non_empty(&[
+                    msg.author_global_name.as_str(),
+                    msg.author_username.as_str(),
+                    msg.author_id.as_str(),
+                ])
+            });
             let username = p
                 .map(|u| u.username.as_str())
                 .unwrap_or(msg.author_username.as_str());
@@ -1287,9 +1302,13 @@ pub fn render_rich_html(ctx: &TranscriptContext<'_>) -> String {
         html.push_str("    <div class=\"stream\" id=\"message-stream\">\n");
         for msg in ctx.messages {
             let p = ctx.participant_map.get(&msg.author_id);
-            let display_name = p
-                .map(|u| u.display_name.as_str())
-                .unwrap_or_else(|| non_empty(&[msg.author_global_name.as_str(), msg.author_username.as_str(), msg.author_id.as_str()]));
+            let display_name = p.map(|u| u.display_name.as_str()).unwrap_or_else(|| {
+                non_empty(&[
+                    msg.author_global_name.as_str(),
+                    msg.author_username.as_str(),
+                    msg.author_id.as_str(),
+                ])
+            });
             let username = p
                 .map(|u| u.username.as_str())
                 .unwrap_or(msg.author_username.as_str());
@@ -1560,7 +1579,8 @@ mod tests {
     }
 
     fn sample_ts(offset_secs: i64) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap() + chrono::Duration::seconds(offset_secs)
+        Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap()
+            + chrono::Duration::seconds(offset_secs)
     }
 
     #[test]
@@ -1886,7 +1906,9 @@ mod tests {
                 author_avatar_url: "https://cdn.discordapp.com/avatars/1/a.png".to_string(),
                 author_is_bot: false,
                 content: "Hello support team".to_string(),
-                attachment_urls: vec!["https://cdn.discordapp.com/attachments/1/2/inv.pdf".to_string()],
+                attachment_urls: vec![
+                    "https://cdn.discordapp.com/attachments/1/2/inv.pdf".to_string()
+                ],
                 timestamp: sample_ts(0),
             },
             ChannelMessageInfo {
@@ -1974,7 +1996,9 @@ mod tests {
                 author_avatar_url: "https://cdn.discordapp.com/avatars/1/a.png".to_string(),
                 author_is_bot: false,
                 content: "Attached screenshot".to_string(),
-                attachment_urls: vec!["https://cdn.discordapp.com/attachments/1/2/shot.png".to_string()],
+                attachment_urls: vec![
+                    "https://cdn.discordapp.com/attachments/1/2/shot.png".to_string()
+                ],
                 timestamp: sample_ts(0),
             },
             ChannelMessageInfo {
@@ -2081,10 +2105,7 @@ mod tests {
     fn escape_html_escapes_all_five_special_chars_and_preserves_unicode() {
         assert_eq!(escape_html(""), "");
         assert_eq!(escape_html("plain text 123"), "plain text 123");
-        assert_eq!(
-            escape_html("&<>\"'"),
-            "&amp;&lt;&gt;&quot;&#39;"
-        );
+        assert_eq!(escape_html("&<>\"'"), "&amp;&lt;&gt;&quot;&#39;");
         assert_eq!(
             escape_html("Café & <Bäckerei> \"🚀\" 'ok'"),
             "Café &amp; &lt;Bäckerei&gt; &quot;🚀&quot; &#39;ok&#39;"
@@ -2149,7 +2170,9 @@ mod tests {
     fn is_image_url_checks_extensions_ignoring_query_and_fragment() {
         assert!(is_image_url("https://cdn.example.com/a.png"));
         assert!(is_image_url("https://cdn.example.com/a.JPG"));
-        assert!(is_image_url("https://cdn.example.com/a.jpeg?size=1024&foo=bar"));
+        assert!(is_image_url(
+            "https://cdn.example.com/a.jpeg?size=1024&foo=bar"
+        ));
         assert!(is_image_url("https://cdn.example.com/a.gif#preview"));
         assert!(is_image_url("https://cdn.example.com/a.WebP?v=2#top"));
         assert!(!is_image_url("https://cdn.example.com/doc.pdf"));
@@ -2178,11 +2201,17 @@ mod tests {
             attachment_filename("https://cdn.example.com/1/2/data.json?a=1#frag"),
             "data.json"
         );
-        assert_eq!(attachment_filename("https://cdn.example.com/dir/"), "attachment");
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/dir/"),
+            "attachment"
+        );
         assert_eq!(attachment_filename(""), "attachment");
         assert_eq!(attachment_filename("?only=query"), "attachment");
         assert_eq!(attachment_filename("#only-fragment"), "attachment");
-        assert_eq!(attachment_filename("https://cdn.example.com/   "), "attachment");
+        assert_eq!(
+            attachment_filename("https://cdn.example.com/   "),
+            "attachment"
+        );
     }
 
     #[test]

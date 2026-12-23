@@ -1368,7 +1368,9 @@ async fn clear_checks_bot_channel_permission() {
     let edits = client.state.lock().unwrap().complex_edits.clone();
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
-    assert!(edits[0].data.embeds[0].description.contains("Manage Messages"));
+    assert!(edits[0].data.embeds[0]
+        .description
+        .contains("Manage Messages"));
 }
 
 #[tokio::test]
@@ -1465,7 +1467,10 @@ async fn clear_emits_audit_event_on_success() {
     let entries = audit.snapshot_entries();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].guild_id, "guild-1");
-    assert_eq!(entries[0].event_type, LogEventType::MessageBulkDelete.as_str());
+    assert_eq!(
+        entries[0].event_type,
+        LogEventType::MessageBulkDelete.as_str()
+    );
     assert_eq!(entries[0].action, "Clear");
     assert_eq!(entries[0].moderator_id, "mod-1");
     assert!(entries[0].details.contains("4"));
@@ -1489,5 +1494,7 @@ async fn clear_propagates_bulk_delete_error_without_audit() {
     let edits = client.state.lock().unwrap().complex_edits.clone();
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
-    assert!(edits[0].data.embeds[0].description.contains("missing access"));
+    assert!(edits[0].data.embeds[0]
+        .description
+        .contains("missing access"));
 }

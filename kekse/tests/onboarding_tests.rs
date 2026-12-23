@@ -293,7 +293,10 @@ async fn role_toggle_without_message_is_rejected_fail_closed() {
 
     router.handle_interaction(client.clone(), interaction).await;
 
-    assert!(client.role_adds().is_empty(), "must not add role without panel message");
+    assert!(
+        client.role_adds().is_empty(),
+        "must not add role without panel message"
+    );
     let responses = client.responses();
     assert_eq!(responses.len(), 1);
     let data = responses[0].resp.data.as_ref().unwrap();

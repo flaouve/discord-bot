@@ -274,8 +274,7 @@ impl EscalationService {
                     return;
                 };
                 let Ok(threshold) = raw.trim().parse::<i64>() else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Invalid tier threshold.")
-                        .await;
+                    reply_ephemeral(client.as_ref(), &interaction, "Invalid tier threshold.").await;
                     return;
                 };
                 match self.escalation.remove_tier(&guild_id, threshold).await {
@@ -320,12 +319,7 @@ impl EscalationService {
                     .await;
             }
             _ => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    "Unknown escalation action.",
-                )
-                .await;
+                reply_ephemeral(client.as_ref(), &interaction, "Unknown escalation action.").await;
             }
         }
     }
@@ -399,10 +393,7 @@ impl EscalationService {
         guild_id: &str,
         fields: &HashMap<String, String>,
     ) {
-        let decay_raw = fields
-            .get("decay_per_day")
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let decay_raw = fields.get("decay_per_day").map(|s| s.trim()).unwrap_or("");
         let decay: i64 = match decay_raw.parse::<i64>() {
             Ok(v) if v >= 0 => v,
             _ => {
@@ -421,8 +412,7 @@ impl EscalationService {
             let rn = match rule_raw.parse::<i64>() {
                 Ok(v) if v >= 1 => v,
                 _ => {
-                    reply_ephemeral(client, interaction, "default_rule_number must be >= 1.")
-                        .await;
+                    reply_ephemeral(client, interaction, "default_rule_number must be >= 1.").await;
                     return;
                 }
             };
@@ -481,10 +471,7 @@ impl EscalationService {
         let rule_number = match preset_rule {
             Some(rn) => rn,
             None => {
-                let raw = fields
-                    .get("rule_number")
-                    .map(|s| s.trim())
-                    .unwrap_or("");
+                let raw = fields.get("rule_number").map(|s| s.trim()).unwrap_or("");
                 match raw.parse::<i64>() {
                     Ok(v) if v >= 1 => v,
                     _ => {
@@ -560,10 +547,7 @@ impl EscalationService {
             .map(|s| s.trim().to_ascii_lowercase())
             .unwrap_or_default();
         let duration_raw = fields.get("duration").map(|s| s.trim()).unwrap_or("");
-        let rule_raw = fields
-            .get("rule_number")
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let rule_raw = fields.get("rule_number").map(|s| s.trim()).unwrap_or("");
 
         let rule_number = if rule_raw.is_empty() {
             None
@@ -674,7 +658,9 @@ impl EscalationService {
             client,
             interaction,
             true,
-            &format!("Saved escalation tier at **{threshold_points}** points -> `{action}`{extra}."),
+            &format!(
+                "Saved escalation tier at **{threshold_points}** points -> `{action}`{extra}."
+            ),
         )
         .await;
     }

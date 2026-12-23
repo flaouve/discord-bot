@@ -1460,7 +1460,9 @@ async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
         );
         st.member_profiles.insert(
             (GUILD_ID.to_string(), OTHER_STAFF_ID.to_string()),
-            Err(kekse_bot::bot::DiscordError::Api("profile unavailable".to_string())),
+            Err(kekse_bot::bot::DiscordError::Api(
+                "profile unavailable".to_string(),
+            )),
         );
 
         // Messages newest-first (FakeClient contract).
@@ -1473,7 +1475,8 @@ async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
                     author_id: OTHER_USER_ID.to_string(),
                     author_username: "ghost_other".to_string(),
                     author_global_name: "Ghost Global".to_string(),
-                    author_avatar_url: "https://cdn.discordapp.com/avatars/ghost/hash.png".to_string(),
+                    author_avatar_url: "https://cdn.discordapp.com/avatars/ghost/hash.png"
+                        .to_string(),
                     content: "Hello from departed user".to_string(),
                     timestamp: t3,
                     ..Default::default()
@@ -1516,7 +1519,11 @@ async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
         .await;
 
     let uploads = client.sent_attachments();
-    assert_eq!(uploads.len(), 1, "expected one multi-attachment upload message");
+    assert_eq!(
+        uploads.len(),
+        1,
+        "expected one multi-attachment upload message"
+    );
     assert_eq!(uploads[0].channel_id, CH_TICKET_LOG);
     let filenames: Vec<&str> = uploads[0]
         .files
@@ -1525,11 +1532,7 @@ async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
         .collect();
     assert_eq!(
         filenames,
-        vec![
-            "ticket-1.txt",
-            "ticket-1-simple.html",
-            "ticket-1-rich.html",
-        ]
+        vec!["ticket-1.txt", "ticket-1-simple.html", "ticket-1-rich.html",]
     );
 
     let txt = String::from_utf8(uploads[0].files[0].1.clone()).unwrap();
@@ -1547,11 +1550,26 @@ async fn close_ticket_uploads_txt_simple_and_rich_html_transcripts() {
             "{label} missing Claimed Staff label"
         );
         assert!(html.contains("Other"), "{label} missing Other label");
-        assert!(html.contains("alice_user"), "{label} missing opener username");
-        assert!(html.contains("AliceNick"), "{label} missing opener nickname");
-        assert!(html.contains("bob_staff"), "{label} missing claimer username");
-        assert!(html.contains("BobHelper"), "{label} missing claimer nickname");
-        assert!(html.contains("Support Staff"), "{label} missing staff role name");
+        assert!(
+            html.contains("alice_user"),
+            "{label} missing opener username"
+        );
+        assert!(
+            html.contains("AliceNick"),
+            "{label} missing opener nickname"
+        );
+        assert!(
+            html.contains("bob_staff"),
+            "{label} missing claimer username"
+        );
+        assert!(
+            html.contains("BobHelper"),
+            "{label} missing claimer nickname"
+        );
+        assert!(
+            html.contains("Support Staff"),
+            "{label} missing staff role name"
+        );
         assert!(html.contains("Jailed"), "{label} missing opener role name");
         assert!(
             html.contains("https://cdn.discordapp.com/avatars/alice/hash.png"),

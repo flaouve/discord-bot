@@ -50,8 +50,12 @@ impl SnapshotService {
         let list = match self.snapshots.list(&interaction.guild_id).await {
             Ok(v) => v,
             Err(err) => {
-                reply_ephemeral(client, interaction, &format!("Failed to list snapshots: {err}"))
-                    .await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    &format!("Failed to list snapshots: {err}"),
+                )
+                .await;
                 return;
             }
         };
@@ -172,7 +176,12 @@ impl SnapshotService {
             ],
             ..Default::default()
         };
-        apply_guild_theme(&mut embed, embed_color, embed_footer, self.default_embed_color);
+        apply_guild_theme(
+            &mut embed,
+            embed_color,
+            embed_footer,
+            self.default_embed_color,
+        );
         sanitize_embed_bounds(&mut embed);
         embed
     }
@@ -419,9 +428,9 @@ impl SnapshotService {
             "quotas" => {
                 let parse_field = |key: &str| -> Result<i64, String> {
                     let raw = fields.get(key).map(|s| s.trim()).unwrap_or("");
-                    let v = raw
-                        .parse::<i64>()
-                        .map_err(|_| format!("Invalid `{key}` quota: must be a non-negative integer."))?;
+                    let v = raw.parse::<i64>().map_err(|_| {
+                        format!("Invalid `{key}` quota: must be a non-negative integer.")
+                    })?;
                     if v < 0 {
                         return Err(format!("Invalid `{key}` quota: must be >= 0."));
                     }
@@ -633,7 +642,11 @@ impl TemplateService {
                 label: truncate_runes(tpl.name, 100),
                 value: tpl.key.to_string(),
                 description: truncate_runes(
-                    &format!("{} roles • {} channels", tpl.roles.len(), tpl.channels.len()),
+                    &format!(
+                        "{} roles • {} channels",
+                        tpl.roles.len(),
+                        tpl.channels.len()
+                    ),
                     100,
                 ),
                 default: false,
@@ -1132,7 +1145,10 @@ impl TemplateService {
 
         match action {
             "custom" => {
-                let raw_link = fields.get("template_link").map(String::as_str).unwrap_or("");
+                let raw_link = fields
+                    .get("template_link")
+                    .map(String::as_str)
+                    .unwrap_or("");
                 let code = match parse_template_code(raw_link) {
                     Ok(c) => c,
                     Err(err) => {

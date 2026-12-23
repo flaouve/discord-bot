@@ -3,13 +3,13 @@ mod common;
 use std::sync::Arc;
 
 use common::{open_memory_db, FakeClient};
+use kekse_bot::bot::DiscordError;
 use kekse_bot::bot::{
     ApplicationCommandData, ButtonStyle, ChannelType, Component, Interaction, InteractionData,
     InteractionResponse, InteractionResponseType, InteractionType, Member, MessageComponentData,
     ModalInputValue, ModalSubmitData, Permissions, Router, SelectMenuKind, TextInputStyle, User,
     DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
-use kekse_bot::bot::DiscordError;
 use kekse_bot::feedback::{
     register_service, register_with_config, FeedbackService, FEEDBACK_MGR_UI_PREFIX,
     FEEDBACK_MODAL_PREFIX, FEEDBACK_UI_PREFIX,
@@ -296,13 +296,22 @@ async fn chooser_buttons_open_expected_modals_and_block_server_in_dm() {
     h.router
         .handle_interaction(
             h.client.clone(),
-            component_ix(GUILD_ID, USER_ID, 0, &format!("{FEEDBACK_UI_PREFIX}choose:server"), vec![]),
+            component_ix(
+                GUILD_ID,
+                USER_ID,
+                0,
+                &format!("{FEEDBACK_UI_PREFIX}choose:server"),
+                vec![],
+            ),
         )
         .await;
     let resp = last_response(&h.client);
     assert_eq!(resp.kind, InteractionResponseType::Modal);
     let data = resp.data.expect("modal data");
-    assert_eq!(data.custom_id, format!("{FEEDBACK_MODAL_PREFIX}submit:server"));
+    assert_eq!(
+        data.custom_id,
+        format!("{FEEDBACK_MODAL_PREFIX}submit:server")
+    );
     let inputs: Vec<_> = data
         .components
         .iter()
@@ -319,7 +328,10 @@ async fn chooser_buttons_open_expected_modals_and_block_server_in_dm() {
         })
         .collect();
     assert_eq!(inputs.len(), 2);
-    assert_eq!(inputs[0], ("subject", TextInputStyle::Short, false, Some(100)));
+    assert_eq!(
+        inputs[0],
+        ("subject", TextInputStyle::Short, false, Some(100))
+    );
     assert_eq!(
         inputs[1],
         ("message", TextInputStyle::Paragraph, true, Some(1500))
@@ -329,7 +341,13 @@ async fn chooser_buttons_open_expected_modals_and_block_server_in_dm() {
     h.router
         .handle_interaction(
             h.client.clone(),
-            component_ix("", USER_ID, 0, &format!("{FEEDBACK_UI_PREFIX}choose:server"), vec![]),
+            component_ix(
+                "",
+                USER_ID,
+                0,
+                &format!("{FEEDBACK_UI_PREFIX}choose:server"),
+                vec![],
+            ),
         )
         .await;
     let resp = last_response(&h.client);
@@ -342,7 +360,13 @@ async fn chooser_buttons_open_expected_modals_and_block_server_in_dm() {
     h.router
         .handle_interaction(
             h.client.clone(),
-            component_ix(GUILD_ID, USER_ID, 0, &format!("{FEEDBACK_UI_PREFIX}choose:bot"), vec![]),
+            component_ix(
+                GUILD_ID,
+                USER_ID,
+                0,
+                &format!("{FEEDBACK_UI_PREFIX}choose:bot"),
+                vec![],
+            ),
         )
         .await;
     let resp = last_response(&h.client);
@@ -356,7 +380,13 @@ async fn chooser_buttons_open_expected_modals_and_block_server_in_dm() {
     h.router
         .handle_interaction(
             h.client.clone(),
-            component_ix("", USER_ID, 0, &format!("{FEEDBACK_UI_PREFIX}choose:bot"), vec![]),
+            component_ix(
+                "",
+                USER_ID,
+                0,
+                &format!("{FEEDBACK_UI_PREFIX}choose:bot"),
+                vec![],
+            ),
         )
         .await;
     let resp = last_response(&h.client);
@@ -395,7 +425,10 @@ async fn server_feedback_modal_with_channel_persists_posts_embed_and_confirms() 
     assert_eq!(embeds.len(), 1);
     assert_eq!(embeds[0].channel_id, CH_SERVER_FB);
     assert_eq!(embeds[0].embed.color, Some(0xFF8800));
-    assert!(embeds[0].embed.description.contains("Please add a music lounge."));
+    assert!(embeds[0]
+        .embed
+        .description
+        .contains("Please add a music lounge."));
 
     let resp = last_response(&h.client);
     let data = resp.data.unwrap();
@@ -477,7 +510,10 @@ async fn bot_feedback_modal_with_and_without_channel() {
     let embeds = h.client.state.lock().unwrap().embeds.clone();
     assert_eq!(embeds.len(), 1);
     assert_eq!(embeds[0].channel_id, CH_BOT_FB);
-    assert!(embeds[0].embed.description.contains("Love the /feedback flow."));
+    assert!(embeds[0]
+        .embed
+        .description
+        .contains("Love the /feedback flow."));
 
     let resp = last_response(&h.client);
     let data = resp.data.unwrap();
@@ -595,8 +631,14 @@ async fn bot_feedback_uses_explicit_bot_owner_id_override() {
 
     let router = Arc::new(Router::new());
     let svc = Arc::new(
-        FeedbackService::new_with_config(feedback.clone(), guilds, "Kekse", "", DEFAULT_EMBED_COLOR)
-            .with_bot_owner_id(OWNER_ID),
+        FeedbackService::new_with_config(
+            feedback.clone(),
+            guilds,
+            "Kekse",
+            "",
+            DEFAULT_EMBED_COLOR,
+        )
+        .with_bot_owner_id(OWNER_ID),
     );
     register_service(&router, svc);
 
@@ -655,7 +697,9 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
     {
         let mut st = h.client.state.lock().unwrap();
         st.bot_owner_id = Some(OWNER_ID.to_string());
-        st.fail_user_dm = Some(DiscordError::Api("Cannot send messages to this user".to_string()));
+        st.fail_user_dm = Some(DiscordError::Api(
+            "Cannot send messages to this user".to_string(),
+        ));
     }
 
     h.router
@@ -684,7 +728,9 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
     {
         let mut st = h2.client.state.lock().unwrap();
         st.bot_owner_id = Some(OWNER_ID.to_string());
-        st.fail_user_dm = Some(DiscordError::Api("Cannot send messages to this user".to_string()));
+        st.fail_user_dm = Some(DiscordError::Api(
+            "Cannot send messages to this user".to_string(),
+        ));
     }
 
     h2.router
@@ -780,7 +826,10 @@ async fn manager_panel_denies_non_admin_and_renders_set_clear_refresh_controls()
         )
         .await;
     let denied = last_response(&h.client);
-    assert_eq!(denied.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        denied.kind,
+        InteractionResponseType::ChannelMessageWithSource
+    );
     assert_eq!(denied.data.unwrap().flags, EPHEMERAL_FLAG);
 
     // Admin view (unset channel)

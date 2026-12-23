@@ -117,7 +117,8 @@ impl FeedbackService {
             GuildSettings::default()
         };
 
-        let resp = build_chooser_response(&self.bot_name, in_guild, &theme, self.default_embed_color);
+        let resp =
+            build_chooser_response(&self.bot_name, in_guild, &theme, self.default_embed_color);
         let _ = client.interaction_respond(&interaction, resp).await;
     }
 
@@ -155,10 +156,18 @@ impl FeedbackService {
 
     pub async fn handle_modal(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let Some(data) = interaction.modal_submit_data() else {
-            reply_ephemeral(client.as_ref(), &interaction, "Invalid feedback submission.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                "Invalid feedback submission.",
+            )
+            .await;
             return;
         };
-        let Some(target_key) = data.custom_id.strip_prefix(&format!("{FEEDBACK_MODAL_PREFIX}submit:")) else {
+        let Some(target_key) = data
+            .custom_id
+            .strip_prefix(&format!("{FEEDBACK_MODAL_PREFIX}submit:"))
+        else {
             reply_ephemeral(client.as_ref(), &interaction, "Unknown feedback form.").await;
             return;
         };
@@ -574,7 +583,6 @@ pub fn register_with_config(
 }
 
 pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<FeedbackService> {
-
     let cmd_svc = svc.clone();
     router.register_command(
         CommandDef {
@@ -590,16 +598,26 @@ pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<Feedb
     );
 
     let ui_svc = svc.clone();
-    router.register_component_with_perm(FEEDBACK_UI_PREFIX, 0, false, move |client, interaction| {
-        let svc = ui_svc.clone();
-        Box::pin(async move { svc.handle_component(client, interaction).await })
-    });
+    router.register_component_with_perm(
+        FEEDBACK_UI_PREFIX,
+        0,
+        false,
+        move |client, interaction| {
+            let svc = ui_svc.clone();
+            Box::pin(async move { svc.handle_component(client, interaction).await })
+        },
+    );
 
     let modal_svc = svc.clone();
-    router.register_modal_with_perm(FEEDBACK_MODAL_PREFIX, 0, false, move |client, interaction| {
-        let svc = modal_svc.clone();
-        Box::pin(async move { svc.handle_modal(client, interaction).await })
-    });
+    router.register_modal_with_perm(
+        FEEDBACK_MODAL_PREFIX,
+        0,
+        false,
+        move |client, interaction| {
+            let svc = modal_svc.clone();
+            Box::pin(async move { svc.handle_modal(client, interaction).await })
+        },
+    );
 
     let mgr_svc = svc.clone();
     router.register_component_with_perm(

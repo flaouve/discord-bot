@@ -873,7 +873,11 @@ impl SecurityService {
                 };
                 if !matches!(
                     act.as_str(),
-                    "delete_only" | "delete_warn" | "delete_timeout" | "delete_quarantine" | "escalation"
+                    "delete_only"
+                        | "delete_warn"
+                        | "delete_timeout"
+                        | "delete_quarantine"
+                        | "escalation"
                 ) {
                     reply_ephemeral(client.as_ref(), &interaction, "Invalid filter action.").await;
                     return;
@@ -1134,10 +1138,7 @@ impl SecurityService {
                 .await;
             }
             "honeypot_cfg" => {
-                let rule_raw = fields
-                    .get("rule_number")
-                    .map(|s| s.trim())
-                    .unwrap_or("");
+                let rule_raw = fields.get("rule_number").map(|s| s.trim()).unwrap_or("");
                 let rule_number = if rule_raw.is_empty() {
                     None
                 } else {
@@ -1154,10 +1155,7 @@ impl SecurityService {
                         }
                     }
                 };
-                let days_raw = fields
-                    .get("delete_days")
-                    .map(|s| s.trim())
-                    .unwrap_or("1");
+                let days_raw = fields.get("delete_days").map(|s| s.trim()).unwrap_or("1");
                 let delete_days = match days_raw.parse::<i64>() {
                     Ok(d) if (0..=7).contains(&d) => d,
                     _ => {
@@ -1262,7 +1260,10 @@ impl SecurityService {
                     return;
                 }
                 let (ch_lim, ch_win) = match parse_slash_pair(
-                    fields.get("channel_delete").map(String::as_str).unwrap_or(""),
+                    fields
+                        .get("channel_delete")
+                        .map(String::as_str)
+                        .unwrap_or(""),
                     "channel_delete",
                 ) {
                     Ok(v) => v,
@@ -1428,12 +1429,32 @@ fn back_to_settings_button() -> Component {
 
 fn tab_select_row(active_tab: &str) -> ActionRow {
     let tabs = [
-        ("overview", "Overview", "Summary of all security protections"),
-        ("honeypot", "Honeypot", "Bait channel & automated trap action"),
-        ("filters", "Filters", "Security log, links, files & custom domains"),
+        (
+            "overview",
+            "Overview",
+            "Summary of all security protections",
+        ),
+        (
+            "honeypot",
+            "Honeypot",
+            "Bait channel & automated trap action",
+        ),
+        (
+            "filters",
+            "Filters",
+            "Security log, links, files & custom domains",
+        ),
         ("antiraid", "Anti-Raid", "Admin: join rate, age & lockdown"),
-        ("antinuke", "Anti-Nuke", "Admin: mass delete/ban & webhook guard"),
-        ("isolation", "Quarantine & Jail", "Restricted roles & allowed rooms"),
+        (
+            "antinuke",
+            "Anti-Nuke",
+            "Admin: mass delete/ban & webhook guard",
+        ),
+        (
+            "isolation",
+            "Quarantine & Jail",
+            "Restricted roles & allowed rooms",
+        ),
     ];
     ActionRow {
         components: vec![Component::SelectMenu {
@@ -1482,7 +1503,11 @@ fn build_section_components(s: &SecuritySettings, tab: &str, iso_mode: &str) -> 
                     min_values: Some(1),
                     max_values: Some(1),
                     options: [
-                        ("quarantine", "Quarantine", "Isolate member with quarantine role"),
+                        (
+                            "quarantine",
+                            "Quarantine",
+                            "Isolate member with quarantine role",
+                        ),
                         ("kick", "Kick", "Kick member from the server"),
                         ("rule_ban", "Rule Ban", "Ban member citing configured rule"),
                     ]
@@ -1550,11 +1575,31 @@ fn build_section_components(s: &SecuritySettings, tab: &str, iso_mode: &str) -> 
                     min_values: Some(1),
                     max_values: Some(1),
                     options: [
-                        ("delete_only", "Delete Only", "Remove offending message only"),
-                        ("delete_warn", "Delete + Warn", "Delete message and issue warning"),
-                        ("delete_timeout", "Delete + Timeout", "Delete and time out author"),
-                        ("delete_quarantine", "Delete + Quarantine", "Delete and quarantine author"),
-                        ("escalation", "Delete + Escalation", "Delete and add escalation points"),
+                        (
+                            "delete_only",
+                            "Delete Only",
+                            "Remove offending message only",
+                        ),
+                        (
+                            "delete_warn",
+                            "Delete + Warn",
+                            "Delete message and issue warning",
+                        ),
+                        (
+                            "delete_timeout",
+                            "Delete + Timeout",
+                            "Delete and time out author",
+                        ),
+                        (
+                            "delete_quarantine",
+                            "Delete + Quarantine",
+                            "Delete and quarantine author",
+                        ),
+                        (
+                            "escalation",
+                            "Delete + Escalation",
+                            "Delete and add escalation points",
+                        ),
                     ]
                     .iter()
                     .map(|(v, l, d)| SelectOption {
@@ -1712,10 +1757,7 @@ fn build_section_components(s: &SecuritySettings, tab: &str, iso_mode: &str) -> 
                     },
                     Component::Button {
                         custom_id: format!("{SECURITY_UI_PREFIX}toggle_autorestore"),
-                        label: format!(
-                            "Auto-Restore: {}",
-                            on_off_short(s.anti_nuke_auto_restore)
-                        ),
+                        label: format!("Auto-Restore: {}", on_off_short(s.anti_nuke_auto_restore)),
                         style: if s.anti_nuke_auto_restore {
                             ButtonStyle::Success
                         } else {
@@ -2132,7 +2174,10 @@ async fn open_antinuke_modal(
                         label: "Channel Delete (limit/window_s)".to_string(),
                         style: TextInputStyle::Short,
                         placeholder: "3/10".to_string(),
-                        value: format!("{}/{}", s.channel_delete_limit, s.channel_delete_window_secs),
+                        value: format!(
+                            "{}/{}",
+                            s.channel_delete_limit, s.channel_delete_window_secs
+                        ),
                         required: true,
                         min_length: Some(3),
                         max_length: Some(20),
@@ -2212,7 +2257,9 @@ fn parse_min_int(fields: &HashMap<String, String>, key: &str, min: i64) -> Resul
 fn parse_slash_pair(raw: &str, label: &str) -> Result<(i64, i64), String> {
     let parts: Vec<&str> = raw.split('/').map(str::trim).collect();
     if parts.len() != 2 {
-        return Err(format!("`{label}` must use `limit/window_s` format (e.g. `3/10`)."));
+        return Err(format!(
+            "`{label}` must use `limit/window_s` format (e.g. `3/10`)."
+        ));
     }
     let a = parts[0]
         .parse::<i64>()
@@ -2230,7 +2277,9 @@ fn parse_slash_pair(raw: &str, label: &str) -> Result<(i64, i64), String> {
 fn parse_slash_triple(raw: &str, label: &str) -> Result<(i64, i64, i64), String> {
     let parts: Vec<&str> = raw.split('/').map(str::trim).collect();
     if parts.len() != 3 {
-        return Err(format!("`{label}` must use `a/b/window_s` format (e.g. `5/5/10`)."));
+        return Err(format!(
+            "`{label}` must use `a/b/window_s` format (e.g. `5/5/10`)."
+        ));
     }
     let a = parts[0]
         .parse::<i64>()
