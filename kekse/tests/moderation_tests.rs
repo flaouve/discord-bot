@@ -1388,3 +1388,106 @@ async fn clear_handles_empty_channel_with_embed() {
     assert_eq!(edits[0].data.embeds[0].title, "Messages Cleared");
     assert!(edits[0].data.embeds[0].description.contains("No messages"));
 }
+
+#[tokio::test]
+async fn clear_rejects_zero_and_negative_number() {
+    for bad in [0, -5] {
+        let (router, _, _, client) = setup_test_env().await;
+        seed_channel_messages(&client, "chan-1", 5);
+
+        router
+            .handle_interaction(
+                client.clone(),
+                make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(bad)),
+            )
+            .await;
+
+        assert!(
+            client.bulk_deleted_messages().is_empty(),
+            "must not delete messages for number={bad}"
+        );
+        let edits = client.state.lock().unwrap().complex_edits.clone();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
+        assert!(edits[0].data.embeds[0].description.contains("1 and 100"));
+    }
+}
+
+#[tokio::test]
+async fn clear_rejects_empty_guild_context() {
+    let (_, _, _, _, _, svc, client) = setup_test_env_with_deps().await;
+    seed_channel_messages(&client, "chan-1", 5);
+
+    let err = svc
+        .clear_messages(client.clone(), "   ", "chan-1", "mod-1", Some(3))
+        .await
+        .expect_err("clear_messages must reject empty guild_id");
+    assert!(
+        err.to_string().to_lowercase().contains("server"),
+        "unexpected error: {err}"
+    );
+    assert!(client.bulk_deleted_messages().is_empty());
+}
+
+#[tokio::test]
+async fn clear_deletes_available_when_fewer_than_requested() {
+    let (router, _, _, client) = setup_test_env().await;
+    seed_channel_messages(&client, "chan-1", 3);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(10)),
+        )
+        .await;
+
+    let deleted = client.bulk_deleted_messages();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].message_ids.len(), 3);
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds[0].title, "Messages Cleared");
+    assert!(edits[0].data.embeds[0].description.contains("3"));
+}
+
+#[tokio::test]
+async fn clear_emits_audit_event_on_success() {
+    let (router, _, _, _, audit, _, client) = setup_test_env_with_deps().await;
+    seed_channel_messages(&client, "chan-1", 4);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(4)),
+        )
+        .await;
+
+    let entries = audit.snapshot_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].guild_id, "guild-1");
+    assert_eq!(entries[0].event_type, LogEventType::MessageBulkDelete.as_str());
+    assert_eq!(entries[0].action, "Clear");
+    assert_eq!(entries[0].moderator_id, "mod-1");
+    assert!(entries[0].details.contains("4"));
+}
+
+#[tokio::test]
+async fn clear_propagates_bulk_delete_error_without_audit() {
+    let (router, _, _, _, audit, _, client) = setup_test_env_with_deps().await;
+    seed_channel_messages(&client, "chan-1", 4);
+    client.state.lock().unwrap().bulk_delete_error =
+        Some(DiscordError::Api("missing access".to_string()));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            make_clear_interaction(Permissions::MANAGE_MESSAGES, Some(4)),
+        )
+        .await;
+
+    assert!(audit.snapshot_entries().is_empty());
+    let edits = client.state.lock().unwrap().complex_edits.clone();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].data.embeds[0].title, "Clear Failed");
+    assert!(edits[0].data.embeds[0].description.contains("missing access"));
+}

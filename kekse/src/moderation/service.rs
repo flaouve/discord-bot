@@ -762,9 +762,13 @@ impl ModerationService {
         mod_id: &str,
         count: Option<i64>,
     ) -> Result<Embed, ModerationError> {
+        if guild_id.trim().is_empty() {
+            return Err(ModerationError("server context is required".to_string()));
+        }
         if channel_id.trim().is_empty() {
             return Err(ModerationError("channel context is required".to_string()));
         }
+        let mod_id = mod_id.trim();
 
         let amount = count.unwrap_or(DEFAULT_CLEAR_COUNT);
         if !(1..=MAX_CLEAR_COUNT).contains(&amount) {
@@ -774,7 +778,7 @@ impl ModerationService {
         }
 
         let bot_id = client.bot_user_id();
-        if !guild_id.is_empty() && !bot_id.is_empty() {
+        if !bot_id.is_empty() {
             match client.user_channel_permissions(&bot_id, channel_id).await {
                 Ok(bot_perms) => {
                     if (bot_perms & Permissions::MANAGE_MESSAGES) != Permissions::MANAGE_MESSAGES
@@ -795,20 +799,20 @@ impl ModerationService {
         }
 
         let (embed_color, embed_footer) = if let Some(guilds) = &self.guilds {
-            if !guild_id.is_empty() {
-                match guilds.get(guild_id).await {
-                    Ok(s) => (s.embed_color, s.embed_footer),
-                    Err(_) => (String::new(), String::new()),
+            match guilds.get(guild_id).await {
+                Ok(s) => (s.embed_color, s.embed_footer),
+                Err(err) => {
+                    warn!(guild_id, error = %err, "failed to load guild theme for /clear embed");
+                    (String::new(), String::new())
                 }
-            } else {
-                (String::new(), String::new())
             }
         } else {
             (String::new(), String::new())
         };
 
+        let fetch_limit = u16::try_from(amount).unwrap_or(DEFAULT_CLEAR_COUNT as u16);
         let messages = client
-            .channel_messages_list(channel_id, amount as u16)
+            .channel_messages_list(channel_id, fetch_limit)
             .await
             .map_err(|err| ModerationError(format!("failed to fetch messages: {err}")))?;
 
