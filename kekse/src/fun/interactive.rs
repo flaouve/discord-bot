@@ -1011,17 +1011,25 @@ async fn handle_ship_command(
     )
     .await;
 
+    let ship_file = card_png.as_ref().map(|bytes| {
+        if image_engine::is_gif_bytes(bytes) {
+            "ship.gif"
+        } else {
+            "ship.png"
+        }
+    });
+    let attachment_url = ship_file.map(|name| format!("attachment://{name}"));
     let (embed, components) = build_ship_payload(
         u1,
         u2,
         0,
         invoker_name,
         invoker_avatar,
-        card_png.as_ref().map(|_| "attachment://ship.png"),
+        attachment_url.as_deref(),
     );
-    let files = match card_png {
-        Some(bytes) => vec![("ship.png".to_string(), bytes)],
-        None => Vec::new(),
+    let files = match (ship_file, card_png) {
+        (Some(name), Some(bytes)) => vec![(name.to_string(), bytes)],
+        _ => Vec::new(),
     };
     if let Err(err) = client
         .interaction_response_edit_complex(
@@ -1103,17 +1111,25 @@ async fn handle_ship_button(
     )
     .await;
 
+    let ship_file = card_png.as_ref().map(|bytes| {
+        if image_engine::is_gif_bytes(bytes) {
+            "ship.gif"
+        } else {
+            "ship.png"
+        }
+    });
+    let attachment_url = ship_file.map(|name| format!("attachment://{name}"));
     let (embed, components) = build_ship_payload(
         u1,
         u2,
         effective_salt,
         invoker_name,
         invoker_avatar,
-        card_png.as_ref().map(|_| "attachment://ship.png"),
+        attachment_url.as_deref(),
     );
-    let files = match card_png {
-        Some(bytes) => vec![("ship.png".to_string(), bytes)],
-        None => Vec::new(),
+    let files = match (ship_file, card_png) {
+        (Some(name), Some(bytes)) => vec![(name.to_string(), bytes)],
+        _ => Vec::new(),
     };
     if let Err(err) = client
         .interaction_response_edit_complex(

@@ -3,15 +3,29 @@ use std::io::Cursor;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use gif::{DisposalMethod, Encoder, Frame, Repeat};
+use image::codecs::gif::GifDecoder;
 use image::imageops::{self, FilterType};
-use image::{ImageFormat, ImageReader, Limits, Rgba, RgbaImage};
+use image::{AnimationDecoder, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba, RgbaImage};
 
 use crate::fun::fonts;
 
 const MAX_INPUT_DIM: u32 = 4096;
 const MAX_INPUT_ALLOC: u64 = 64 * 1024 * 1024;
 const MAX_PROCESS_DIM: u32 = 1024;
+const MAX_ANIMATED_FILTER_DIM: u32 = 512;
+const MAX_GIF_FRAMES: usize = 60;
+const MAX_GIF_READ_FRAMES: usize = MAX_GIF_FRAMES * 4;
 const MAX_TEXT_CHARS: usize = 600;
+
+/// Returns `true` when `bytes` begin with a GIF87a or GIF89a header.
+pub fn is_gif_bytes(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
+
+struct DecodedFrame {
+    img: RgbaImage,
+    delay_cs: u16,
+}
 
 // Color palette helpers
 const fn rgb(hex: u32) -> [u8; 3] {
@@ -85,6 +99,211 @@ fn decode_image_bounded(bytes: &[u8]) -> Result<RgbaImage, String> {
     };
 
     Ok(rgba)
+}
+
+fn resize_bounded(img: RgbaImage, max_dim: u32) -> RgbaImage {
+    let (w, h) = (img.width(), img.height());
+    if w > max_dim || h > max_dim {
+        let scale = (max_dim as f32 / w.max(h) as f32).min(1.0);
+        let nw = ((w as f32 * scale).round() as u32).max(1);
+        let nh = ((h as f32 * scale).round() as u32).max(1);
+        imageops::resize(&img, nw, nh, FilterType::Triangle)
+    } else {
+        img
+    }
+}
+
+fn delay_ms_to_cs(delay: image::Delay) -> u16 {
+    let (num, den) = delay.numer_denom_ms();
+    if den == 0 || num == 0 {
+        return 10;
+    }
+    let ms = num as f64 / den as f64;
+    let cs = (ms / 10.0).round();
+    if cs < 2.0 {
+        2
+    } else if cs > u16::MAX as f64 {
+        u16::MAX
+    } else {
+        cs as u16
+    }
+}
+
+fn decode_frames_bounded(bytes: &[u8], max_anim_dim: Option<u32>) -> Result<Vec<DecodedFrame>, String> {
+    if bytes.is_empty() {
+        return Err("image data is empty".to_string());
+    }
+
+    if !is_gif_bytes(bytes) {
+        let img = decode_image_bounded(bytes)?;
+        return Ok(vec![DecodedFrame { img, delay_cs: 10 }]);
+    }
+
+    let mut decoder = GifDecoder::new(Cursor::new(bytes))
+        .map_err(|e| format!("failed to decode GIF: {e}"))?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_INPUT_DIM);
+    limits.max_image_height = Some(MAX_INPUT_DIM);
+    limits.max_alloc = Some(MAX_INPUT_ALLOC);
+    decoder
+        .set_limits(limits)
+        .map_err(|e| format!("GIF exceeds limits: {e}"))?;
+
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 {
+        return Err("image has zero dimension".to_string());
+    }
+    if w > MAX_INPUT_DIM || h > MAX_INPUT_DIM {
+        return Err(format!("GIF dimensions {w}x{h} exceed max {MAX_INPUT_DIM}"));
+    }
+
+    let mut raw: Vec<DecodedFrame> = Vec::new();
+    for frame_res in decoder.into_frames().take(MAX_GIF_READ_FRAMES) {
+        let frame = frame_res.map_err(|e| format!("failed to decode GIF frame: {e}"))?;
+        let delay_cs = delay_ms_to_cs(frame.delay());
+        let img = frame.into_buffer();
+        raw.push(DecodedFrame { img, delay_cs });
+    }
+
+    if raw.is_empty() {
+        return Err("GIF contains no frames".to_string());
+    }
+
+    let target_max = if raw.len() > 1 {
+        max_anim_dim.unwrap_or(MAX_PROCESS_DIM)
+    } else {
+        MAX_PROCESS_DIM
+    };
+
+    if raw.len() <= MAX_GIF_FRAMES {
+        return Ok(raw
+            .into_iter()
+            .map(|f| DecodedFrame {
+                img: resize_bounded(f.img, target_max),
+                delay_cs: f.delay_cs,
+            })
+            .collect());
+    }
+
+    // Evenly subsample while scaling frame delays proportionally to keep total duration.
+    let total_cs = total_duration_cs(&raw);
+    let step_cs = (total_cs / MAX_GIF_FRAMES as u64).clamp(2, u16::MAX as u64) as u16;
+    let sampled = (0..MAX_GIF_FRAMES)
+        .map(|i| {
+            let idx = (i * raw.len()) / MAX_GIF_FRAMES;
+            DecodedFrame {
+                img: resize_bounded(raw[idx].img.clone(), target_max),
+                delay_cs: step_cs,
+            }
+        })
+        .collect();
+    Ok(sampled)
+}
+
+fn total_duration_cs(frames: &[DecodedFrame]) -> u64 {
+    frames
+        .iter()
+        .map(|f| f.delay_cs.max(2) as u64)
+        .sum::<u64>()
+        .max(2)
+}
+
+fn frame_at_time(frames: &[DecodedFrame], t_cs: u64) -> &RgbaImage {
+    if frames.len() == 1 {
+        return &frames[0].img;
+    }
+    let total = total_duration_cs(frames);
+    let target = t_cs % total;
+    let mut acc = 0u64;
+    for f in frames {
+        acc += f.delay_cs.max(2) as u64;
+        if target < acc {
+            return &f.img;
+        }
+    }
+    &frames[frames.len() - 1].img
+}
+
+fn render_single_or_gif<F>(
+    bytes: &[u8],
+    max_anim_dim: Option<u32>,
+    dispose: DisposalMethod,
+    mut render_frame: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnMut(&RgbaImage) -> RgbaImage,
+{
+    let frames = decode_frames_bounded(bytes, max_anim_dim)?;
+    if frames.len() == 1 {
+        return encode_png(&render_frame(&frames[0].img));
+    }
+
+    let mut out_frames = Vec::with_capacity(frames.len());
+    let mut out_w = 0u16;
+    let mut out_h = 0u16;
+    for f in &frames {
+        let rendered = render_frame(&f.img);
+        if out_w == 0 {
+            out_w = rendered.width().min(u16::MAX as u32) as u16;
+            out_h = rendered.height().min(u16::MAX as u32) as u16;
+        }
+        out_frames.push((rendered.into_raw(), f.delay_cs.max(2)));
+    }
+    encode_gif(out_w, out_h, out_frames, dispose)
+}
+
+fn render_pair_or_gif<F>(
+    bytes_a: &[u8],
+    bytes_b: &[u8],
+    mut render_frame: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnMut(&RgbaImage, &RgbaImage) -> RgbaImage,
+{
+    let a = decode_frames_bounded(bytes_a, None)?;
+    let b = decode_frames_bounded(bytes_b, None)?;
+
+    if a.len() == 1 && b.len() == 1 {
+        return encode_png(&render_frame(&a[0].img, &b[0].img));
+    }
+
+    let mut out_frames = Vec::new();
+    let mut out_w = 0u16;
+    let mut out_h = 0u16;
+
+    let mut push = |img_a: &RgbaImage, img_b: &RgbaImage, delay: u16| {
+        let rendered = render_frame(img_a, img_b);
+        if out_w == 0 {
+            out_w = rendered.width().min(u16::MAX as u32) as u16;
+            out_h = rendered.height().min(u16::MAX as u32) as u16;
+        }
+        out_frames.push((rendered.into_raw(), delay.max(2)));
+    };
+
+    if a.len() > 1 && b.len() == 1 {
+        for fa in &a {
+            push(&fa.img, &b[0].img, fa.delay_cs);
+        }
+    } else if a.len() == 1 && b.len() > 1 {
+        for fb in &b {
+            push(&a[0].img, &fb.img, fb.delay_cs);
+        }
+    } else {
+        let dur_a = total_duration_cs(&a);
+        let dur_b = total_duration_cs(&b);
+        let avg_a = (dur_a / a.len() as u64).max(2);
+        let avg_b = (dur_b / b.len() as u64).max(2);
+        let step_cs = avg_a.min(avg_b).max(2);
+        let total_cs = dur_a.max(dur_b);
+        let count = ((total_cs + step_cs - 1) / step_cs).clamp(2, MAX_GIF_FRAMES as u64) as usize;
+        let frame_delay = (total_cs / count as u64).clamp(2, u16::MAX as u64) as u16;
+        for i in 0..count {
+            let t = i as u64 * frame_delay as u64;
+            push(frame_at_time(&a, t), frame_at_time(&b, t), frame_delay);
+        }
+    }
+
+    encode_gif(out_w, out_h, out_frames, DisposalMethod::Keep)
 }
 
 fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
@@ -825,7 +1044,18 @@ pub fn render_quote_card(
     author_handle: &str,
     date_str: &str,
 ) -> Result<Vec<u8>, String> {
-    let src = decode_image_bounded(avatar)?;
+    render_single_or_gif(avatar, None, DisposalMethod::Keep, |src| {
+        render_quote_card_frame(src, quote_text, author_display, author_handle, date_str)
+    })
+}
+
+fn render_quote_card_frame(
+    src: &RgbaImage,
+    quote_text: &str,
+    author_display: &str,
+    author_handle: &str,
+    date_str: &str,
+) -> RgbaImage {
     let (w, h) = (900u32, 450u32);
     let bg_inner = rgb(0x141720);
     let bg_outer = rgb(0x0B0D14);
@@ -977,11 +1207,11 @@ pub fn render_quote_card(
         draw_text(&mut canvas, sans_r, 16.0, text_x, 390.0, muted, 0.95, &meta_line);
     }
 
-    encode_png(&canvas)
+    canvas
 }
 
 // =========================================================================
-// 2. Ship Card (800x320 PNG)
+// 2. Ship Card (800x320 PNG / GIF)
 // =========================================================================
 
 fn heart_sdf(px: f32, py: f32, size: f32) -> f32 {
@@ -1017,8 +1247,18 @@ pub fn render_ship_card(
     name2: &str,
     percent: u8,
 ) -> Result<Vec<u8>, String> {
-    let av1 = decode_image_bounded(avatar1)?;
-    let av2 = decode_image_bounded(avatar2)?;
+    render_pair_or_gif(avatar1, avatar2, |av1, av2| {
+        render_ship_card_frame(av1, name1, av2, name2, percent)
+    })
+}
+
+fn render_ship_card_frame(
+    av1: &RgbaImage,
+    name1: &str,
+    av2: &RgbaImage,
+    name2: &str,
+    percent: u8,
+) -> RgbaImage {
     let pct = percent.min(100);
 
     let (w, h) = (800u32, 320u32);
@@ -1155,7 +1395,7 @@ pub fn render_ship_card(
     // Subtle outer frame
     stroke_rounded_rect(&mut canvas, 10.0, 10.0, (w - 20) as f32, (h - 20) as f32, 16.0, 1.5, rgb(0xFFFFFF), 0.08);
 
-    encode_png(&canvas)
+    canvas
 }
 
 // =========================================================================
@@ -1168,7 +1408,17 @@ pub fn render_wanted_poster(
     bounty: &str,
     crime: &str,
 ) -> Result<Vec<u8>, String> {
-    let src = decode_image_bounded(avatar)?;
+    render_single_or_gif(avatar, None, DisposalMethod::Keep, |src| {
+        render_wanted_poster_frame(src, display_name, bounty, crime)
+    })
+}
+
+fn render_wanted_poster_frame(
+    src: &RgbaImage,
+    display_name: &str,
+    bounty: &str,
+    crime: &str,
+) -> RgbaImage {
     let (w, h) = (600u32, 820u32);
     let parchment = rgb(0xE6D3A8);
     let vignette = rgb(0xB89A67);
@@ -1293,7 +1543,7 @@ pub fn render_wanted_poster(
         draw_text_centered(&mut canvas, sans_r, 18.0, 300.0, base_y + i as f32 * 24.0, sub_ink, 0.94, line);
     }
 
-    encode_png(&canvas)
+    canvas
 }
 
 // =========================================================================
@@ -1305,7 +1555,16 @@ pub fn render_jail_overlay(
     inmate_label: &str,
     bail_paid: bool,
 ) -> Result<Vec<u8>, String> {
-    let src = decode_image_bounded(avatar)?;
+    render_single_or_gif(avatar, None, DisposalMethod::Keep, |src| {
+        render_jail_overlay_frame(src, inmate_label, bail_paid)
+    })
+}
+
+fn render_jail_overlay_frame(
+    src: &RgbaImage,
+    inmate_label: &str,
+    bail_paid: bool,
+) -> RgbaImage {
     let (w, h) = (512u32, 560u32);
     let cell_h = 488u32;
 
@@ -1453,7 +1712,7 @@ pub fn render_jail_overlay(
     let label_t = truncate_with_ellipsis(disp, lsz, &label_up, 440.0);
     draw_text_centered(&mut canvas, disp, lsz, w as f32 * 0.5, cell_h as f32 + 50.0, rgb(0xE8EDF5), 0.98, &label_t);
 
-    encode_png(&canvas)
+    canvas
 }
 
 // =========================================================================
@@ -1502,8 +1761,10 @@ fn draw_starburst(
 }
 
 pub fn render_bonkify(bonker_avatar: &[u8], target_avatar: &[u8]) -> Result<Vec<u8>, String> {
-    let bonker = decode_image_bounded(bonker_avatar)?;
-    let target = decode_image_bounded(target_avatar)?;
+    render_pair_or_gif(bonker_avatar, target_avatar, render_bonkify_frame)
+}
+
+fn render_bonkify_frame(bonker: &RgbaImage, target: &RgbaImage) -> RgbaImage {
 
     let (w, h) = (760u32, 440u32);
     let cream = rgb(0xFDF6E3);
@@ -1617,7 +1878,7 @@ pub fn render_bonkify(bonker_avatar: &[u8], target_avatar: &[u8]) -> Result<Vec<
     // Outer comic panel border
     stroke_rounded_rect(&mut canvas, 10.0, 10.0, (w - 20) as f32, (h - 20) as f32, 6.0, 8.0, ink, 1.0);
 
-    encode_png(&canvas)
+    canvas
 }
 
 // =========================================================================
@@ -1625,12 +1886,23 @@ pub fn render_bonkify(bonker_avatar: &[u8], target_avatar: &[u8]) -> Result<Vec<
 // =========================================================================
 
 pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
-    let src = decode_image_bounded(avatar)?;
+    let src_frames = decode_frames_bounded(avatar, None)?;
     let (w, h) = (256u32, 304u32);
     let banner_h = 48u32;
     let top_h = h - banner_h;
-    let zoomed = cover_crop(&src, 288, 288);
     let disp = fonts::display();
+    let frame_count = if src_frames.len() == 1 {
+        6
+    } else {
+        src_frames.len().clamp(6, 24)
+    };
+    let src_meta: Vec<DecodedFrame> = src_frames
+        .into_iter()
+        .map(|f| DecodedFrame {
+            img: cover_crop(&f.img, 288, 288),
+            delay_cs: f.delay_cs,
+        })
+        .collect();
 
     // Deterministic violent jitter offsets (±8px)
     let av_offsets: [(i32, i32); 6] = [
@@ -1650,10 +1922,11 @@ pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
         (-3, 1),
     ];
 
-    let mut frames = Vec::with_capacity(6);
-    for i in 0..6 {
+    let mut frames = Vec::with_capacity(frame_count);
+    for i in 0..frame_count {
+        let zoomed = frame_at_time(&src_meta, i as u64 * 5);
         let mut frame = RgbaImage::from_pixel(w, h, Rgba([180, 18, 30, 255]));
-        let (ox, oy) = av_offsets[i];
+        let (ox, oy) = av_offsets[i % av_offsets.len()];
         let base_x = 16 + ox; // centered in 288 -> 256 leaves 16px margin on each side
         let base_y = 16 + oy;
         let red_mix = 0.20 + (i % 2) as f32 * 0.08;
@@ -1678,7 +1951,7 @@ pub fn render_triggered_gif(avatar: &[u8]) -> Result<Vec<u8>, String> {
         fill_rect(&mut frame, 0, top_h as i32, w as i32, h as i32, rgb(0xE01122), 1.0);
         fill_rect(&mut frame, 0, top_h as i32, w as i32, top_h as i32 + 3, rgb(0x7A0913), 1.0);
 
-        let (tx, ty) = txt_offsets[i];
+        let (tx, ty) = txt_offsets[i % txt_offsets.len()];
         let tcx = w as f32 * 0.5 + tx as f32;
         let tby = top_h as f32 + 39.0 + ty as f32;
         draw_text_centered(&mut frame, disp, 40.0, tcx + 2.0, tby + 2.0, rgb(0x5B060D), 0.9, "TRIGGERED");
@@ -1746,17 +2019,28 @@ fn draw_pet_hand(canvas: &mut RgbaImage, cx: f32, top_y: f32, tilt: f32, squash:
 }
 
 pub fn render_petpet_gif(avatar: &[u8], fps: u8) -> Result<Vec<u8>, String> {
-    let src = decode_image_bounded(avatar)?;
+    let src_frames = decode_frames_bounded(avatar, None)?;
     let clamped_fps = if fps == 0 { 16 } else { fps.clamp(5, 30) };
     let delay = ((100.0 / clamped_fps as f32).round() as u16).max(2);
 
     let size = 128u32;
-    let frame_count = 10usize;
-    let base_av = cover_crop(&src, 112, 112);
+    let frame_count = if src_frames.len() == 1 {
+        10
+    } else {
+        src_frames.len().clamp(10, 30)
+    };
+    let av_frames: Vec<DecodedFrame> = src_frames
+        .iter()
+        .map(|f| DecodedFrame {
+            img: cover_crop(&f.img, 112, 112),
+            delay_cs: f.delay_cs,
+        })
+        .collect();
 
     let mut frames = Vec::with_capacity(frame_count);
     for i in 0..frame_count {
-        let phase = (i as f32 / frame_count as f32) * TAU;
+        let base_av = frame_at_time(&av_frames, i as u64 * delay as u64);
+        let phase = (i as f32 / 10.0) * TAU;
         let squash = 0.5 - 0.5 * phase.cos(); // 0..1 smooth press cycle
 
         let mut frame = RgbaImage::new(size, size); // transparent background
@@ -1772,7 +2056,7 @@ pub fn render_petpet_gif(avatar: &[u8], fps: u8) -> Result<Vec<u8>, String> {
         // Subtle soft drop shadow below avatar
         fill_ellipse(&mut frame, cx, bottom_y - 2.0, rx * 0.92, 6.0, rgb(0x282032), 0.25);
 
-        blit_ellipse_avatar(&mut frame, &base_av, cx, cy, rx, ry);
+        blit_ellipse_avatar(&mut frame, base_av, cx, cy, rx, ry);
 
         // Cartoon hand patting in sync with squish curve
         let hand_top_y = 2.0 + squash * 22.0;
@@ -1799,16 +2083,27 @@ pub fn render_petpet_gif(avatar: &[u8], fps: u8) -> Result<Vec<u8>, String> {
 // =========================================================================
 
 pub fn apply_blur(img_bytes: &[u8], strength: u8) -> Result<Vec<u8>, String> {
-    let img = decode_image_bounded(img_bytes)?;
     let s = strength.clamp(1, 20);
     let sigma = s as f32 * 0.75;
-    let blurred = imageops::blur(&img, sigma);
-    encode_png(&blurred)
+    render_single_or_gif(
+        img_bytes,
+        Some(MAX_ANIMATED_FILTER_DIM),
+        DisposalMethod::Background,
+        |img| imageops::blur(img, sigma),
+    )
 }
 
 pub fn apply_pixelate(img_bytes: &[u8], block_size: u32) -> Result<Vec<u8>, String> {
-    let img = decode_image_bounded(img_bytes)?;
     let bs = block_size.clamp(4, 48);
+    render_single_or_gif(
+        img_bytes,
+        Some(MAX_ANIMATED_FILTER_DIM),
+        DisposalMethod::Background,
+        |img| apply_pixelate_frame(img, bs),
+    )
+}
+
+fn apply_pixelate_frame(img: &RgbaImage, bs: u32) -> RgbaImage {
     let (w, h) = (img.width(), img.height());
     let mut out = RgbaImage::new(w, h);
 
@@ -1852,15 +2147,22 @@ pub fn apply_pixelate(img_bytes: &[u8], block_size: u32) -> Result<Vec<u8>, Stri
         by = ey;
     }
 
-    encode_png(&out)
+    out
 }
 
 pub fn apply_invert(img_bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut img = decode_image_bounded(img_bytes)?;
-    for p in img.pixels_mut() {
-        p[0] = 255 - p[0];
-        p[1] = 255 - p[1];
-        p[2] = 255 - p[2];
-    }
-    encode_png(&img)
+    render_single_or_gif(
+        img_bytes,
+        Some(MAX_ANIMATED_FILTER_DIM),
+        DisposalMethod::Background,
+        |src| {
+            let mut img = src.clone();
+            for p in img.pixels_mut() {
+                p[0] = 255 - p[0];
+                p[1] = 255 - p[1];
+                p[2] = 255 - p[2];
+            }
+            img
+        },
+    )
 }

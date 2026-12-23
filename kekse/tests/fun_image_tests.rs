@@ -371,3 +371,182 @@ fn invalid_image_bytes_return_err_on_all_functions() {
         assert!(apply_invert(bad).is_err());
     }
 }
+
+fn make_animated_gif(w: u16, h: u16, colors: &[[u8; 4]], delay_cs: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, w, h, &[]).expect("init test gif encoder");
+        encoder.set_repeat(gif::Repeat::Infinite).expect("set repeat");
+        for color in colors {
+            let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+            for _ in 0..(w as usize * h as usize) {
+                rgba.extend_from_slice(color);
+            }
+            let mut frame = gif::Frame::from_rgba_speed(w, h, &mut rgba, 10);
+            frame.delay = delay_cs;
+            frame.dispose = gif::DisposalMethod::Keep;
+            encoder.write_frame(&frame).expect("write test gif frame");
+        }
+    }
+    out
+}
+
+fn decode_gif_frames(bytes: &[u8]) -> (u16, u16, Vec<(RgbaImage, u16)>) {
+    assert!(
+        is_gif_header(bytes),
+        "expected GIF header, got {:?}",
+        &bytes[..bytes.len().min(8)]
+    );
+    let mut decoder = gif::DecodeOptions::new();
+    decoder.set_color_output(gif::ColorOutput::RGBA);
+    let mut reader = decoder.read_info(Cursor::new(bytes)).expect("read GIF info");
+    let (w, h) = (reader.width(), reader.height());
+    let mut frames = Vec::new();
+    while let Some(frame) = reader.read_next_frame().expect("read GIF frame") {
+        let img = RgbaImage::from_raw(frame.width as u32, frame.height as u32, frame.buffer.to_vec())
+            .expect("frame buffer to RgbaImage");
+        frames.push((img, frame.delay));
+    }
+    (w, h, frames)
+}
+
+#[test]
+fn animated_gif_invert_blur_pixelate_return_animated_gifs_with_distinct_frames() {
+    let anim = make_animated_gif(
+        32,
+        32,
+        &[
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+        ],
+        8,
+    );
+
+    let inv = apply_invert(&anim).expect("invert animated gif");
+    assert!(gif_has_infinite_loop(&inv));
+    let (w, h, inv_frames) = decode_gif_frames(&inv);
+    assert_eq!((w, h), (32, 32));
+    assert_eq!(inv_frames.len(), 3);
+    assert!(inv_frames.iter().all(|(_, d)| *d == 8));
+    assert!(mean_abs_diff(&inv_frames[0].0, &inv_frames[1].0) > 10.0);
+    // Inverted red (255,0,0) should be cyan-ish (0,255,255)
+    let p0 = inv_frames[0].0.get_pixel(16, 16).0;
+    assert!(p0[0] < 20 && p0[1] > 235 && p0[2] > 235, "expected inverted red, got {p0:?}");
+
+    let blurred = apply_blur(&anim, 4).expect("blur animated gif");
+    let (_, _, blur_frames) = decode_gif_frames(&blurred);
+    assert_eq!(blur_frames.len(), 3);
+    assert!(mean_abs_diff(&blur_frames[0].0, &blur_frames[1].0) > 10.0);
+
+    let pixel = apply_pixelate(&anim, 8).expect("pixelate animated gif");
+    let (_, _, pix_frames) = decode_gif_frames(&pixel);
+    assert_eq!(pix_frames.len(), 3);
+    assert!(mean_abs_diff(&pix_frames[0].0, &pix_frames[1].0) > 10.0);
+}
+
+#[test]
+fn animated_gif_bonkify_preserves_animation_for_either_or_both_users() {
+    let static_av = make_gradient_png(64, 64, 200, 120, 60);
+    let anim_a = make_animated_gif(48, 48, &[[255, 0, 0, 255], [0, 255, 0, 255]], 10);
+    let anim_b = make_animated_gif(
+        48,
+        48,
+        &[[0, 0, 255, 255], [255, 255, 0, 255], [255, 0, 255, 255]],
+        10,
+    );
+
+    // Animated bonker + static target
+    let out1 = render_bonkify(&anim_a, &static_av).expect("bonkify anim bonker");
+    assert!(gif_has_infinite_loop(&out1));
+    let (w1, h1, f1) = decode_gif_frames(&out1);
+    assert_eq!((w1, h1), (760, 440));
+    assert_eq!(f1.len(), 2);
+    assert!(mean_abs_diff(&f1[0].0, &f1[1].0) > 1.0);
+
+    // Static bonker + animated target
+    let out2 = render_bonkify(&static_av, &anim_b).expect("bonkify anim target");
+    let (w2, h2, f2) = decode_gif_frames(&out2);
+    assert_eq!((w2, h2), (760, 440));
+    assert_eq!(f2.len(), 3);
+    assert!(mean_abs_diff(&f2[0].0, &f2[1].0) > 1.0);
+
+    // Both animated
+    let out3 = render_bonkify(&anim_a, &anim_b).expect("bonkify both anim");
+    let (w3, h3, f3) = decode_gif_frames(&out3);
+    assert_eq!((w3, h3), (760, 440));
+    assert!(f3.len() >= 3);
+    assert!(mean_abs_diff(&f3[0].0, &f3[1].0) > 1.0);
+}
+
+#[test]
+fn animated_gif_cards_return_animated_gifs_with_distinct_frames() {
+    let static_av = make_gradient_png(48, 48, 50, 90, 200);
+    let anim = make_animated_gif(48, 48, &[[255, 20, 20, 255], [20, 255, 255, 255]], 10);
+
+    let quote = render_quote_card(&anim, "Test quote", "Alice", "alice", "today")
+        .expect("quote animated gif");
+    let (qw, qh, qf) = decode_gif_frames(&quote);
+    assert_eq!((qw, qh), (900, 450));
+    assert_eq!(qf.len(), 2);
+    assert!(mean_abs_diff(&qf[0].0, &qf[1].0) > 1.0);
+
+    let ship = render_ship_card(&anim, "Alice", &static_av, "Bob", 77)
+        .expect("ship animated gif");
+    let (sw, sh, sf) = decode_gif_frames(&ship);
+    assert_eq!((sw, sh), (800, 320));
+    assert_eq!(sf.len(), 2);
+    assert!(mean_abs_diff(&sf[0].0, &sf[1].0) > 0.5);
+
+    let wanted = render_wanted_poster(&anim, "Outlaw", "$999", "Testing")
+        .expect("wanted animated gif");
+    let (ww, wh, wf) = decode_gif_frames(&wanted);
+    assert_eq!((ww, wh), (600, 820));
+    assert_eq!(wf.len(), 2);
+    assert!(mean_abs_diff(&wf[0].0, &wf[1].0) > 1.0);
+
+    let jail = render_jail_overlay(&anim, "Inmate", false).expect("jail animated gif");
+    let (jw, jh, jf) = decode_gif_frames(&jail);
+    assert_eq!((jw, jh), (512, 560));
+    assert_eq!(jf.len(), 2);
+    assert!(mean_abs_diff(&jf[0].0, &jf[1].0) > 1.0);
+}
+
+#[test]
+fn animated_gif_petpet_and_triggered_use_distinct_source_frames() {
+    // Compare animated input (red -> bright cyan) against static red input.
+    // If only frame 0 were decoded, outputs would be byte-for-byte identical.
+    let anim = make_animated_gif(64, 64, &[[255, 0, 0, 255], [0, 255, 255, 255]], 10);
+    let static_first_frame = {
+        let mut out = Vec::new();
+        let img = RgbaImage::from_pixel(64, 64, Rgba([255, 0, 0, 255]));
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
+        out
+    };
+
+    let pet_anim = render_petpet_gif(&anim, 10).expect("petpet anim");
+    let pet_static = render_petpet_gif(&static_first_frame, 10).expect("petpet static");
+    assert_ne!(
+        pet_anim, pet_static,
+        "petpet with animated GIF must differ from static first frame"
+    );
+
+    let trig_anim = render_triggered_gif(&anim).expect("triggered anim");
+    let trig_static = render_triggered_gif(&static_first_frame).expect("triggered static");
+    assert_ne!(
+        trig_anim, trig_static,
+        "triggered with animated GIF must differ from static first frame"
+    );
+}
+
+#[test]
+fn single_frame_gif_stays_png_for_static_renderers() {
+    let single = make_animated_gif(32, 32, &[[100, 150, 200, 255]], 10);
+    let inv = apply_invert(&single).expect("invert single-frame gif");
+    assert!(
+        inv.starts_with(PNG_MAGIC),
+        "single-frame GIF should still produce PNG"
+    );
+    let bonk = render_bonkify(&single, &single).expect("bonkify single-frame gif");
+    assert!(bonk.starts_with(PNG_MAGIC));
+}

@@ -560,6 +560,15 @@ async fn edit_media_response(
     }
 }
 
+fn output_filename(base: &str, bytes: &[u8]) -> String {
+    let ext = if image_engine::is_gif_bytes(bytes) {
+        "gif"
+    } else {
+        "png"
+    };
+    format!("{base}.{ext}")
+}
+
 fn media_embed(
     title: &str,
     filename: &str,
@@ -687,10 +696,11 @@ async fn handle_wanted(
             return;
         }
     };
+    let filename = output_filename("wanted", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "WANTED",
-        "wanted.png",
+        &filename,
         0xB89A67,
         invoker_name,
         invoker_avatar,
@@ -700,7 +710,7 @@ async fn handle_wanted(
         &interaction,
         String::new(),
         embed,
-        "wanted.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -763,9 +773,10 @@ async fn handle_jailpic(
         Vec::new()
     };
 
+    let filename = output_filename("jail", &rendered);
     let embed = media_embed(
         "Behind Bars",
-        "jail.png",
+        &filename,
         0x3A3F47,
         invoker_name,
         invoker_avatar,
@@ -775,7 +786,7 @@ async fn handle_jailpic(
         &interaction,
         String::new(),
         embed,
-        "jail.png",
+        &filename,
         rendered,
         components,
     )
@@ -863,9 +874,10 @@ async fn handle_jail_button(
             url: None,
         }],
     }];
+    let filename = output_filename("jail_released", &rendered);
     let embed = media_embed(
         "Bail Paid!",
-        "jail_released.png",
+        &filename,
         0x22C55E,
         payer_name,
         payer_avatar,
@@ -875,7 +887,7 @@ async fn handle_jail_button(
         &interaction,
         format!("Bail paid by <@{payer_id}>!"),
         embed,
-        "jail_released.png",
+        &filename,
         rendered,
         components,
     )
@@ -955,9 +967,10 @@ async fn handle_quote_message(
     };
 
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
+    let filename = output_filename("quote", &rendered);
     let embed = media_embed(
         "Quote",
-        "quote.png",
+        &filename,
         0xE8C468,
         invoker_name,
         invoker_avatar,
@@ -967,7 +980,7 @@ async fn handle_quote_message(
         &interaction,
         String::new(),
         embed,
-        "quote.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -1055,9 +1068,10 @@ async fn handle_quote_slash(
         }
     };
 
+    let filename = output_filename("quote", &rendered);
     let embed = media_embed(
         "Quote",
-        "quote.png",
+        &filename,
         0xE8C468,
         invoker_name,
         invoker_avatar,
@@ -1067,7 +1081,7 @@ async fn handle_quote_slash(
         &interaction,
         String::new(),
         embed,
-        "quote.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -1189,9 +1203,10 @@ async fn handle_bonkify(
         }
     };
 
+    let filename = output_filename("bonk", &rendered);
     let embed = media_embed(
         "BONK!",
-        "bonk.png",
+        &filename,
         0xFF7A45,
         invoker_name,
         invoker_avatar,
@@ -1201,7 +1216,7 @@ async fn handle_bonkify(
         &interaction,
         String::new(),
         embed,
-        "bonk.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -1246,10 +1261,11 @@ async fn handle_blur(
             return;
         }
     };
+    let filename = output_filename("blur", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "Blur",
-        "blur.png",
+        &filename,
         svc.default_embed_color,
         invoker_name,
         invoker_avatar,
@@ -1259,7 +1275,7 @@ async fn handle_blur(
         &interaction,
         String::new(),
         embed,
-        "blur.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -1304,10 +1320,11 @@ async fn handle_pixelate(
             return;
         }
     };
+    let filename = output_filename("pixelate", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "Pixelate",
-        "pixelate.png",
+        &filename,
         svc.default_embed_color,
         invoker_name,
         invoker_avatar,
@@ -1317,7 +1334,7 @@ async fn handle_pixelate(
         &interaction,
         String::new(),
         embed,
-        "pixelate.png",
+        &filename,
         rendered,
         Vec::new(),
     )
@@ -1359,10 +1376,11 @@ async fn handle_invert(
             return;
         }
     };
+    let filename = output_filename("invert", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
         "Invert",
-        "invert.png",
+        &filename,
         svc.default_embed_color,
         invoker_name,
         invoker_avatar,
@@ -1372,7 +1390,7 @@ async fn handle_invert(
         &interaction,
         String::new(),
         embed,
-        "invert.png",
+        &filename,
         rendered,
         Vec::new(),
     )

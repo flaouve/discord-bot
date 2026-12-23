@@ -815,3 +815,163 @@ async fn ship_command_and_buttons_render_ship_card_png() {
     let retry_btns = buttons_of(retry_data);
     assert_ne!(retry_btns[1].0, btns[1].0, "next Retry button must bump salt");
 }
+
+fn synthetic_animated_gif() -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut enc = gif::Encoder::new(&mut out, 32, 32, &[]).expect("init gif encoder");
+        enc.set_repeat(gif::Repeat::Infinite).expect("set repeat");
+        for color in [[255u8, 0, 0, 255], [0, 255, 0, 255]] {
+            let mut rgba = Vec::with_capacity(32 * 32 * 4);
+            for _ in 0..(32 * 32) {
+                rgba.extend_from_slice(&color);
+            }
+            let mut frame = gif::Frame::from_rgba_speed(32, 32, &mut rgba, 10);
+            frame.delay = 10;
+            enc.write_frame(&frame).expect("write gif frame");
+        }
+    }
+    out
+}
+
+fn setup_with_bytes(bytes: Vec<u8>) -> Harness {
+    let fetcher = Arc::new(FakeImageFetcher {
+        png: bytes,
+        calls: Mutex::new(Vec::new()),
+    });
+    let media_svc = Arc::new(MediaService::new(fetcher.clone(), 0x5865F2));
+    let db = open_memory_db();
+    let fun_repo = Arc::new(FunRepo::new(db));
+    let interactive_svc = Arc::new(
+        InteractiveService::new(fun_repo, Arc::new(FakeGifProvider), 0x5865F2)
+            .with_image_fetcher(fetcher.clone()),
+    );
+    let router = Arc::new(Router::new());
+    register_media(&router, media_svc);
+    register_interactive(&router, interactive_svc);
+    let client = Arc::new(FakeClient::new(BOT_ID));
+    Harness {
+        router,
+        client,
+        fetcher,
+    }
+}
+
+#[tokio::test]
+async fn animated_gif_avatars_return_gif_attachments_and_embed_urls() {
+    let h = setup_with_bytes(synthetic_animated_gif());
+    let mut resolved_users = HashMap::new();
+    resolved_users.insert(BOB_ID.to_string(), make_resolved(BOB_ID, "Bob"));
+    resolved_users.insert(ALICE_ID.to_string(), make_resolved(ALICE_ID, "Alice"));
+
+    let cases: Vec<(&str, &str, ApplicationCommandData)> = vec![
+        (
+            "bonkify",
+            "bonk.gif",
+            ApplicationCommandData {
+                options: vec![CommandOption {
+                    name: "target".to_string(),
+                    value: CommandOptionValue::User(BOB_ID.to_string()),
+                }],
+                resolved_users: resolved_users.clone(),
+                ..Default::default()
+            },
+        ),
+        (
+            "invert",
+            "invert.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "blur",
+            "blur.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "pixelate",
+            "pixelate.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "wanted",
+            "wanted.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "jailpic",
+            "jail.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "quote",
+            "quote.gif",
+            ApplicationCommandData {
+                options: vec![CommandOption {
+                    name: "text".to_string(),
+                    value: CommandOptionValue::String("Animated!".to_string()),
+                }],
+                ..Default::default()
+            },
+        ),
+        (
+            "pet",
+            "pet.gif",
+            ApplicationCommandData::default(),
+        ),
+        (
+            "trigger",
+            "triggered.gif",
+            ApplicationCommandData::default(),
+        ),
+    ];
+
+    for (cmd, expected_file, data) in cases {
+        let start = h.client.complex_edits().len();
+        h.router
+            .handle_interaction(h.client.clone(), make_cmd_ix(GUILD_ID, ALICE_ID, cmd, data))
+            .await;
+        let edits = h.client.complex_edits();
+        assert_eq!(edits.len(), start + 1, "/{cmd} must edit deferred response");
+        let last = &edits.last().unwrap().data;
+        assert_eq!(last.files[0].0, expected_file, "/{cmd} should output {expected_file}");
+        assert_valid_gif(&last.files[0].1);
+        assert_eq!(
+            last.embeds[0].image.as_ref().map(|i| i.url.as_str()),
+            Some(format!("attachment://{expected_file}")).as_deref(),
+            "/{cmd} embed url must match {expected_file}"
+        );
+    }
+
+    // /interactive ship should also output ship.gif
+    let start = h.client.complex_edits().len();
+    h.router
+        .handle_interaction(
+            h.client.clone(),
+            make_cmd_ix(
+                GUILD_ID,
+                ALICE_ID,
+                "interactive",
+                ApplicationCommandData {
+                    options: vec![CommandOption {
+                        name: "ship".to_string(),
+                        value: CommandOptionValue::SubCommand(vec![CommandOption {
+                            name: "user".to_string(),
+                            value: CommandOptionValue::User(BOB_ID.to_string()),
+                        }]),
+                    }],
+                    resolved_users,
+                    ..Default::default()
+                },
+            ),
+        )
+        .await;
+    let edits = h.client.complex_edits();
+    assert_eq!(edits.len(), start + 1);
+    let ship_data = &edits.last().unwrap().data;
+    assert_eq!(ship_data.files[0].0, "ship.gif");
+    assert_valid_gif(&ship_data.files[0].1);
+    assert_eq!(
+        ship_data.embeds[0].image.as_ref().map(|i| i.url.as_str()),
+        Some("attachment://ship.gif")
+    );
+}
