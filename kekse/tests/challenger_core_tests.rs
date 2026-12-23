@@ -764,15 +764,15 @@ fn probe_formatter_utf8_boundaries_turkish_and_emoji_exact_limits() {
     };
 
     let embed = render_embed(&entry, &gs);
-    assert!(embed.title.len() <= MAX_EMBED_TITLE_CHARS);
-    assert!(embed.description.len() <= MAX_EMBED_DESCRIPTION_CHARS);
+    assert!(embed.title.chars().count() <= MAX_EMBED_TITLE_CHARS);
+    assert!(embed.description.chars().count() <= MAX_EMBED_DESCRIPTION_CHARS);
     assert!(embed.fields.len() <= MAX_EMBED_FIELDS);
     for f in &embed.fields {
-        assert!(f.name.len() <= MAX_EMBED_FIELD_NAME_CHARS);
-        assert!(f.value.len() <= MAX_EMBED_FIELD_VALUE_CHARS);
+        assert!(f.name.chars().count() <= MAX_EMBED_FIELD_NAME_CHARS);
+        assert!(f.value.chars().count() <= MAX_EMBED_FIELD_VALUE_CHARS);
     }
     if let Some(footer) = &embed.footer {
-        assert!(footer.text.len() <= MAX_EMBED_FOOTER_CHARS);
+        assert!(footer.text.chars().count() <= MAX_EMBED_FOOTER_CHARS);
     }
     assert!(
         embed_total_chars(&embed) <= MAX_EMBED_TOTAL_CHARS,

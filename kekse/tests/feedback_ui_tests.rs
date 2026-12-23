@@ -49,6 +49,12 @@ async fn setup_harness(server_channel: &str, bot_channel: &str) -> TestHarness {
         .unwrap();
 
     let client = Arc::new(FakeClient::new(BOT_ID));
+    client
+        .state
+        .lock()
+        .unwrap()
+        .channel_guilds
+        .insert(CH_SERVER_FB.to_string(), Ok(GUILD_ID.to_string()));
     let router = Arc::new(Router::new());
     let svc = register_with_config(
         &router,

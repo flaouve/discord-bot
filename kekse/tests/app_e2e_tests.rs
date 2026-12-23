@@ -206,6 +206,7 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "timeout",
         "warn",
         "warnings",
+        "clear",
         "setup",
         "embed",
         "rolemenu",
@@ -257,7 +258,7 @@ fn build_app_registers_expected_commands_and_no_mute() {
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 53);
+    assert_eq!(cmds.len(), 54);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);
