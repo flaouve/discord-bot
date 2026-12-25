@@ -14,6 +14,7 @@ use crate::bot::{
     has_permission, reply_ephemeral, truncate_runes, CommandDef, DiscordClient, Interaction,
     Permissions, Router, DEFAULT_EMBED_COLOR,
 };
+use crate::i18n::{pick, tr_loc, Locale};
 use crate::store::{FeedbackRepo, FeedbackTarget, GuildRepo, GuildSettings, NewFeedback};
 
 pub const FEEDBACK_UI_PREFIX: &str = "feedback_ui:";
@@ -107,6 +108,7 @@ impl FeedbackService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let in_guild = !interaction.guild_id.is_empty();
         let theme = if in_guild {
             self.guilds
@@ -117,12 +119,16 @@ impl FeedbackService {
             GuildSettings::default()
         };
 
-        let resp =
+        let mut resp =
             build_chooser_response(&self.bot_name, in_guild, &theme, self.default_embed_color);
+        if locale == Locale::Tr {
+            localize_chooser_response_tr(&mut resp, &self.bot_name, in_guild);
+        }
         let _ = client.interaction_respond(&interaction, resp).await;
     }
 
     pub async fn handle_component(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.message_component_data() else {
             return;
         };
@@ -136,30 +142,54 @@ impl FeedbackService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Server feedback requires a server. Run `/feedback` inside a server to send server feedback.",
+                        pick(
+                            locale,
+                            "Server feedback requires a server. Run `/feedback` inside a server to send server feedback.",
+                            "Sunucu geri bildirimi için bir sunucu gereklidir. Sunucu geri bildirimi göndermek için bir sunucunun içinde `/feedback` komutunu çalıştırın.",
+                        ),
                     )
                     .await;
                     return;
                 }
-                let resp = build_feedback_modal(FeedbackTarget::Server);
+                let mut resp = build_feedback_modal(FeedbackTarget::Server);
+                if locale == Locale::Tr {
+                    localize_feedback_modal_tr(&mut resp, FeedbackTarget::Server);
+                }
                 let _ = client.interaction_respond(&interaction, resp).await;
             }
             "choose:bot" => {
-                let resp = build_feedback_modal(FeedbackTarget::Bot);
+                let mut resp = build_feedback_modal(FeedbackTarget::Bot);
+                if locale == Locale::Tr {
+                    localize_feedback_modal_tr(&mut resp, FeedbackTarget::Bot);
+                }
                 let _ = client.interaction_respond(&interaction, resp).await;
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown feedback action.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown feedback action.",
+                        "Bilinmeyen geri bildirim işlemi.",
+                    ),
+                )
+                .await;
             }
         }
     }
 
     pub async fn handle_modal(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.modal_submit_data() else {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Invalid feedback submission.",
+                pick(
+                    locale,
+                    "Invalid feedback submission.",
+                    "Geçersiz geri bildirim gönderimi.",
+                ),
             )
             .await;
             return;
@@ -168,11 +198,29 @@ impl FeedbackService {
             .custom_id
             .strip_prefix(&format!("{FEEDBACK_MODAL_PREFIX}submit:"))
         else {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown feedback form.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Unknown feedback form.",
+                    "Bilinmeyen geri bildirim formu.",
+                ),
+            )
+            .await;
             return;
         };
         let Some(target) = FeedbackTarget::parse(target_key) else {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown feedback target.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Unknown feedback target.",
+                    "Bilinmeyen geri bildirim hedefi.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -180,7 +228,11 @@ impl FeedbackService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Server feedback requires a server.",
+                pick(
+                    locale,
+                    "Server feedback requires a server.",
+                    "Sunucu geri bildirimi için bir sunucu gereklidir.",
+                ),
             )
             .await;
             return;
@@ -191,7 +243,11 @@ impl FeedbackService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Feedback message cannot be empty.",
+                pick(
+                    locale,
+                    "Feedback message cannot be empty.",
+                    "Geri bildirim mesajı boş olamaz.",
+                ),
             )
             .await;
             return;
@@ -214,12 +270,13 @@ impl FeedbackService {
         if !user_id.is_empty() {
             if let Err(wait) = self.check_and_record_rate_limit(&user_id, Instant::now()) {
                 let secs = wait.as_secs().max(1);
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Please wait {secs}s before submitting more feedback."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Please wait {secs}s before submitting more feedback."),
+                    Locale::Tr => {
+                        format!("Yeni geri bildirim göndermeden önce lütfen {secs} sn bekleyin.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         }
@@ -242,7 +299,11 @@ impl FeedbackService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Failed to save feedback. Please try again later.",
+                    pick(
+                        locale,
+                        "Failed to save feedback. Please try again later.",
+                        "Geri bildirim kaydedilemedi. Lütfen daha sonra tekrar deneyin.",
+                    ),
                 )
                 .await;
                 return;
@@ -264,28 +325,32 @@ impl FeedbackService {
         match target {
             FeedbackTarget::Server => {
                 if guild_lookup_failed {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!(
+                    let msg = match locale {
+                        Locale::En => format!(
                             "Thank you for your feedback! Feedback #{} has been saved, but server settings could not be loaded for channel delivery.",
                             record.id
                         ),
-                    )
-                    .await;
+                        Locale::Tr => format!(
+                            "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi, ancak kanal iletimi için sunucu ayarları yüklenemedi.",
+                            record.id
+                        ),
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
                 let channel_id = guild_theme.feedback_channel_id.trim();
                 if channel_id.is_empty() {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!(
+                    let msg = match locale {
+                        Locale::En => format!(
                             "Thank you for your feedback! Feedback #{} has been saved. No feedback channel is configured yet.",
                             record.id
                         ),
-                    )
-                    .await;
+                        Locale::Tr => format!(
+                            "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi. Henüz bir geri bildirim kanalı ayarlanmadı.",
+                            record.id
+                        ),
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
 
@@ -297,15 +362,17 @@ impl FeedbackService {
                 );
                 match client.channel_message_send_embed(channel_id, embed).await {
                     Ok(()) => {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
+                        let msg = match locale {
+                            Locale::En => format!(
                                 "Thank you for your feedback! Feedback #{} has been sent to <#{channel_id}>.",
                                 record.id
                             ),
-                        )
-                        .await;
+                            Locale::Tr => format!(
+                                "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim <#{channel_id}> kanalına gönderildi.",
+                                record.id
+                            ),
+                        };
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                     Err(err) => {
                         warn!(
@@ -315,15 +382,17 @@ impl FeedbackService {
                             error = %err,
                             "failed to deliver server feedback embed"
                         );
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
+                        let msg = match locale {
+                            Locale::En => format!(
                                 "Thank you for your feedback! Feedback #{} has been saved, but delivery to <#{channel_id}> failed.",
                                 record.id
                             ),
-                        )
-                        .await;
+                            Locale::Tr => format!(
+                                "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi, ancak <#{channel_id}> kanalına iletilemedi.",
+                                record.id
+                            ),
+                        };
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                 }
             }
@@ -393,15 +462,27 @@ impl FeedbackService {
                 }
 
                 let reply = if delivered {
-                    format!(
-                        "Thank you for your feedback! Feedback #{} has been sent to the {} team.",
-                        record.id, self.bot_name
-                    )
+                    match locale {
+                        Locale::En => format!(
+                            "Thank you for your feedback! Feedback #{} has been sent to the {} team.",
+                            record.id, self.bot_name
+                        ),
+                        Locale::Tr => format!(
+                            "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim {} ekibine gönderildi.",
+                            record.id, self.bot_name
+                        ),
+                    }
                 } else {
-                    format!(
-                        "Thank you for your feedback! Feedback #{} has been saved.",
-                        record.id
-                    )
+                    match locale {
+                        Locale::En => format!(
+                            "Thank you for your feedback! Feedback #{} has been saved.",
+                            record.id
+                        ),
+                        Locale::Tr => format!(
+                            "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi.",
+                            record.id
+                        ),
+                    }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &reply).await;
             }
@@ -413,11 +494,16 @@ impl FeedbackService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage feedback.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage feedback.",
+                    "Geri bildirimleri yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                ),
             )
             .await;
             return;
@@ -588,6 +674,7 @@ pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<Feedb
         CommandDef {
             name: "feedback".to_string(),
             description: "Send feedback for this server or the bot".to_string(),
+            description_localizations: tr_loc("Bu sunucu veya bot hakkında geri bildirim gönder"),
             ..Default::default()
         },
         0,
@@ -631,4 +718,81 @@ pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<Feedb
     );
 
     svc
+}
+
+fn localize_chooser_response_tr(
+    resp: &mut crate::bot::InteractionResponse,
+    bot_name: &str,
+    in_guild: bool,
+) {
+    let Some(data) = resp.data.as_mut() else {
+        return;
+    };
+    if let Some(embed) = data.embeds.first_mut() {
+        embed.title = "Geri Bildirim Gönder".to_string();
+        let mut description = if in_guild {
+            format!(
+                "Geri bildiriminizin bu **sunucu** için mi yoksa **{bot_name}** (bot) için mi olduğunu seçin."
+            )
+        } else {
+            format!(
+                "Doğrudan mesajlar yalnızca bot geri bildirimini destekler. **{bot_name}** hakkında geri bildirim göndermek için aşağıdaki **Bot Geri Bildirimi** düğmesine tıklayın."
+            )
+        };
+        if !in_guild {
+            description
+                .push_str("\n\nSunucu geri bildirimi yalnızca bir sunucu içinde kullanılabilir.");
+        }
+        embed.description = description;
+    }
+    for row in &mut data.components {
+        for comp in &mut row.components {
+            if let crate::bot::Component::Button {
+                custom_id, label, ..
+            } = comp
+            {
+                if custom_id.ends_with("choose:server") {
+                    *label = "Sunucu Geri Bildirimi".to_string();
+                } else if custom_id.ends_with("choose:bot") {
+                    *label = "Bot Geri Bildirimi".to_string();
+                }
+            }
+        }
+    }
+}
+
+fn localize_feedback_modal_tr(resp: &mut crate::bot::InteractionResponse, target: FeedbackTarget) {
+    let Some(data) = resp.data.as_mut() else {
+        return;
+    };
+    let (title, message_placeholder) = match target {
+        FeedbackTarget::Server => (
+            "Sunucu Geri Bildirimi",
+            "Bu sunucu için önerinizi, sorununuzu veya yorumunuzu paylaşın...",
+        ),
+        FeedbackTarget::Bot => (
+            "Bot Geri Bildirimi",
+            "Bot hakkında bir hata raporu, özellik fikri veya yorum paylaşın...",
+        ),
+    };
+    data.title = title.to_string();
+    for row in &mut data.components {
+        for comp in &mut row.components {
+            if let crate::bot::Component::TextInput {
+                custom_id,
+                label,
+                placeholder,
+                ..
+            } = comp
+            {
+                if custom_id == "subject" {
+                    *label = "Konu (isteğe bağlı)".to_string();
+                    *placeholder = "Kısa özet".to_string();
+                } else if custom_id == "message" {
+                    *label = "Geri Bildirim".to_string();
+                    *placeholder = message_placeholder.to_string();
+                }
+            }
+        }
+    }
 }

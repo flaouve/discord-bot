@@ -12,8 +12,8 @@ use kekse_bot::bot::{
     EPHEMERAL_FLAG,
 };
 use kekse_bot::i18n::{self, tr_loc, Locale};
-use kekse_bot::store::{GuildRepo, RuleRepo};
-use kekse_bot::{onboarding, rules, setup};
+use kekse_bot::store::{FeedbackRepo, GuildRepo, RuleRepo, WarningRepo};
+use kekse_bot::{feedback, moderation, onboarding, rules, setup};
 use serde_json::json;
 
 #[test]
@@ -550,4 +550,259 @@ fn command_defs_include_tr_description_localizations() {
             def.description_localizations
         );
     }
+}
+
+#[tokio::test]
+async fn moderation_warnings_empty_and_clear_errors_are_localized() {
+    let db = open_memory_db();
+    let guilds = Arc::new(GuildRepo::new(db.clone()));
+    let warnings = Arc::new(WarningRepo::new(db.clone()));
+    let rule_repo = Arc::new(RuleRepo::new(db));
+    let router = Router::new();
+    moderation::register(&router, guilds, warnings, rule_repo);
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    let make_warnings = |locale: &str| Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member {
+            guild_id: "g-1".to_string(),
+            permissions: Permissions::MODERATE_MEMBERS | Permissions::MANAGE_MESSAGES,
+            user: Some(User {
+                id: "mod-1".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "warnings".to_string(),
+            options: vec![CommandOption {
+                name: "user".to_string(),
+                value: CommandOptionValue::User("u-target".to_string()),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router
+        .handle_interaction(client.clone(), make_warnings("tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let msg_tr = &st.edits.last().expect("expected edited response").content;
+        assert!(
+            msg_tr.contains("uyarı bulunamadı") && msg_tr.contains("<@u-target>"),
+            "expected Turkish empty warnings response, got: {msg_tr}"
+        );
+    }
+
+    router
+        .handle_interaction(client.clone(), make_warnings("en-US"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let msg_en = &st.edits.last().expect("expected edited response").content;
+        assert_eq!(msg_en, "No warnings found for <@u-target>.");
+    }
+
+    let make_clear = |locale: &str, count: i64| Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member {
+            guild_id: "g-1".to_string(),
+            permissions: Permissions::MANAGE_MESSAGES,
+            user: Some(User {
+                id: "mod-1".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "clear".to_string(),
+            options: vec![CommandOption {
+                name: "number".to_string(),
+                value: CommandOptionValue::Integer(count),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router
+        .handle_interaction(client.clone(), make_clear("tr", 0))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let embed = &st
+            .complex_edits
+            .last()
+            .expect("expected complex edit response")
+            .data
+            .embeds[0];
+        assert_eq!(embed.title, "Temizleme Başarısız");
+        assert!(
+            embed.description.contains("1 ile 100"),
+            "expected Turkish clear count error, got: {}",
+            embed.description
+        );
+    }
+
+    router
+        .handle_interaction(client.clone(), make_clear("en-US", 0))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let embed = &st
+            .complex_edits
+            .last()
+            .expect("expected complex edit response")
+            .data
+            .embeds[0];
+        assert_eq!(embed.title, "Clear Failed");
+        assert!(
+            embed.description.contains("between 1 and 100"),
+            "expected English clear count error, got: {}",
+            embed.description
+        );
+    }
+}
+
+#[test]
+fn moderation_and_feedback_command_defs_include_tr_description_localizations() {
+    let db = open_memory_db();
+    let guilds = Arc::new(GuildRepo::new(db.clone()));
+    let warnings = Arc::new(WarningRepo::new(db.clone()));
+    let rule_repo = Arc::new(RuleRepo::new(db.clone()));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db));
+    let router = Router::new();
+    moderation::register(&router, guilds.clone(), warnings, rule_repo);
+    feedback::register(&router, feedback_repo, guilds, "Kekse");
+
+    let cmds = router.commands();
+    for name in [
+        "ban",
+        "unban",
+        "kick",
+        "timeout",
+        "untimeout",
+        "warn",
+        "warnings",
+        "clear",
+        "feedback",
+    ] {
+        let def = cmds
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("missing command {name}"));
+        let tr = def
+            .description_localizations
+            .iter()
+            .find(|(k, _)| k == "tr")
+            .map(|(_, v)| v.as_str());
+        assert!(
+            tr.is_some_and(|v| !v.trim().is_empty()),
+            "expected non-empty tr description_localizations for /{name}, got: {:?}",
+            def.description_localizations
+        );
+    }
+}
+
+#[tokio::test]
+async fn feedback_command_modal_and_validation_are_localized() {
+    let db = open_memory_db();
+    let guilds = Arc::new(GuildRepo::new(db.clone()));
+    let feedback_repo = Arc::new(FeedbackRepo::new(db));
+    let router = Router::new();
+    feedback::register(&router, feedback_repo, guilds, "Kekse");
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    // /feedback chooser
+    router
+        .handle_interaction(client.clone(), cmd_interaction("feedback", "g-1", 0, "tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        assert_eq!(data.embeds[0].title, "Geri Bildirim Gönder");
+        assert!(
+            data.embeds[0].description.contains("sunucu"),
+            "expected Turkish chooser description, got: {}",
+            data.embeds[0].description
+        );
+    }
+
+    router
+        .handle_interaction(
+            client.clone(),
+            cmd_interaction("feedback", "g-1", 0, "en-US"),
+        )
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        assert_eq!(data.embeds[0].title, "Send Feedback");
+    }
+
+    // feedback_ui:choose:server modal
+    let make_choose = |locale: &str| Interaction {
+        kind: InteractionType::MessageComponent,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member::default()),
+        data: InteractionData::MessageComponent(MessageComponentData {
+            custom_id: format!("{}choose:server", feedback::FEEDBACK_UI_PREFIX),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router
+        .handle_interaction(client.clone(), make_choose("tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        assert_eq!(data.title, "Sunucu Geri Bildirimi");
+    }
+
+    router
+        .handle_interaction(client.clone(), make_choose("en-US"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        assert_eq!(data.title, "Server Feedback");
+    }
+
+    // feedback_modal:submit:bot empty message validation
+    let make_modal = |locale: &str| Interaction {
+        kind: InteractionType::ModalSubmit,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member::default()),
+        data: InteractionData::ModalSubmit(ModalSubmitData {
+            custom_id: format!("{}submit:bot", feedback::FEEDBACK_MODAL_PREFIX),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router
+        .handle_interaction(client.clone(), make_modal("tr"))
+        .await;
+    let (msg_tr, _) = last_response_content(&client);
+    assert_eq!(msg_tr, "Geri bildirim mesajı boş olamaz.");
+
+    router
+        .handle_interaction(client.clone(), make_modal("en-US"))
+        .await;
+    let (msg_en, _) = last_response_content(&client);
+    assert_eq!(msg_en, "Feedback message cannot be empty.");
 }
