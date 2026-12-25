@@ -11,6 +11,7 @@ use crate::bot::types::{
     Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
     Permissions, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{GuildRepo, GuildSettings, Rule, RuleRepo, StoreError};
 
 pub const RULES_UI_PREFIX: &str = "rules_ui:";
@@ -82,6 +83,7 @@ impl RulesService {
         interaction: &Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let is_public = bool_option(opts, "public");
         let flags = if is_public { 0 } else { EPHEMERAL_FLAG };
 
@@ -89,13 +91,22 @@ impl RulesService {
 
         if let Some(num) = int_option(opts, "number") {
             if num < 1 {
-                reply_ephemeral(client, interaction, "Rule number must be at least 1.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Rule number must be at least 1.",
+                        "Kural numarası en az 1 olmalıdır.",
+                    ),
+                )
+                .await;
                 return;
             }
             match self.rules.get(&interaction.guild_id, num).await {
                 Ok(rule) => {
                     let mut embed = Embed {
-                        title: format!("Rule #{}", rule.number),
+                        title: format!("{} #{}", pick(locale, "Rule", "Kural"), rule.number),
                         description: rule.text,
                         ..Default::default()
                     };
@@ -110,11 +121,19 @@ impl RulesService {
                         .await;
                 }
                 Err(StoreError::RuleNotFound) => {
-                    reply_ephemeral(client, interaction, &format!("Rule #{num} does not exist."))
-                        .await;
+                    let msg = match locale {
+                        Locale::En => format!("Rule #{num} does not exist."),
+                        Locale::Tr => format!("#{num} numaralı kural bulunamadı."),
+                    };
+                    reply_ephemeral(client, interaction, &msg).await;
                 }
                 Err(_) => {
-                    reply_ephemeral(client, interaction, "Failed to load rule.").await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        pick(locale, "Failed to load rule.", "Kural yüklenemedi."),
+                    )
+                    .await;
                 }
             }
             return;
@@ -123,17 +142,31 @@ impl RulesService {
         let list = match self.rules.list(&interaction.guild_id).await {
             Ok(list) => list,
             Err(_) => {
-                reply_ephemeral(client, interaction, "Failed to load server rules.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load server rules.",
+                        "Sunucu kuralları yüklenemedi.",
+                    ),
+                )
+                .await;
                 return;
             }
         };
 
-        let title = rules_title(&theme);
+        let title = rules_title_localized(&theme, locale);
 
         if list.is_empty() {
             let mut embed = Embed {
                 title,
-                description: "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.".to_string(),
+                description: pick(
+                    locale,
+                    "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.",
+                    "Henüz sunucu kuralı ayarlanmadı.\nİlk sunucu kuralınızı oluşturmak için `/rules-manage` kullanın.",
+                )
+                .to_string(),
                 ..Default::default()
             };
             apply_guild_theme(
@@ -164,7 +197,7 @@ impl RulesService {
             &theme.embed_footer,
             self.default_embed_color,
         );
-        apply_rule_count_footer(&mut embed, list.len());
+        apply_rule_count_footer_localized(&mut embed, list.len(), locale);
         enforce_rules_embed_bounds(&mut embed);
 
         reply_embed_with_components(client, interaction, embed, Vec::new(), flags).await;
@@ -458,7 +491,7 @@ impl RulesService {
                 &theme.embed_footer,
                 self.default_embed_color,
             );
-            apply_rule_count_footer(&mut e, list.len());
+            apply_rule_count_footer_localized(&mut e, list.len(), Locale::En);
             enforce_rules_embed_bounds(&mut e);
             e
         };
@@ -475,24 +508,37 @@ impl RulesService {
 }
 
 fn rules_title(theme: &GuildSettings) -> String {
+    rules_title_localized(theme, Locale::En)
+}
+
+fn rules_title_localized(theme: &GuildSettings, locale: Locale) -> String {
     let trimmed = theme.rules_title.trim();
     if trimmed.is_empty() {
-        "Server Rules".to_string()
+        pick(locale, "Server Rules", "Sunucu Kuralları").to_string()
     } else {
         trimmed.to_string()
     }
 }
 
 fn rule_count_label(n: usize) -> String {
-    if n == 1 {
-        "1 rule".to_string()
-    } else {
-        format!("{n} rules")
+    rule_count_label_localized(n, Locale::En)
+}
+
+fn rule_count_label_localized(n: usize, locale: Locale) -> String {
+    match locale {
+        Locale::En => {
+            if n == 1 {
+                "1 rule".to_string()
+            } else {
+                format!("{n} rules")
+            }
+        }
+        Locale::Tr => format!("{n} kural"),
     }
 }
 
-fn apply_rule_count_footer(embed: &mut Embed, count: usize) {
-    let count_label = rule_count_label(count);
+fn apply_rule_count_footer_localized(embed: &mut Embed, count: usize, locale: Locale) {
+    let count_label = rule_count_label_localized(count, locale);
     if let Some(footer) = embed.footer.as_mut() {
         if !footer.text.trim().is_empty() {
             footer.text = truncate_runes(&format!("{count_label} • {}", footer.text), 2048);

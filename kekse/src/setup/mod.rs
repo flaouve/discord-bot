@@ -13,6 +13,7 @@ use crate::bot::router::Router;
 use crate::bot::types::{
     ChannelType, CommandChoice, CommandDef, CommandOptionDef, CommandOptionType, Permissions,
 };
+use crate::i18n::tr_loc;
 use crate::store::{GuildRepo, LogRepo};
 
 use self::log_panel::SETTINGS_LOG_PREFIX;
@@ -291,6 +292,10 @@ pub fn register_with_config(
                     "Show available {} commands and how to use them",
                     svc.bot_name()
                 ),
+                description_localizations: tr_loc(&format!(
+                    "Kullanılabilir {} komutlarını ve nasıl kullanıldıklarını göster",
+                    svc.bot_name()
+                )),
                 ..Default::default()
             },
             0,

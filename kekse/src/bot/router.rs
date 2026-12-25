@@ -13,6 +13,7 @@ use super::types::{
     InteractionResponseData, InteractionResponseType, InteractionType, Member, Permissions,
     RoleDeleteEvent, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -406,6 +407,7 @@ impl Router {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         match interaction.kind {
             InteractionType::ApplicationCommand => {
                 let InteractionData::ApplicationCommand(ref data) = interaction.data else {
@@ -415,7 +417,12 @@ impl Router {
                 let entry = { self.read_state().commands.get(&cmd_name).cloned() };
                 let Some(entry) = entry else {
                     warn!(command = %cmd_name, "unknown application command");
-                    reply_ephemeral(client.as_ref(), &interaction, "Unknown command.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "Unknown command.", "Bilinmeyen komut."),
+                    )
+                    .await;
                     return;
                 };
 
@@ -425,7 +432,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This command can only be used inside a server.",
+                        pick(
+                            locale,
+                            "This command can only be used inside a server.",
+                            "Bu komut yalnızca bir sunucu içinde kullanılabilir.",
+                        ),
                     )
                     .await;
                     return;
@@ -438,7 +449,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You do not have permission to use this command.",
+                        pick(
+                            locale,
+                            "You do not have permission to use this command.",
+                            "Bu komutu kullanma izniniz yok.",
+                        ),
                     )
                     .await;
                     return;
@@ -476,7 +491,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This interaction can only be used inside a server.",
+                        pick(
+                            locale,
+                            "This interaction can only be used inside a server.",
+                            "Bu etkileşim yalnızca bir sunucu içinde kullanılabilir.",
+                        ),
                     )
                     .await;
                     return;
@@ -489,7 +508,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You do not have permission to use this control.",
+                        pick(
+                            locale,
+                            "You do not have permission to use this control.",
+                            "Bu kontrolü kullanma izniniz yok.",
+                        ),
                     )
                     .await;
                     return;
@@ -546,7 +569,12 @@ impl Router {
                 };
                 let Some(matched) = matched else {
                     warn!(custom_id = %custom_id, "unhandled modal interaction");
-                    reply_ephemeral(client.as_ref(), &interaction, "Unknown modal.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "Unknown modal.", "Bilinmeyen pencere."),
+                    )
+                    .await;
                     return;
                 };
 
@@ -556,7 +584,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This form can only be submitted inside a server.",
+                        pick(
+                            locale,
+                            "This form can only be submitted inside a server.",
+                            "Bu form yalnızca bir sunucu içinde gönderilebilir.",
+                        ),
                     )
                     .await;
                     return;
@@ -569,7 +601,11 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You do not have permission to submit this form.",
+                        pick(
+                            locale,
+                            "You do not have permission to submit this form.",
+                            "Bu formu gönderme izniniz yok.",
+                        ),
                     )
                     .await;
                     return;

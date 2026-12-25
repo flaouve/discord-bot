@@ -1,9 +1,19 @@
+mod common;
+
+use std::sync::Arc;
+
+use common::{open_memory_db, FakeClient};
+use kekse_bot::bot::router::Router;
 use kekse_bot::bot::serenity_adapter::{from_serenity_interaction, to_serenity_command};
 use kekse_bot::bot::{
-    CommandChoice, CommandDef, CommandKind, CommandOptionDef, CommandOptionType, Interaction,
-    InteractionType,
+    ApplicationCommandData, CommandChoice, CommandDef, CommandKind, CommandOption,
+    CommandOptionDef, CommandOptionType, CommandOptionValue, Interaction, InteractionData,
+    InteractionType, Member, MessageComponentData, ModalSubmitData, Permissions, User,
+    EPHEMERAL_FLAG,
 };
 use kekse_bot::i18n::{self, tr_loc, Locale};
+use kekse_bot::store::{GuildRepo, RuleRepo};
+use kekse_bot::{onboarding, rules, setup};
 use serde_json::json;
 
 #[test]
@@ -116,7 +126,10 @@ fn to_serenity_command_serializes_localizations_and_preserves_defaults() {
     let sev = &sub["options"][0];
     assert_eq!(sev["name"], "severity");
     assert_eq!(sev["description"], "Severity level");
-    assert_eq!(sev["description_localizations"]["tr"], "Önem düzeyi şğıİöüç");
+    assert_eq!(
+        sev["description_localizations"]["tr"],
+        "Önem düzeyi şğıİöüç"
+    );
 
     let low = &sev["choices"][0];
     assert_eq!(low["name"], "Low");
@@ -235,4 +248,306 @@ fn from_serenity_interaction_preserves_locale_for_command_component_and_modal() 
     assert_eq!(modal.kind, InteractionType::ModalSubmit);
     assert_eq!(modal.locale, "en-US");
     assert_eq!(Locale::from_interaction(&modal), Locale::En);
+}
+
+fn cmd_interaction(name: &str, guild_id: &str, perms: u64, locale: &str) -> Interaction {
+    Interaction {
+        id: "int-cmd".to_string(),
+        kind: InteractionType::ApplicationCommand,
+        guild_id: guild_id.to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: if guild_id.is_empty() {
+            None
+        } else {
+            Some(Member {
+                guild_id: guild_id.to_string(),
+                permissions: perms,
+                user: Some(User {
+                    id: "u-1".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        },
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: name.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn last_response_content(client: &FakeClient) -> (String, u64) {
+    let st = client.state.lock().unwrap();
+    let resp = st.responses.last().expect("expected interaction response");
+    let data = resp.resp.data.as_ref().expect("expected response data");
+    (data.content.clone(), data.flags)
+}
+
+#[tokio::test]
+async fn router_guards_are_localized_for_tr_and_en() {
+    let router = Router::new();
+    router.register_command(
+        CommandDef {
+            name: "ban".to_string(),
+            description: "Ban".to_string(),
+            ..Default::default()
+        },
+        Permissions::BAN_MEMBERS,
+        |_c, _i| Box::pin(async {}),
+    );
+    router.register_component_with_perm("perm:", Permissions::MANAGE_GUILD, true, |_c, _i| {
+        Box::pin(async {})
+    });
+
+    // 1. Unknown command
+    let client = Arc::new(FakeClient::new("bot-1"));
+    router
+        .handle_interaction(client.clone(), cmd_interaction("nope", "g-1", 0, "tr"))
+        .await;
+    let (msg, flags) = last_response_content(&client);
+    assert_eq!(flags, EPHEMERAL_FLAG);
+    assert_eq!(msg, "Bilinmeyen komut.");
+
+    router
+        .handle_interaction(client.clone(), cmd_interaction("nope", "g-1", 0, ""))
+        .await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(msg, "Unknown command.");
+
+    // 2. Guild-only command
+    router
+        .handle_interaction(client.clone(), cmd_interaction("ban", "", 0, "tr-TR"))
+        .await;
+    let (msg, flags) = last_response_content(&client);
+    assert_eq!(flags, EPHEMERAL_FLAG);
+    assert_eq!(msg, "Bu komut yalnızca bir sunucu içinde kullanılabilir.");
+
+    router
+        .handle_interaction(client.clone(), cmd_interaction("ban", "", 0, "en-US"))
+        .await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(msg, "This command can only be used inside a server.");
+
+    // 3. Permission denied (command)
+    router
+        .handle_interaction(client.clone(), cmd_interaction("ban", "g-1", 0, "tr"))
+        .await;
+    let (msg, flags) = last_response_content(&client);
+    assert_eq!(flags, EPHEMERAL_FLAG);
+    assert_eq!(msg, "Bu komutu kullanma izniniz yok.");
+
+    router
+        .handle_interaction(client.clone(), cmd_interaction("ban", "g-1", 0, "en-US"))
+        .await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(msg, "You do not have permission to use this command.");
+
+    // 4. Component guild-only & permission denied
+    let comp_dm_tr = Interaction {
+        kind: InteractionType::MessageComponent,
+        locale: "tr".to_string(),
+        data: InteractionData::MessageComponent(MessageComponentData {
+            custom_id: "perm:1".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    router.handle_interaction(client.clone(), comp_dm_tr).await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(
+        msg,
+        "Bu etkileşim yalnızca bir sunucu içinde kullanılabilir."
+    );
+
+    let comp_noperm_tr = Interaction {
+        kind: InteractionType::MessageComponent,
+        guild_id: "g-1".to_string(),
+        locale: "tr".to_string(),
+        member: Some(Member::default()),
+        data: InteractionData::MessageComponent(MessageComponentData {
+            custom_id: "perm:1".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    router
+        .handle_interaction(client.clone(), comp_noperm_tr)
+        .await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(msg, "Bu kontrolü kullanma izniniz yok.");
+
+    // 5. Unknown modal
+    let modal_tr = Interaction {
+        kind: InteractionType::ModalSubmit,
+        guild_id: "g-1".to_string(),
+        locale: "tr".to_string(),
+        member: Some(Member::default()),
+        data: InteractionData::ModalSubmit(ModalSubmitData {
+            custom_id: "missing:modal".to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    router.handle_interaction(client.clone(), modal_tr).await;
+    let (msg, _) = last_response_content(&client);
+    assert_eq!(msg, "Bilinmeyen pencere.");
+}
+
+#[tokio::test]
+async fn help_command_responds_in_caller_locale() {
+    let db = open_memory_db();
+    let guilds = Arc::new(GuildRepo::new(db));
+    let router = Router::new();
+    setup::register(&router, guilds, "Kekse");
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    // Turkish
+    router
+        .handle_interaction(client.clone(), cmd_interaction("help", "g-1", 0, "tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let resp = st.responses.last().unwrap();
+        let embed = &resp.resp.data.as_ref().unwrap().embeds[0];
+        assert!(
+            embed.title.contains("Yardım"),
+            "expected Turkish title, got: {}",
+            embed.title
+        );
+        assert!(
+            embed.description.contains("kullanılabilir komutların"),
+            "expected Turkish description, got: {}",
+            embed.description
+        );
+        let field_names: Vec<&str> = embed.fields.iter().map(|f| f.name.as_str()).collect();
+        assert!(field_names.contains(&"Moderasyon"), "{field_names:?}");
+        assert!(field_names.contains(&"Kurallar"), "{field_names:?}");
+        assert!(
+            field_names.contains(&"Ayarlar ve Kurulum"),
+            "{field_names:?}"
+        );
+    }
+
+    // English fallback
+    for locale in ["", "en-US"] {
+        router
+            .handle_interaction(client.clone(), cmd_interaction("help", "g-1", 0, locale))
+            .await;
+        let st = client.state.lock().unwrap();
+        let resp = st.responses.last().unwrap();
+        let embed = &resp.resp.data.as_ref().unwrap().embeds[0];
+        assert!(
+            embed.title.contains("Help"),
+            "expected English title for {locale:?}, got: {}",
+            embed.title
+        );
+        let field_names: Vec<&str> = embed.fields.iter().map(|f| f.name.as_str()).collect();
+        assert!(field_names.contains(&"Moderation"), "{field_names:?}");
+        assert!(field_names.contains(&"Rules"), "{field_names:?}");
+    }
+}
+
+#[tokio::test]
+async fn rules_view_empty_responds_in_caller_locale() {
+    let db = open_memory_db();
+    let rule_repo = Arc::new(RuleRepo::new(db.clone()));
+    let guilds = Arc::new(GuildRepo::new(db));
+    let router = Router::new();
+    rules::register(&router, rule_repo, guilds);
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    let make_rules_view = |locale: &str| Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "g-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member::default()),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "rules".to_string(),
+            options: vec![CommandOption {
+                name: "view".to_string(),
+                value: CommandOptionValue::SubCommand(vec![]),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    router
+        .handle_interaction(client.clone(), make_rules_view("tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let embed = &st
+            .responses
+            .last()
+            .unwrap()
+            .resp
+            .data
+            .as_ref()
+            .unwrap()
+            .embeds[0];
+        assert_eq!(embed.title, "Sunucu Kuralları");
+        assert!(
+            embed
+                .description
+                .contains("Henüz sunucu kuralı ayarlanmadı"),
+            "unexpected TR description: {}",
+            embed.description
+        );
+    }
+
+    router
+        .handle_interaction(client.clone(), make_rules_view("en-US"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let embed = &st
+            .responses
+            .last()
+            .unwrap()
+            .resp
+            .data
+            .as_ref()
+            .unwrap()
+            .embeds[0];
+        assert_eq!(embed.title, "Server Rules");
+        assert!(
+            embed
+                .description
+                .contains("No server rules have been configured yet"),
+            "unexpected EN description: {}",
+            embed.description
+        );
+    }
+}
+
+#[test]
+fn command_defs_include_tr_description_localizations() {
+    let db = open_memory_db();
+    let rule_repo = Arc::new(RuleRepo::new(db.clone()));
+    let guilds = Arc::new(GuildRepo::new(db));
+    let router = Router::new();
+    setup::register(&router, guilds.clone(), "Kekse");
+    rules::register(&router, rule_repo, guilds.clone());
+    onboarding::register(&router, guilds);
+
+    let cmds = router.commands();
+    for name in ["help", "rules", "rules-manage", "rolemenu"] {
+        let def = cmds
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("missing command {name}"));
+        let tr = def
+            .description_localizations
+            .iter()
+            .find(|(k, _)| k == "tr")
+            .map(|(_, v)| v.as_str());
+        assert!(
+            tr.is_some_and(|v| !v.trim().is_empty()),
+            "expected non-empty tr description_localizations for /{name}, got: {:?}",
+            def.description_localizations
+        );
+    }
 }
