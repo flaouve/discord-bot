@@ -85,6 +85,7 @@ pub enum CommandKind {
 pub struct CommandChoice {
     pub name: String,
     pub value: String,
+    pub name_localizations: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,6 +93,7 @@ pub struct CommandOptionDef {
     pub kind: CommandOptionType,
     pub name: String,
     pub description: String,
+    pub description_localizations: Vec<(String, String)>,
     pub required: bool,
     pub choices: Vec<CommandChoice>,
     pub options: Vec<CommandOptionDef>,
@@ -105,6 +107,7 @@ pub struct CommandOptionDef {
 pub struct CommandDef {
     pub name: String,
     pub description: String,
+    pub description_localizations: Vec<(String, String)>,
     pub kind: CommandKind,
     pub default_member_permissions: Option<u64>,
     pub dm_permission: Option<bool>,
@@ -461,6 +464,7 @@ pub struct Interaction {
     pub kind: InteractionType,
     pub guild_id: String,
     pub channel_id: String,
+    pub locale: String,
     pub member: Option<Member>,
     pub user: Option<User>,
     pub message: Option<Message>,

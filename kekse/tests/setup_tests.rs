@@ -83,6 +83,7 @@ fn cmd_interaction_with_perm(perm: u64, name: &str, opts: Vec<CommandOption>) ->
             options: opts,
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 
@@ -109,6 +110,7 @@ fn component_interaction(perm: u64, custom_id: &str, values: &[&str]) -> Interac
             component_type: 0,
             values: values.iter().map(|s| (*s).to_string()).collect(),
         }),
+        ..Default::default()
     }
 }
 
@@ -143,6 +145,7 @@ fn modal_interaction(perm: u64, custom_id: &str, fields: &[(&str, &str)]) -> Int
             custom_id: custom_id.to_string(),
             components,
         }),
+        ..Default::default()
     }
 }
 
@@ -1359,6 +1362,7 @@ async fn setup_nil_interaction_data_and_option_guards() {
         user: None,
         message: None,
         data: InteractionData::None,
+        ..Default::default()
     };
 
     svc.setup(

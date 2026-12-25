@@ -848,6 +848,7 @@ pub fn register_social(router: &Router, svc: Arc<SocialService>) {
         .map(|r| CommandChoice {
             name: (*r).to_string(),
             value: (*r).to_string(),
+            ..Default::default()
         })
         .collect();
 

@@ -1580,6 +1580,7 @@ fn template_command_def() -> CommandDef {
         .map(|t| CommandChoice {
             name: t.name.to_string(),
             value: t.key.to_string(),
+            ..Default::default()
         })
         .collect();
 

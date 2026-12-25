@@ -337,10 +337,12 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                         CommandChoice {
                             name: "Heads".to_string(),
                             value: "heads".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Tails".to_string(),
                             value: "tails".to_string(),
+                            ..Default::default()
                         },
                     ],
                     ..Default::default()
@@ -593,14 +595,17 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                             CommandChoice {
                                 name: "Auto-detect".to_string(),
                                 value: "auto".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "English".to_string(),
                                 value: "en".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "Turkish".to_string(),
                                 value: "tr".to_string(),
+                                ..Default::default()
                             },
                         ],
                         ..Default::default()
@@ -685,22 +690,27 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                             CommandChoice {
                                 name: "Red (2x)".to_string(),
                                 value: "red".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "Black (2x)".to_string(),
                                 value: "black".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "Odd (2x)".to_string(),
                                 value: "odd".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "Even (2x)".to_string(),
                                 value: "even".to_string(),
+                                ..Default::default()
                             },
                             CommandChoice {
                                 name: "Green / 0 (14x)".to_string(),
                                 value: "green".to_string(),
+                                ..Default::default()
                             },
                         ],
                         ..Default::default()

@@ -46,6 +46,7 @@ fn new_command_interaction(name: &str, perms: u64) -> Interaction {
             options: Vec::new(),
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 
@@ -69,6 +70,7 @@ fn new_modal_submit_interaction(custom_id: &str) -> Interaction {
             custom_id: custom_id.to_string(),
             components: Vec::new(),
         }),
+        ..Default::default()
     }
 }
 
@@ -167,6 +169,7 @@ async fn router_dispatches_component_by_prefix() {
             custom_id: "role_toggle:123".to_string(),
             ..Default::default()
         }),
+        ..Default::default()
     };
 
     router.handle_interaction(client, interaction).await;
@@ -385,6 +388,7 @@ async fn router_dispatches_autocomplete() {
             options: Vec::new(),
             ..Default::default()
         }),
+        ..Default::default()
     };
 
     router

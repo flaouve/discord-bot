@@ -44,6 +44,7 @@ fn slash_cmd(
             options,
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 
@@ -76,6 +77,7 @@ fn component_click(
             component_type: if values.is_empty() { 2 } else { 3 },
             values,
         }),
+        ..Default::default()
     }
 }
 

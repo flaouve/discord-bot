@@ -51,6 +51,7 @@ fn new_slash_interaction(
             options,
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 
@@ -84,6 +85,7 @@ fn new_component_interaction(
             component_type: 3,
             values,
         }),
+        ..Default::default()
     }
 }
 

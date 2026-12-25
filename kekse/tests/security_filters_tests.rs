@@ -145,6 +145,7 @@ fn slash(invoker_id: &str, perms: u64, cmd_name: &str, options: Vec<CommandOptio
             options,
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 

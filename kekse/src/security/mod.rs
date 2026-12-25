@@ -1260,22 +1260,27 @@ fn filter_action_choices() -> Vec<CommandChoice> {
         CommandChoice {
             name: "Delete Only".to_string(),
             value: "delete_only".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "Delete + Warn".to_string(),
             value: "delete_warn".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "Delete + Timeout".to_string(),
             value: "delete_timeout".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "Delete + Quarantine".to_string(),
             value: "delete_quarantine".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "Delete + Escalation".to_string(),
             value: "escalation".to_string(),
+            ..Default::default()
         },
     ]
 }
@@ -1285,30 +1290,37 @@ fn bypass_scope_choices() -> Vec<CommandChoice> {
         CommandChoice {
             name: "all (Admin/Owner only)".to_string(),
             value: "all".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "file_filter".to_string(),
             value: "file_filter".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "link_filter".to_string(),
             value: "link_filter".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "honeypot".to_string(),
             value: "honeypot".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "anti_raid".to_string(),
             value: "anti_raid".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "anti_nuke (Admin/Owner only)".to_string(),
             value: "anti_nuke".to_string(),
+            ..Default::default()
         },
         CommandChoice {
             name: "webhook (Admin/Owner only)".to_string(),
             value: "webhook".to_string(),
+            ..Default::default()
         },
     ]
 }
@@ -1462,14 +1474,17 @@ fn build_security_command_def(
                                     CommandChoice {
                                         name: "Quarantine".to_string(),
                                         value: "quarantine".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Kick".to_string(),
                                         value: "kick".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Rule Ban".to_string(),
                                         value: "rule_ban".to_string(),
+                                        ..Default::default()
                                     },
                                 ],
                                 ..Default::default()
@@ -1729,18 +1744,22 @@ fn build_security_command_def(
                                     CommandChoice {
                                         name: "Quarantine".to_string(),
                                         value: "quarantine".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Timeout".to_string(),
                                         value: "timeout".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Kick".to_string(),
                                         value: "kick".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Lockdown".to_string(),
                                         value: "lockdown".to_string(),
+                                        ..Default::default()
                                     },
                                 ],
                                 required: false,

@@ -968,18 +968,22 @@ fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<Escalat
                                     CommandChoice {
                                         name: "Warn".to_string(),
                                         value: "warn".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Timeout".to_string(),
                                         value: "timeout".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Jail".to_string(),
                                         value: "jail".to_string(),
+                                        ..Default::default()
                                     },
                                     CommandChoice {
                                         name: "Rule Ban".to_string(),
                                         value: "rule_ban".to_string(),
+                                        ..Default::default()
                                     },
                                 ],
                                 ..Default::default()

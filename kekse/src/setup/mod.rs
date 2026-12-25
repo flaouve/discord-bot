@@ -87,54 +87,67 @@ pub fn register_with_config(
                         CommandChoice {
                             name: "Overview".to_string(),
                             value: "overview".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Moderation".to_string(),
                             value: "moderation".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Onboarding".to_string(),
                             value: "onboarding".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Appearance".to_string(),
                             value: "appearance".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Bot Profile".to_string(),
                             value: "profile".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Event Logging".to_string(),
                             value: "logging".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Security & Filters".to_string(),
                             value: "security".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Security Bypass".to_string(),
                             value: "bypass".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Escalation".to_string(),
                             value: "escalation".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Support Tickets".to_string(),
                             value: "tickets".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Server Snapshots".to_string(),
                             value: "snapshots".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Server Templates".to_string(),
                             value: "templates".to_string(),
+                            ..Default::default()
                         },
                         CommandChoice {
                             name: "Feedback".to_string(),
                             value: "feedback".to_string(),
+                            ..Default::default()
                         },
                     ],
                     ..Default::default()

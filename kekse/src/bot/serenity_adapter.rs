@@ -1738,6 +1738,9 @@ pub fn to_serenity_command(def: &CommandDef) -> CreateCommand {
     let mut cmd = CreateCommand::new(&def.name);
     if def.kind == CommandKind::ChatInput {
         cmd = cmd.description(&def.description);
+        for (loc, text) in &def.description_localizations {
+            cmd = cmd.description_localized(loc, text);
+        }
     }
     cmd = cmd.kind(match def.kind {
         CommandKind::ChatInput => SCommandType::ChatInput,
@@ -1795,8 +1798,21 @@ fn to_serenity_command_option(opt: &CommandOptionDef) -> CreateCommandOption {
     let mut co = CreateCommandOption::new(kind, &opt.name, &opt.description)
         .required(opt.required)
         .set_autocomplete(opt.autocomplete);
+    for (loc, text) in &opt.description_localizations {
+        co = co.description_localized(loc, text);
+    }
     for ch in &opt.choices {
-        co = co.add_string_choice(&ch.name, &ch.value);
+        if ch.name_localizations.is_empty() {
+            co = co.add_string_choice(&ch.name, &ch.value);
+        } else {
+            co = co.add_string_choice_localized(
+                &ch.name,
+                &ch.value,
+                ch.name_localizations
+                    .iter()
+                    .map(|(loc, text)| (loc.as_str(), text.as_str())),
+            );
+        }
     }
     if !opt.channel_types.is_empty() {
         co = co.channel_types(
@@ -2005,6 +2021,7 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                     .map(|g| g.get().to_string())
                     .unwrap_or_default(),
                 channel_id: cmd.channel_id.get().to_string(),
+                locale: cmd.locale.clone(),
                 member: cmd.member.as_deref().map(from_serenity_member),
                 user: Some(from_serenity_user(&cmd.user)),
                 message: None,
@@ -2028,6 +2045,7 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                 .map(|g| g.get().to_string())
                 .unwrap_or_default(),
             channel_id: cmd.channel_id.get().to_string(),
+            locale: cmd.locale.clone(),
             member: cmd.member.as_deref().map(from_serenity_member),
             user: Some(from_serenity_user(&cmd.user)),
             message: None,
@@ -2065,6 +2083,7 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                     .map(|g| g.get().to_string())
                     .unwrap_or_default(),
                 channel_id: comp.channel_id.get().to_string(),
+                locale: comp.locale.clone(),
                 member: comp.member.as_ref().map(from_serenity_member),
                 user: Some(from_serenity_user(&comp.user)),
                 message: Some(from_serenity_message_components(&comp.message)),
@@ -2102,6 +2121,7 @@ pub fn from_serenity_interaction(i: &SInteraction) -> Option<Interaction> {
                     .map(|g| g.get().to_string())
                     .unwrap_or_default(),
                 channel_id: modal.channel_id.get().to_string(),
+                locale: modal.locale.clone(),
                 member: modal.member.as_ref().map(from_serenity_member),
                 user: Some(from_serenity_user(&modal.user)),
                 message: modal

@@ -1890,6 +1890,7 @@ async fn challenger_serenity_adapter_nil_guards_and_conversions() {
             choices: vec![CommandChoice {
                 name: "one".to_string(),
                 value: "1".to_string(),
+                ..Default::default()
             }],
             ..Default::default()
         }],

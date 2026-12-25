@@ -182,6 +182,7 @@ fn new_slash_interaction(
             options,
             ..Default::default()
         }),
+        ..Default::default()
     }
 }
 
