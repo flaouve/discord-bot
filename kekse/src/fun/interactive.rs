@@ -9,6 +9,7 @@ use crate::bot::types::{
     CommandOptionDef, CommandOptionType, Component, Embed, EmbedAuthor, EmbedImage, Interaction,
     InteractionResponse, InteractionResponseData, InteractionResponseType,
 };
+use crate::i18n::tr_loc;
 use crate::store::{FunRepo, StoreError};
 
 use super::gif::GifProvider;
@@ -449,6 +450,9 @@ fn interactive_command_def() -> CommandDef {
     CommandDef {
         name: "interactive".to_string(),
         description: "Interactive anime reactions, ships, and adoptions.".to_string(),
+        description_localizations: tr_loc(
+            "Etkileşimli anime tepkileri, eşleştirmeler ve evlat edinme.",
+        ),
         kind: CommandKind::ChatInput,
         contexts: Some(helpers::all_contexts()),
         integration_types: Some(helpers::all_installations()),

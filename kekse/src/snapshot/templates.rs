@@ -15,6 +15,7 @@ use crate::bot::{
     RolePositionUpdate, Router, SuppressionGuard, DEFAULT_EMBED_COLOR,
 };
 use crate::config::SnapshotsConfig;
+use crate::i18n::tr_loc;
 use crate::store::{
     BypassScope, BypassTargetKind, GuildRepo, GuildSettings, LogRepo, NewTicketCategory,
     PendingConfirmation, SecurityRepo, SecuritySettings, SnapshotPeriod, SnapshotRecord,
@@ -1588,6 +1589,9 @@ fn template_command_def() -> CommandDef {
         name: "template".to_string(),
         description: "List and apply built-in server templates (safety snapshot taken first)"
             .to_string(),
+        description_localizations: tr_loc(
+            "Hazır sunucu şablonlarını listele ve uygula (önce güvenlik yedeği alınır)",
+        ),
         default_member_permissions: Some(Permissions::ADMINISTRATOR),
         options: vec![
             CommandOptionDef {

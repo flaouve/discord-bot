@@ -15,6 +15,7 @@ use crate::bot::{
     Router,
 };
 use crate::config::SecurityConfig;
+use crate::i18n::tr_loc;
 use crate::moderation::resolve_rule_reason_with_repo;
 use crate::store::{RestrictedKind, RestrictedMember, RuleRepo, SecurityRepo};
 
@@ -1490,6 +1491,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "quarantine".to_string(),
                 description: "Quarantine a member, isolating them from server channels".to_string(),
+                description_localizations: tr_loc(
+                    "Bir üyeyi karantinaya alarak sunucu kanallarından izole et",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -1529,6 +1533,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "unquarantine".to_string(),
                 description: "Release a member from quarantine and restore their roles".to_string(),
+                description_localizations: tr_loc(
+                    "Bir üyeyi karantinadan çıkar ve rollerini geri yükle",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -1568,6 +1575,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "jail".to_string(),
                 description: "Send a member to jail, restricting channel access".to_string(),
+                description_localizations: tr_loc(
+                    "Bir üyeyi hapse göndererek kanal erişimini kısıtla",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -1615,6 +1625,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "unjail".to_string(),
                 description: "Release a member from jail and restore their roles".to_string(),
+                description_localizations: tr_loc(
+                    "Bir üyeyi hapisten çıkar ve rollerini geri yükle",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx,

@@ -12,6 +12,7 @@ use crate::bot::types::{
     EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
+use crate::i18n::tr_loc;
 use crate::store::fun_repo::{FamilyInfo, GameStats, MarriageRecord, UserInteractionSummary};
 use crate::store::FunRepo;
 
@@ -855,6 +856,9 @@ pub fn register_social(router: &Router, svc: Arc<SocialService>) {
     let marriage_def = CommandDef {
         name: "marriage".to_string(),
         description: "Propose, check marriage status, or divorce.".to_string(),
+        description_localizations: tr_loc(
+            "Evlilik teklif et, evlilik durumunu kontrol et veya boşan.",
+        ),
         kind: CommandKind::ChatInput,
         dm_permission: Some(true),
         contexts: Some(helpers::all_contexts()),
@@ -925,6 +929,9 @@ pub fn register_social(router: &Router, svc: Arc<SocialService>) {
     let profile_def = CommandDef {
         name: "profile".to_string(),
         description: "View a user's global social & game profile.".to_string(),
+        description_localizations: tr_loc(
+            "Bir kullanıcının genel sosyal ve oyun profilini görüntüle.",
+        ),
         kind: CommandKind::ChatInput,
         dm_permission: Some(true),
         contexts: Some(helpers::all_contexts()),
@@ -950,6 +957,7 @@ pub fn register_social(router: &Router, svc: Arc<SocialService>) {
     let vibe_def = CommandDef {
         name: "vibe".to_string(),
         description: "Check today's deterministic daily vibe check.".to_string(),
+        description_localizations: tr_loc("Bugünün günlük enerji/vibe kontrolünü yap."),
         kind: CommandKind::ChatInput,
         dm_permission: Some(true),
         contexts: Some(helpers::all_contexts()),

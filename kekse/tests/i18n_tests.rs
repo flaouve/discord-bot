@@ -806,3 +806,145 @@ async fn feedback_command_modal_and_validation_are_localized() {
     let (msg_en, _) = last_response_content(&client);
     assert_eq!(msg_en, "Feedback message cannot be empty.");
 }
+
+#[test]
+fn all_registered_chat_input_commands_have_tr_description_localizations() {
+    let db = open_memory_db();
+    let app = kekse_bot::build_app(db, "Kekse");
+
+    let mut missing = Vec::new();
+    let mut too_long = Vec::new();
+    for def in app.router.commands() {
+        if def.kind != CommandKind::ChatInput {
+            continue;
+        }
+        let tr = def
+            .description_localizations
+            .iter()
+            .find(|(k, _)| k == "tr")
+            .map(|(_, v)| v.trim());
+        match tr {
+            Some(v) if !v.is_empty() => {
+                if v.chars().count() > 100 {
+                    too_long.push(format!("/{} ({} chars)", def.name, v.chars().count()));
+                }
+            }
+            _ => missing.push(format!("/{}", def.name)),
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "ChatInput commands missing non-empty tr description_localizations: {}",
+        missing.join(", ")
+    );
+    assert!(
+        too_long.is_empty(),
+        "ChatInput commands with tr description_localizations > 100 chars: {}",
+        too_long.join(", ")
+    );
+}
+
+#[tokio::test]
+async fn fun_coin_and_8ball_respond_in_caller_locale() {
+    let db = open_memory_db();
+    let app = kekse_bot::build_app(db, "Kekse");
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    // /coin in Turkish
+    app.router
+        .handle_interaction(client.clone(), cmd_interaction("coin", "g-1", 0, "tr"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert_eq!(embed.title, "Yazı Tura");
+        assert!(
+            embed.description.contains("Yazı") || embed.description.contains("Tura"),
+            "expected Turkish coin result, got: {}",
+            embed.description
+        );
+    }
+
+    // /coin in English
+    app.router
+        .handle_interaction(client.clone(), cmd_interaction("coin", "g-1", 0, "en-US"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert_eq!(embed.title, "Coin Flip");
+        assert!(
+            embed.description.contains("Heads") || embed.description.contains("Tails"),
+            "expected English coin result, got: {}",
+            embed.description
+        );
+    }
+
+    let make_8ball = |locale: &str, question: &str| Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: locale.to_string(),
+        member: Some(Member {
+            guild_id: "g-1".to_string(),
+            user: Some(User {
+                id: "u-1".to_string(),
+                username: "alice".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "8ball".to_string(),
+            options: vec![CommandOption {
+                name: "question".to_string(),
+                value: CommandOptionValue::String(question.to_string()),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    // /8ball in Turkish
+    app.router
+        .handle_interaction(client.clone(), make_8ball("tr", "Will it rain?"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert!(
+            embed.title.contains("Sihirli 8-Top"),
+            "expected Turkish 8ball title, got: {}",
+            embed.title
+        );
+        assert!(
+            embed.description.contains("**S:**") && embed.description.contains("**C:**"),
+            "expected Turkish Q/A labels, got: {}",
+            embed.description
+        );
+    }
+
+    // /8ball in English
+    app.router
+        .handle_interaction(client.clone(), make_8ball("en-US", "Will it rain?"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert!(
+            embed.title.contains("Magic 8-Ball"),
+            "expected English 8ball title, got: {}",
+            embed.title
+        );
+        assert!(
+            embed.description.contains("**Q:**") && embed.description.contains("**A:**"),
+            "expected English Q/A labels, got: {}",
+            embed.description
+        );
+    }
+}

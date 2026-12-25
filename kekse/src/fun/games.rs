@@ -13,6 +13,7 @@ use crate::bot::types::{
     InteractionResponseType, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
+use crate::i18n::tr_loc;
 use crate::store::{FunRepo, GameOutcome};
 
 pub const RPS_UI_PREFIX: &str = "fun_rps:";
@@ -741,6 +742,9 @@ fn register_rps(
             CommandDef {
                 name: "rps".to_string(),
                 description: "Play Rock-Paper-Scissors vs bot or a friend.".to_string(),
+                description_localizations: tr_loc(
+                    "Bota veya bir arkadaşına karşı Taş-Kağıt-Makas oyna.",
+                ),
                 contexts,
                 integration_types,
                 options: vec![opponent_opt()],
@@ -1118,6 +1122,9 @@ fn register_ttt(
             CommandDef {
                 name: "tictactoe".to_string(),
                 description: "Play Tic-Tac-Toe vs smart AI or a friend.".to_string(),
+                description_localizations: tr_loc(
+                    "Yapay zekâya veya bir arkadaşına karşı XOX oyna.",
+                ),
                 contexts,
                 integration_types,
                 options: vec![opponent_opt()],
@@ -1433,6 +1440,9 @@ fn register_c4(
             CommandDef {
                 name: "connect4".to_string(),
                 description: "Play Connect 4 vs tactical AI or a friend.".to_string(),
+                description_localizations: tr_loc(
+                    "Yapay zekâya veya bir arkadaşına karşı Connect 4 oyna.",
+                ),
                 contexts,
                 integration_types,
                 options: vec![opponent_opt()],
@@ -1722,6 +1732,9 @@ fn register_tod(
             CommandDef {
                 name: "truthordare".to_string(),
                 description: "Play SFW Truth or Dare with interactive buttons.".to_string(),
+                description_localizations: tr_loc(
+                    "Etkileşimli düğmelerle Doğruluk mu Cesaret mi oyna.",
+                ),
                 contexts,
                 integration_types,
                 ..Default::default()
@@ -1887,6 +1900,9 @@ fn register_wyr(
             CommandDef {
                 name: "wouldyourather".to_string(),
                 description: "Vote on a Would You Rather dilemma with live results.".to_string(),
+                description_localizations: tr_loc(
+                    "Canlı sonuçlu Hangisini Tercih Edersin oylamasına katıl.",
+                ),
                 contexts,
                 integration_types,
                 ..Default::default()
@@ -2058,6 +2074,9 @@ fn register_guess(
             CommandDef {
                 name: "guess".to_string(),
                 description: "Guess the secret number solo or in a 2-player race.".to_string(),
+                description_localizations: tr_loc(
+                    "Gizli sayıyı tek başına veya 2 oyunculu yarışta tahmin et.",
+                ),
                 contexts,
                 integration_types,
                 options: vec![

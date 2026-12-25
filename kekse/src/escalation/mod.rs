@@ -13,6 +13,7 @@ use crate::bot::{
     Interaction, InteractionContextType, ModAuditEntry, ModAuditLogger, Permissions,
     QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR,
 };
+use crate::i18n::tr_loc;
 use crate::moderation::{
     format_duration, parse_duration, resolve_rule_reason_with_repo,
     validate_moderation_target_with_options, ModerationService,
@@ -910,6 +911,9 @@ fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<Escalat
                 name: "escalation".to_string(),
                 description: "Configure rule infraction points, decay, and escalation tiers"
                     .to_string(),
+                description_localizations: tr_loc(
+                    "Kural ihlal puanlarını, düşüşü ve kademeli ceza seviyelerini yapılandır",
+                ),
                 default_member_permissions: Some(Permissions::MANAGE_GUILD),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -1103,6 +1107,9 @@ fn register_service(router: &Router, svc: Arc<EscalationService>) -> Arc<Escalat
                 name: "infract".to_string(),
                 description: "Record a rule violation infraction and trigger escalation"
                     .to_string(),
+                description_localizations: tr_loc(
+                    "Bir kural ihlali kaydet ve kademeli cezayı tetikle",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx,

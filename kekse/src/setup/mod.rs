@@ -61,6 +61,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "setup".to_string(),
                 description: "Launch the interactive 4-step server setup wizard".to_string(),
+                description_localizations: tr_loc(
+                    "Etkileşimli 4 adımlı sunucu kurulum sihirbazını başlat",
+                ),
                 default_member_permissions: Some(manage_guild_perm),
                 ..Default::default()
             },
@@ -78,6 +81,7 @@ pub fn register_with_config(
             CommandDef {
                 name: "settings".to_string(),
                 description: "Open the interactive server settings dashboard".to_string(),
+                description_localizations: tr_loc("Etkileşimli sunucu ayarları panelini aç"),
                 default_member_permissions: Some(manage_guild_perm),
                 options: vec![CommandOptionDef {
                     kind: CommandOptionType::String,
@@ -234,6 +238,7 @@ pub fn register_with_config(
             CommandDef {
                 name: "embed".to_string(),
                 description: "Send a custom announcement embed to a channel".to_string(),
+                description_localizations: tr_loc("Bir kanala özel duyuru gömüsü gönder"),
                 default_member_permissions: Some(manage_guild_perm),
                 options: vec![
                     CommandOptionDef {
