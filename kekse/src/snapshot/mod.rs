@@ -35,7 +35,7 @@ use crate::bot::{
     Router, SnapshotRestorer, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SnapshotsConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{
     GuildRepo, LogRepo, NewSnapshot, PendingConfirmation, SecurityRepo, SnapshotPeriod,
     SnapshotRecord, SnapshotRepo, TicketRepo,
@@ -998,10 +998,16 @@ impl SnapshotService {
                     .await
             }
             _ => {
+                let locale = Locale::from_interaction(&interaction);
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown snapshot subcommand.",
+                    pick(
+                        locale,
+                        "Unknown snapshot subcommand.",
+                        "Bilinmeyen anlık görüntü alt komutu.",
+                        "Unbekannter Snapshot-Unterbefehl.",
+                    ),
                 )
                 .await;
             }
@@ -1015,6 +1021,7 @@ impl SnapshotService {
         actor_id: &str,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let deferred = defer_ephemeral(&client, interaction).await;
         let label = sub_string(opts, "label").unwrap_or("manual").trim();
         let effective_label = if label.is_empty() { "manual" } else { label };
@@ -1030,10 +1037,20 @@ impl SnapshotService {
             .await
         {
             Ok(rec) => {
-                let msg = format!(
-                    "Snapshot **#{}** created (`{}`): {} role(s), {} channel(s).",
-                    rec.id, rec.label, rec.role_count, rec.channel_count
-                );
+                let msg = match locale {
+                    Locale::En => format!(
+                        "Snapshot **#{}** created (`{}`): {} role(s), {} channel(s).",
+                        rec.id, rec.label, rec.role_count, rec.channel_count
+                    ),
+                    Locale::Tr => format!(
+                        "Anlık görüntü **#{}** oluşturuldu (`{}`): {} rol, {} kanal.",
+                        rec.id, rec.label, rec.role_count, rec.channel_count
+                    ),
+                    Locale::De => format!(
+                        "Snapshot **#{}** erstellt (`{}`): {} Rolle(n), {} Kanal/Kanäle.",
+                        rec.id, rec.label, rec.role_count, rec.channel_count
+                    ),
+                };
                 reply_or_edit(&client, interaction, deferred, &msg).await;
             }
             Err(err) => {
@@ -1048,13 +1065,20 @@ impl SnapshotService {
         interaction: &Interaction,
         description: String,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let theme = self
             .guilds
             .get(&interaction.guild_id)
             .await
             .unwrap_or_default();
         let mut embed = Embed {
-            title: "Snapshot Quotas".to_string(),
+            title: pick(
+                locale,
+                "Snapshot Quotas",
+                "Anlık Görüntü Kotaları",
+                "Snapshot-Limits",
+            )
+            .to_string(),
             description,
             ..Default::default()
         };
@@ -1086,6 +1110,7 @@ impl SnapshotService {
         interaction: &Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let hourly = sub_int(opts, "hourly");
         let daily = sub_int(opts, "daily");
         let weekly = sub_int(opts, "weekly");
@@ -1094,12 +1119,12 @@ impl SnapshotService {
         let mut current = match self.snapshots.get_quotas(&interaction.guild_id).await {
             Ok(q) => q,
             Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    interaction,
-                    &format!("Failed to load snapshot quotas: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load snapshot quotas: {err}"),
+                    Locale::Tr => format!("Anlık görüntü kotaları yüklenemedi: {err}"),
+                    Locale::De => format!("Snapshot-Limits konnten nicht geladen werden: {err}"),
+                };
+                reply_ephemeral(client.as_ref(), interaction, &msg).await;
                 return;
             }
         };
@@ -1116,10 +1141,8 @@ impl SnapshotService {
                 .await
                 .map(|v| v.len())
                 .unwrap_or(0);
-            self.reply_quotas_embed(
-                client.as_ref(),
-                interaction,
-                format!(
+            let desc = match locale {
+                Locale::En => format!(
                     "Current snapshot quotas — Hourly: **{}**, Daily: **{}**, Weekly: **{}**, Yearly: **{}** (allocated: {}/{}, stored: {}/{}).",
                     current.hourly_quota,
                     current.daily_quota,
@@ -1130,8 +1153,31 @@ impl SnapshotService {
                     count,
                     global_limit
                 ),
-            )
-            .await;
+                Locale::Tr => format!(
+                    "Mevcut anlık görüntü kotaları — Saatlik: **{}**, Günlük: **{}**, Haftalık: **{}**, Yıllık: **{}** (ayrılan: {}/{}, kayıtlı: {}/{}).",
+                    current.hourly_quota,
+                    current.daily_quota,
+                    current.weekly_quota,
+                    current.yearly_quota,
+                    sum,
+                    global_limit,
+                    count,
+                    global_limit
+                ),
+                Locale::De => format!(
+                    "Aktuelle Snapshot-Limits — Stündlich: **{}**, Täglich: **{}**, Wöchentlich: **{}**, Jährlich: **{}** (zugewiesen: {}/{}, gespeichert: {}/{}).",
+                    current.hourly_quota,
+                    current.daily_quota,
+                    current.weekly_quota,
+                    current.yearly_quota,
+                    sum,
+                    global_limit,
+                    count,
+                    global_limit
+                ),
+            };
+            self.reply_quotas_embed(client.as_ref(), interaction, desc)
+                .await;
             return;
         }
 
@@ -1149,12 +1195,12 @@ impl SnapshotService {
         }
 
         if let Err(err) = self.snapshots.set_quotas(current.clone()).await {
-            reply_ephemeral(
-                client.as_ref(),
-                interaction,
-                &format!("Invalid snapshot quotas: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Invalid snapshot quotas: {err}"),
+                Locale::Tr => format!("Geçersiz anlık görüntü kotaları: {err}"),
+                Locale::De => format!("Ungültige Snapshot-Limits: {err}"),
+            };
+            reply_ephemeral(client.as_ref(), interaction, &msg).await;
             return;
         }
 
@@ -1162,10 +1208,8 @@ impl SnapshotService {
             + current.daily_quota
             + current.weekly_quota
             + current.yearly_quota;
-        self.reply_quotas_embed(
-            client.as_ref(),
-            interaction,
-            format!(
+        let desc = match locale {
+            Locale::En => format!(
                 "Updated snapshot quotas — Hourly: **{}**, Daily: **{}**, Weekly: **{}**, Yearly: **{}** (allocated: {}/{}).",
                 current.hourly_quota,
                 current.daily_quota,
@@ -1174,8 +1218,27 @@ impl SnapshotService {
                 sum,
                 global_limit
             ),
-        )
-        .await;
+            Locale::Tr => format!(
+                "Anlık görüntü kotaları güncellendi — Saatlik: **{}**, Günlük: **{}**, Haftalık: **{}**, Yıllık: **{}** (ayrılan: {}/{}).",
+                current.hourly_quota,
+                current.daily_quota,
+                current.weekly_quota,
+                current.yearly_quota,
+                sum,
+                global_limit
+            ),
+            Locale::De => format!(
+                "Snapshot-Limits aktualisiert — Stündlich: **{}**, Täglich: **{}**, Wöchentlich: **{}**, Jährlich: **{}** (zugewiesen: {}/{}).",
+                current.hourly_quota,
+                current.daily_quota,
+                current.weekly_quota,
+                current.yearly_quota,
+                sum,
+                global_limit
+            ),
+        };
+        self.reply_quotas_embed(client.as_ref(), interaction, desc)
+            .await;
     }
 
     async fn cmd_restore_prompt(
@@ -1185,8 +1248,19 @@ impl SnapshotService {
         actor_id: &str,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(snapshot_id) = sub_int(opts, "id") else {
-            reply_ephemeral(client.as_ref(), interaction, "Snapshot `id` is required.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                interaction,
+                pick(
+                    locale,
+                    "Snapshot `id` is required.",
+                    "Anlık görüntü `id` zorunludur.",
+                    "Snapshot-`id` ist erforderlich.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -1200,6 +1274,7 @@ impl SnapshotService {
         interaction: Interaction,
         conf: PendingConfirmation,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let _ = client
             .interaction_respond(
                 &interaction,
@@ -1213,12 +1288,12 @@ impl SnapshotService {
         let payload: SnapshotRestorePayload = match serde_json::from_str(&conf.payload_json) {
             Ok(p) => p,
             Err(err) => {
-                let _ = client
-                    .interaction_response_edit(
-                        &interaction,
-                        &format!("Invalid confirmation payload: {err}"),
-                    )
-                    .await;
+                let msg = match locale {
+                    Locale::En => format!("Invalid confirmation payload: {err}"),
+                    Locale::Tr => format!("Geçersiz onay verisi: {err}"),
+                    Locale::De => format!("Ungültige Bestätigungsdaten: {err}"),
+                };
+                let _ = client.interaction_response_edit(&interaction, &msg).await;
                 return;
             }
         };
@@ -1227,7 +1302,12 @@ impl SnapshotService {
             let _ = client
                 .interaction_response_edit(
                     &interaction,
-                    "Another snapshot restore or template apply operation is already in progress.",
+                    pick(
+                        locale,
+                        "Another snapshot restore or template apply operation is already in progress.",
+                        "Başka bir anlık görüntü geri yükleme veya şablon uygulama işlemi zaten sürüyor.",
+                        "Eine andere Snapshot-Wiederherstellung oder Vorlagenanwendung läuft bereits.",
+                    ),
                 )
                 .await;
             return;
@@ -1240,34 +1320,51 @@ impl SnapshotService {
         {
             Ok(Some(rec)) => rec,
             Ok(None) => {
-                let _ = client
-                    .interaction_response_edit(
-                        &interaction,
-                        &format!("Snapshot #{} no longer exists.", payload.snapshot_id),
-                    )
-                    .await;
+                let msg = match locale {
+                    Locale::En => format!("Snapshot #{} no longer exists.", payload.snapshot_id),
+                    Locale::Tr => {
+                        format!("#{} numaralı anlık görüntü artık mevcut değil.", payload.snapshot_id)
+                    }
+                    Locale::De => {
+                        format!("Snapshot #{} existiert nicht mehr.", payload.snapshot_id)
+                    }
+                };
+                let _ = client.interaction_response_edit(&interaction, &msg).await;
                 return;
             }
             Err(err) => {
-                let _ = client
-                    .interaction_response_edit(
-                        &interaction,
-                        &format!("Failed to load snapshot #{}: {err}", payload.snapshot_id),
-                    )
-                    .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load snapshot #{}: {err}", payload.snapshot_id),
+                    Locale::Tr => {
+                        format!("#{} numaralı anlık görüntü yüklenemedi: {err}", payload.snapshot_id)
+                    }
+                    Locale::De => format!(
+                        "Snapshot #{} konnte nicht geladen werden: {err}",
+                        payload.snapshot_id
+                    ),
+                };
+                let _ = client.interaction_response_edit(&interaction, &msg).await;
                 return;
             }
         };
 
         // Update the confirmation message BEFORE deleting any channels.
+        let accept_msg = match locale {
+            Locale::En => format!(
+                "Confirmation accepted. Restoring snapshot #{} — channels will be rebuilt shortly...",
+                record.id
+            ),
+            Locale::Tr => format!(
+                "Onay kabul edildi. Anlık görüntü #{} geri yükleniyor — kanallar kısa süre içinde yeniden oluşturulacak...",
+                record.id
+            ),
+            Locale::De => format!(
+                "Bestätigung akzeptiert. Snapshot #{} wird wiederhergestellt — Kanäle werden in Kürze neu erstellt...",
+                record.id
+            ),
+        };
         let _ = client
-            .interaction_response_edit(
-                &interaction,
-                &format!(
-                    "Confirmation accepted. Restoring snapshot #{} — channels will be rebuilt shortly...",
-                    record.id
-                ),
-            )
+            .interaction_response_edit(&interaction, &accept_msg)
             .await;
 
         match self

@@ -7,6 +7,7 @@ use crate::bot::{
     InteractionResponseData, InteractionResponseType, ModalInputValue, Permissions, SelectMenuKind,
     SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{NewTicketCategory, TicketCategory};
 
 use super::{
@@ -25,11 +26,17 @@ impl TicketService {
         update: bool,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client,
                 interaction,
-                "You need Manage Server permission to manage support tickets.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage support tickets.",
+                    "Destek biletlerini yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Support-Tickets zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -38,12 +45,12 @@ impl TicketService {
         let categories = match self.tickets.list_categories(&interaction.guild_id).await {
             Ok(list) => list,
             Err(err) => {
-                reply_ephemeral(
-                    client,
-                    interaction,
-                    &format!("Failed to load ticket categories: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load ticket categories: {err}"),
+                    Locale::Tr => format!("Destek bileti kategorileri yüklenemedi: {err}"),
+                    Locale::De => format!("Ticket-Kategorien konnten nicht geladen werden: {err}"),
+                };
+                reply_ephemeral(client, interaction, &msg).await;
                 return;
             }
         };
@@ -59,30 +66,46 @@ impl TicketService {
             desc.push_str(&format!("> {}\n\n", notice.trim()));
         }
         if categories.is_empty() {
-            desc.push_str("⚪ No categories configured\n");
-            desc.push_str(
-                "Click **Seed Defaults** to create 4 starter categories, or **Add Category** to create a custom one.",
-            );
-        } else {
-            desc.push_str(&format!(
-                "🟢 {} {} configured\n",
-                categories.len(),
-                if categories.len() == 1 {
-                    "category"
-                } else {
-                    "categories"
-                }
+            desc.push_str(pick(
+                locale,
+                "⚪ No categories configured\n",
+                "⚪ Yapılandırılmış kategori yok\n",
+                "⚪ Keine Kategorien konfiguriert\n",
             ));
-            desc.push_str(
+            desc.push_str(pick(
+                locale,
+                "Click **Seed Defaults** to create 4 starter categories, or **Add Category** to create a custom one.",
+                "4 başlangıç kategorisi oluşturmak için **Varsayılanları Oluştur**'a veya özel kategori için **Kategori Ekle**'ye tıklayın.",
+                "Klicke auf **Standardwerte anlegen**, um 4 Starter-Kategorien zu erstellen, oder auf **Kategorie hinzufügen**.",
+            ));
+        } else {
+            let count = categories.len();
+            match locale {
+                Locale::En => desc.push_str(&format!(
+                    "🟢 {count} {} configured\n",
+                    if count == 1 { "category" } else { "categories" }
+                )),
+                Locale::Tr => desc.push_str(&format!("🟢 {count} kategori yapılandırıldı\n")),
+                Locale::De => desc.push_str(&format!(
+                    "🟢 {count} {} konfiguriert\n",
+                    if count == 1 { "Kategorie" } else { "Kategorien" }
+                )),
+            }
+            desc.push_str(pick(
+                locale,
                 "Select a category below to edit its roles, channels, questions, or enabled state.",
-            );
+                "Rollerini, kanallarını, sorularını veya durumunu düzenlemek için aşağıdan bir kategori seçin.",
+                "Wähle unten eine Kategorie aus, um Rollen, Kanäle, Fragen oder den Status zu bearbeiten.",
+            ));
         }
 
+        let none_lbl = pick(locale, "⚪ None", "⚪ Yok", "⚪ Keine");
+        let fallback_lbl = pick(locale, "⚪ Fallback", "⚪ Varsayılan", "⚪ Fallback");
         let mut fields = Vec::new();
         for cat in categories.iter().take(25) {
             let badge = if cat.enabled { "🟢" } else { "⚪" };
             let staff = if cat.staff_role_ids.is_empty() {
-                "⚪ None".to_string()
+                none_lbl.to_string()
             } else {
                 cat.staff_role_ids
                     .iter()
@@ -91,30 +114,42 @@ impl TicketService {
                     .join(", ")
             };
             let log_ch = if cat.log_channel_id.is_empty() {
-                "⚪ Fallback".to_string()
+                fallback_lbl.to_string()
             } else {
                 format!("<#{}>", cat.log_channel_id)
             };
             let parent = if cat.parent_category_id.is_empty() {
-                "⚪ None".to_string()
+                none_lbl.to_string()
             } else {
                 format!("<#{}>", cat.parent_category_id)
             };
             let q_count = cat.questions.len();
+            let val = match locale {
+                Locale::En => format!(
+                    "Staff: {staff} • Log: {log_ch} • Parent: {parent} • Questions: **{q_count}**"
+                ),
+                Locale::Tr => format!(
+                    "Yetkili: {staff} • Kayıt: {log_ch} • Üst Kategori: {parent} • Soru: **{q_count}**"
+                ),
+                Locale::De => format!(
+                    "Team: {staff} • Log: {log_ch} • Kategorie: {parent} • Fragen: **{q_count}**"
+                ),
+            };
             fields.push(EmbedField {
                 name: truncate_runes(&format!("{badge} {} (`{}`)", cat.name, cat.slug), 256),
-                value: truncate_runes(
-                    &format!(
-                        "Staff: {staff} • Log: {log_ch} • Parent: {parent} • Questions: **{q_count}**"
-                    ),
-                    1024,
-                ),
+                value: truncate_runes(&val, 1024),
                 inline: false,
             });
         }
 
         let mut embed = Embed {
-            title: "Support Tickets — Manager".to_string(),
+            title: pick(
+                locale,
+                "Support Tickets — Manager",
+                "Destek Biletleri — Yönetici",
+                "Support-Tickets — Verwaltung",
+            )
+            .to_string(),
             description: desc,
             fields,
             ..Default::default()
@@ -152,7 +187,13 @@ impl TicketService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::String,
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}select_cat"),
-                    placeholder: "Select a category to edit...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select a category to edit...",
+                        "Düzenlemek için bir kategori seçin...",
+                        "Kategorie zum Bearbeiten auswählen...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options,
@@ -167,7 +208,13 @@ impl TicketService {
             components: vec![Component::SelectMenu {
                 kind: SelectMenuKind::Channel,
                 custom_id: format!("{TICKET_MGR_UI_PREFIX}post_panel_ch"),
-                placeholder: "Post public ticket panel to channel...".to_string(),
+                placeholder: pick(
+                    locale,
+                    "Post public ticket panel to channel...",
+                    "Genel bilet panelini kanala gönder...",
+                    "Öffentliches Ticket-Panel in Kanal posten...",
+                )
+                .to_string(),
                 min_values: Some(1),
                 max_values: Some(1),
                 options: Vec::new(),
@@ -181,28 +228,46 @@ impl TicketService {
             components: vec![
                 Component::Button {
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}add_modal"),
-                    label: "Add Category".to_string(),
+                    label: pick(
+                        locale,
+                        "Add Category",
+                        "Kategori Ekle",
+                        "Kategorie hinzufügen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Success,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}seed_defaults"),
-                    label: "Seed Defaults".to_string(),
+                    label: pick(
+                        locale,
+                        "Seed Defaults",
+                        "Varsayılanları Oluştur",
+                        "Standardwerte anlegen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}refresh"),
-                    label: "Refresh".to_string(),
+                    label: pick(locale, "Refresh", "Yenile", "Aktualisieren").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: BACK_TO_SETTINGS_ID.to_string(),
-                    label: "Back to Settings".to_string(),
+                    label: pick(
+                        locale,
+                        "Back to Settings",
+                        "Ayarlara Dön",
+                        "Zurück zu Einstellungen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
@@ -221,6 +286,7 @@ impl TicketService {
         cat: &TicketCategory,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let theme = self
             .guilds
             .get(&interaction.guild_id)
@@ -232,18 +298,34 @@ impl TicketService {
             desc.push_str(&format!("> {}\n\n", notice.trim()));
         }
         desc.push_str(&format!(
-            "Status: {} • Slug: `{}`\n",
+            "{}: {} • Slug: `{}`\n",
+            pick(locale, "Status", "Durum", "Status"),
             status_badge(cat.enabled),
             cat.slug
         ));
         if cat.description.trim().is_empty() {
-            desc.push_str("Description: ⚪ Not set");
+            desc.push_str(pick(
+                locale,
+                "Description: ⚪ Not set",
+                "Açıklama: ⚪ Ayarlanmadı",
+                "Beschreibung: ⚪ Nicht festgelegt",
+            ));
         } else {
-            desc.push_str(&format!("Description: {}", cat.description.trim()));
+            desc.push_str(&format!(
+                "{}: {}",
+                pick(locale, "Description", "Açıklama", "Beschreibung"),
+                cat.description.trim()
+            ));
         }
 
         let staff_val = if cat.staff_role_ids.is_empty() {
-            "⚪ None configured".to_string()
+            pick(
+                locale,
+                "⚪ None configured",
+                "⚪ Yapılandırılmadı",
+                "⚪ Keine konfiguriert",
+            )
+            .to_string()
         } else {
             cat.staff_role_ids
                 .iter()
@@ -252,17 +334,35 @@ impl TicketService {
                 .join(", ")
         };
         let log_val = if cat.log_channel_id.is_empty() {
-            "⚪ Uses server fallback".to_string()
+            pick(
+                locale,
+                "⚪ Uses server fallback",
+                "⚪ Sunucu varsayılanını kullanır",
+                "⚪ Nutzt Server-Fallback",
+            )
+            .to_string()
         } else {
             format!("🟢 <#{}>", cat.log_channel_id)
         };
         let parent_val = if cat.parent_category_id.is_empty() {
-            "⚪ None (top-level)".to_string()
+            pick(
+                locale,
+                "⚪ None (top-level)",
+                "⚪ Yok (üst düzey)",
+                "⚪ Keine (oberste Ebene)",
+            )
+            .to_string()
         } else {
             format!("🟢 <#{}>", cat.parent_category_id)
         };
         let questions_val = if cat.questions.is_empty() {
-            "⚪ No form questions (opens immediately)".to_string()
+            pick(
+                locale,
+                "⚪ No form questions (opens immediately)",
+                "⚪ Form sorusu yok (hemen açılır)",
+                "⚪ Keine Formularfragen (öffnet sofort)",
+            )
+            .to_string()
         } else {
             cat.questions
                 .iter()
@@ -273,26 +373,49 @@ impl TicketService {
         };
 
         let mut embed = Embed {
-            title: truncate_runes(&format!("Ticket Category — {}", cat.name), 256),
+            title: truncate_runes(
+                &match locale {
+                    Locale::En => format!("Ticket Category — {}", cat.name),
+                    Locale::Tr => format!("Bilet Kategorisi — {}", cat.name),
+                    Locale::De => format!("Ticket-Kategorie — {}", cat.name),
+                },
+                256,
+            ),
             description: desc,
             fields: vec![
                 EmbedField {
-                    name: "Staff Roles".to_string(),
+                    name: pick(locale, "Staff Roles", "Yetkili Roller", "Team-Rollen").to_string(),
                     value: truncate_runes(&staff_val, 1024),
                     inline: false,
                 },
                 EmbedField {
-                    name: "Transcript Log Channel".to_string(),
+                    name: pick(
+                        locale,
+                        "Transcript Log Channel",
+                        "Kayıt (Transcript) Kanalı",
+                        "Transkript-Logkanal",
+                    )
+                    .to_string(),
                     value: truncate_runes(&log_val, 1024),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Parent Category".to_string(),
+                    name: pick(
+                        locale,
+                        "Parent Category",
+                        "Üst Kategori",
+                        "Übergeordnete Kategorie",
+                    )
+                    .to_string(),
                     value: truncate_runes(&parent_val, 1024),
                     inline: true,
                 },
                 EmbedField {
-                    name: format!("Modal Questions ({})", cat.questions.len()),
+                    name: match locale {
+                        Locale::En => format!("Modal Questions ({})", cat.questions.len()),
+                        Locale::Tr => format!("Form Soruları ({})", cat.questions.len()),
+                        Locale::De => format!("Formularfragen ({})", cat.questions.len()),
+                    },
                     value: truncate_runes(&questions_val, 1024),
                     inline: false,
                 },
@@ -314,7 +437,13 @@ impl TicketService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Role,
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_staff:{slug}"),
-                    placeholder: "Toggle a staff role for this category...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Toggle a staff role for this category...",
+                        "Bu kategori için bir yetkili rolü aç/kapat...",
+                        "Team-Rolle für diese Kategorie umschalten...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options: Vec::new(),
@@ -327,7 +456,13 @@ impl TicketService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_log:{slug}"),
-                    placeholder: "Set transcript log channel...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Set transcript log channel...",
+                        "Kayıt (transcript) kanalını ayarla...",
+                        "Transkript-Logkanal festlegen...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options: Vec::new(),
@@ -340,7 +475,13 @@ impl TicketService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_parent:{slug}"),
-                    placeholder: "Set parent Discord category...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Set parent Discord category...",
+                        "Üst Discord kategorisini ayarla...",
+                        "Übergeordnete Discord-Kategorie festlegen...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options: Vec::new(),
@@ -354,9 +495,11 @@ impl TicketService {
                     Component::Button {
                         custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_toggle:{slug}"),
                         label: if cat.enabled {
-                            "Enabled: ON".to_string()
+                            pick(locale, "Enabled: ON", "Etkin: AÇIK", "Aktiviert: EIN")
+                                .to_string()
                         } else {
-                            "Enabled: OFF".to_string()
+                            pick(locale, "Enabled: OFF", "Etkin: KAPALI", "Aktiviert: AUS")
+                                .to_string()
                         },
                         style: if cat.enabled {
                             ButtonStyle::Success
@@ -368,28 +511,52 @@ impl TicketService {
                     },
                     Component::Button {
                         custom_id: format!("{TICKET_MGR_UI_PREFIX}edit_modal:{slug}"),
-                        label: "Edit Details".to_string(),
+                        label: pick(
+                            locale,
+                            "Edit Details",
+                            "Ayrıntıları Düzenle",
+                            "Details bearbeiten",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Primary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_delete:{slug}"),
-                        label: "Delete Category".to_string(),
+                        label: pick(
+                            locale,
+                            "Delete Category",
+                            "Kategoriyi Sil",
+                            "Kategorie löschen",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Danger,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TICKET_MGR_UI_PREFIX}overview"),
-                        label: "All Categories".to_string(),
+                        label: pick(
+                            locale,
+                            "All Categories",
+                            "Tüm Kategoriler",
+                            "Alle Kategorien",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: BACK_TO_SETTINGS_ID.to_string(),
-                        label: "Back to Settings".to_string(),
+                        label: pick(
+                            locale,
+                            "Back to Settings",
+                            "Ayarlara Dön",
+                            "Zurück zu Einstellungen",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
@@ -407,11 +574,17 @@ impl TicketService {
         interaction: Interaction,
         mgr_action: &str,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage support tickets.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage support tickets.",
+                    "Destek biletlerini yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Support-Tickets zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -432,35 +605,50 @@ impl TicketService {
                 let mut count = 0usize;
                 for cat in defaults {
                     if let Err(err) = self.tickets.upsert_category(cat, now_ms).await {
-                        self.open_manage_panel(
-                            client.as_ref(),
-                            &interaction,
-                            true,
-                            &format!("Failed to seed defaults: {err}"),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => format!("Failed to seed defaults: {err}"),
+                            Locale::Tr => format!("Varsayılanlar oluşturulamadı: {err}"),
+                            Locale::De => {
+                                format!("Standardwerte konnten nicht erstellt werden: {err}")
+                            }
+                        };
+                        self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                            .await;
                         return;
                     }
                     count += 1;
                 }
-                self.open_manage_panel(
-                    client.as_ref(),
-                    &interaction,
-                    true,
-                    &format!("Seeded {count} default ticket categories."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Seeded {count} default ticket categories."),
+                    Locale::Tr => {
+                        format!("{count} varsayılan destek bileti kategorisi oluşturuldu.")
+                    }
+                    Locale::De => format!("{count} Standard-Ticket-Kategorien angelegt."),
+                };
+                self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                    .await;
             }
             "add_modal" => {
                 let resp = InteractionResponse {
                     kind: InteractionResponseType::Modal,
                     data: Some(InteractionResponseData {
                         custom_id: format!("{TICKET_MGR_MODAL_PREFIX}add"),
-                        title: "Add Ticket Category".to_string(),
+                        title: pick(
+                            locale,
+                            "Add Ticket Category",
+                            "Bilet Kategorisi Ekle",
+                            "Ticket-Kategorie hinzufügen",
+                        )
+                        .to_string(),
                         components: vec![
                             modal_text_row(
                                 "slug",
-                                "Category slug (e.g. vip-support)",
+                                pick(
+                                    locale,
+                                    "Category slug (e.g. vip-support)",
+                                    "Kategori kısa adı (örn. vip-support)",
+                                    "Kategorie-Slug (z. B. vip-support)",
+                                ),
                                 TextInputStyle::Short,
                                 true,
                                 "",
@@ -469,7 +657,7 @@ impl TicketService {
                             ),
                             modal_text_row(
                                 "name",
-                                "Display name",
+                                pick(locale, "Display name", "Görünen ad", "Anzeigename"),
                                 TextInputStyle::Short,
                                 true,
                                 "",
@@ -478,7 +666,12 @@ impl TicketService {
                             ),
                             modal_text_row(
                                 "description",
-                                "Description (optional)",
+                                pick(
+                                    locale,
+                                    "Description (optional)",
+                                    "Açıklama (isteğe bağlı)",
+                                    "Beschreibung (optional)",
+                                ),
                                 TextInputStyle::Short,
                                 false,
                                 "",
@@ -487,7 +680,12 @@ impl TicketService {
                             ),
                             modal_text_row(
                                 "questions",
-                                "Questions separated by | (max 5, optional)",
+                                pick(
+                                    locale,
+                                    "Questions separated by | (max 5, optional)",
+                                    "| ile ayrılmış sorular (en fazla 5)",
+                                    "Fragen getrennt durch | (max. 5, optional)",
+                                ),
                                 TextInputStyle::Paragraph,
                                 false,
                                 "",
@@ -506,7 +704,12 @@ impl TicketService {
                         client.as_ref(),
                         &interaction,
                         true,
-                        "Please select a category.",
+                        pick(
+                            locale,
+                            "Please select a category.",
+                            "Lütfen bir kategori seçin.",
+                            "Bitte wähle eine Kategorie aus.",
+                        ),
                     )
                     .await;
                     return;
@@ -521,22 +724,24 @@ impl TicketService {
                             .await;
                     }
                     Ok(None) => {
-                        self.open_manage_panel(
-                            client.as_ref(),
-                            &interaction,
-                            true,
-                            &format!("Category `{slug}` was not found."),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => format!("Category `{slug}` was not found."),
+                            Locale::Tr => format!("`{slug}` kategorisi bulunamadı."),
+                            Locale::De => format!("Kategorie `{slug}` wurde nicht gefunden."),
+                        };
+                        self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                            .await;
                     }
                     Err(err) => {
-                        self.open_manage_panel(
-                            client.as_ref(),
-                            &interaction,
-                            true,
-                            &format!("Failed to load category `{slug}`: {err}"),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => format!("Failed to load category `{slug}`: {err}"),
+                            Locale::Tr => format!("`{slug}` kategorisi yüklenemedi: {err}"),
+                            Locale::De => {
+                                format!("Kategorie `{slug}` konnte nicht geladen werden: {err}")
+                            }
+                        };
+                        self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                            .await;
                     }
                 }
             }
@@ -546,7 +751,12 @@ impl TicketService {
                         client.as_ref(),
                         &interaction,
                         true,
-                        "Please select a target channel.",
+                        pick(
+                            locale,
+                            "Please select a target channel.",
+                            "Lütfen bir hedef kanal seçin.",
+                            "Bitte wähle einen Zielkanal aus.",
+                        ),
                     )
                     .await;
                     return;
@@ -558,17 +768,24 @@ impl TicketService {
                         channel_id,
                         None,
                         None,
+                        locale,
                     )
                     .await
                 {
                     Ok(()) => {
-                        self.open_manage_panel(
-                            client.as_ref(),
-                            &interaction,
-                            true,
-                            &format!("Posted public ticket panel to <#{channel_id}>."),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => {
+                                format!("Posted public ticket panel to <#{channel_id}>.")
+                            }
+                            Locale::Tr => format!(
+                                "Genel destek bileti paneli <#{channel_id}> kanalına gönderildi."
+                            ),
+                            Locale::De => {
+                                format!("Öffentliches Ticket-Panel in <#{channel_id}> gepostet.")
+                            }
+                        };
+                        self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                            .await;
                     }
                     Err(err) => {
                         self.open_manage_panel(client.as_ref(), &interaction, true, &err)
@@ -599,7 +816,12 @@ impl TicketService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Unknown ticket manager action.",
+                        pick(
+                            locale,
+                            "Unknown ticket manager action.",
+                            "Bilinmeyen bilet yöneticisi işlemi.",
+                            "Unbekannte Ticket-Manager-Aktion.",
+                        ),
                     )
                     .await;
                 }
@@ -613,6 +835,7 @@ impl TicketService {
         interaction: &Interaction,
         slug: &str,
     ) -> Option<TicketCategory> {
+        let locale = Locale::from_interaction(interaction);
         match self
             .tickets
             .get_category_by_slug(&interaction.guild_id, slug)
@@ -620,23 +843,23 @@ impl TicketService {
         {
             Ok(Some(cat)) => Some(cat),
             Ok(None) => {
-                self.open_manage_panel(
-                    client,
-                    interaction,
-                    true,
-                    &format!("Category `{slug}` was not found."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Category `{slug}` was not found."),
+                    Locale::Tr => format!("`{slug}` kategorisi bulunamadı."),
+                    Locale::De => format!("Kategorie `{slug}` wurde nicht gefunden."),
+                };
+                self.open_manage_panel(client, interaction, true, &msg)
+                    .await;
                 None
             }
             Err(err) => {
-                self.open_manage_panel(
-                    client,
-                    interaction,
-                    true,
-                    &format!("Failed to load category `{slug}`: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load category `{slug}`: {err}"),
+                    Locale::Tr => format!("`{slug}` kategorisi yüklenemedi: {err}"),
+                    Locale::De => format!("Kategorie `{slug}` konnte nicht geladen werden: {err}"),
+                };
+                self.open_manage_panel(client, interaction, true, &msg)
+                    .await;
                 None
             }
         }
@@ -649,6 +872,7 @@ impl TicketService {
         cat: TicketCategory,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let now_ms = (self.clock)().timestamp_millis();
         match self.tickets.upsert_category(cat_to_new(&cat), now_ms).await {
             Ok(updated) => {
@@ -656,13 +880,13 @@ impl TicketService {
                     .await;
             }
             Err(err) => {
-                self.open_category_editor(
-                    client,
-                    interaction,
-                    &cat,
-                    &format!("Failed to save category: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to save category: {err}"),
+                    Locale::Tr => format!("Kategori kaydedilemedi: {err}"),
+                    Locale::De => format!("Kategorie konnte nicht gespeichert werden: {err}"),
+                };
+                self.open_category_editor(client, interaction, &cat, &msg)
+                    .await;
             }
         }
     }
@@ -674,12 +898,23 @@ impl TicketService {
         slug: &str,
         values: &[String],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(mut cat) = self.load_cat_or_overview(client, interaction, slug).await else {
             return;
         };
         let Some(role_id) = values.first() else {
-            self.open_category_editor(client, interaction, &cat, "Please select a role.")
-                .await;
+            self.open_category_editor(
+                client,
+                interaction,
+                &cat,
+                pick(
+                    locale,
+                    "Please select a role.",
+                    "Lütfen bir rol seçin.",
+                    "Bitte wähle eine Rolle aus.",
+                ),
+            )
+            .await;
             return;
         };
         if !crate::bot::permissions::is_valid_snowflake(role_id) || role_id == &interaction.guild_id
@@ -688,17 +923,30 @@ impl TicketService {
                 client,
                 interaction,
                 &cat,
-                "Invalid staff role selected (`@everyone` is not allowed).",
+                pick(
+                    locale,
+                    "Invalid staff role selected (`@everyone` is not allowed).",
+                    "Geçersiz yetkili rolü seçildi (`@everyone` kullanılamaz).",
+                    "Ungültige Team-Rolle ausgewählt (`@everyone` ist nicht erlaubt).",
+                ),
             )
             .await;
             return;
         }
         let notice = if let Some(pos) = cat.staff_role_ids.iter().position(|r| r == role_id) {
             cat.staff_role_ids.remove(pos);
-            format!("Removed <@&{role_id}> from staff roles.")
+            match locale {
+                Locale::En => format!("Removed <@&{role_id}> from staff roles."),
+                Locale::Tr => format!("<@&{role_id}> yetkili rollerden kaldırıldı."),
+                Locale::De => format!("<@&{role_id}> aus den Team-Rollen entfernt."),
+            }
         } else {
             cat.staff_role_ids.push(role_id.clone());
-            format!("Added <@&{role_id}> to staff roles.")
+            match locale {
+                Locale::En => format!("Added <@&{role_id}> to staff roles."),
+                Locale::Tr => format!("<@&{role_id}> yetkili rollere eklendi."),
+                Locale::De => format!("<@&{role_id}> zu den Team-Rollen hinzugefügt."),
+            }
         };
         self.save_cat_and_render_editor(client, interaction, cat, &notice)
             .await;
@@ -711,12 +959,23 @@ impl TicketService {
         slug: &str,
         values: &[String],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(mut cat) = self.load_cat_or_overview(client, interaction, slug).await else {
             return;
         };
         let Some(channel_id) = values.first() else {
-            self.open_category_editor(client, interaction, &cat, "Please select a channel.")
-                .await;
+            self.open_category_editor(
+                client,
+                interaction,
+                &cat,
+                pick(
+                    locale,
+                    "Please select a channel.",
+                    "Lütfen bir kanal seçin.",
+                    "Bitte wähle einen Kanal aus.",
+                ),
+            )
+            .await;
             return;
         };
         if let Err(err) =
@@ -728,13 +987,13 @@ impl TicketService {
             return;
         }
         cat.log_channel_id = channel_id.clone();
-        self.save_cat_and_render_editor(
-            client,
-            interaction,
-            cat,
-            &format!("Set transcript log channel to <#{channel_id}>."),
-        )
-        .await;
+        let notice = match locale {
+            Locale::En => format!("Set transcript log channel to <#{channel_id}>."),
+            Locale::Tr => format!("Kayıt (transcript) kanalı <#{channel_id}> olarak ayarlandı."),
+            Locale::De => format!("Transkript-Logkanal auf <#{channel_id}> festgelegt."),
+        };
+        self.save_cat_and_render_editor(client, interaction, cat, &notice)
+            .await;
     }
 
     async fn mgr_set_parent_channel(
@@ -744,6 +1003,7 @@ impl TicketService {
         slug: &str,
         values: &[String],
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(mut cat) = self.load_cat_or_overview(client, interaction, slug).await else {
             return;
         };
@@ -752,7 +1012,12 @@ impl TicketService {
                 client,
                 interaction,
                 &cat,
-                "Please select a parent category.",
+                pick(
+                    locale,
+                    "Please select a parent category.",
+                    "Lütfen bir üst kategori seçin.",
+                    "Bitte wähle eine übergeordnete Kategorie aus.",
+                ),
             )
             .await;
             return;
@@ -766,13 +1031,13 @@ impl TicketService {
             return;
         }
         cat.parent_category_id = channel_id.clone();
-        self.save_cat_and_render_editor(
-            client,
-            interaction,
-            cat,
-            &format!("Set parent Discord category to <#{channel_id}>."),
-        )
-        .await;
+        let notice = match locale {
+            Locale::En => format!("Set parent Discord category to <#{channel_id}>."),
+            Locale::Tr => format!("Üst Discord kategorisi <#{channel_id}> olarak ayarlandı."),
+            Locale::De => format!("Übergeordnete Discord-Kategorie auf <#{channel_id}> festgelegt."),
+        };
+        self.save_cat_and_render_editor(client, interaction, cat, &notice)
+            .await;
     }
 
     async fn mgr_toggle_enabled(
@@ -781,18 +1046,21 @@ impl TicketService {
         interaction: &Interaction,
         slug: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(mut cat) = self.load_cat_or_overview(client, interaction, slug).await else {
             return;
         };
         cat.enabled = !cat.enabled;
-        let state = if cat.enabled { "enabled" } else { "disabled" };
-        self.save_cat_and_render_editor(
-            client,
-            interaction,
-            cat,
-            &format!("Category is now {state}."),
-        )
-        .await;
+        let notice = match (locale, cat.enabled) {
+            (Locale::En, true) => "Category is now enabled.",
+            (Locale::En, false) => "Category is now disabled.",
+            (Locale::Tr, true) => "Kategori artık etkin.",
+            (Locale::Tr, false) => "Kategori artık devre dışı.",
+            (Locale::De, true) => "Kategorie ist jetzt aktiviert.",
+            (Locale::De, false) => "Kategorie ist jetzt deaktiviert.",
+        };
+        self.save_cat_and_render_editor(client, interaction, cat, notice)
+            .await;
     }
 
     async fn mgr_open_edit_modal(
@@ -801,6 +1069,7 @@ impl TicketService {
         interaction: &Interaction,
         slug: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(cat) = self.load_cat_or_overview(client, interaction, slug).await else {
             return;
         };
@@ -809,11 +1078,18 @@ impl TicketService {
             kind: InteractionResponseType::Modal,
             data: Some(InteractionResponseData {
                 custom_id: format!("{TICKET_MGR_MODAL_PREFIX}edit:{}", cat.slug),
-                title: truncate_runes(&format!("Edit {}", cat.name), 45),
+                title: truncate_runes(
+                    &match locale {
+                        Locale::En => format!("Edit {}", cat.name),
+                        Locale::Tr => format!("Düzenle: {}", cat.name),
+                        Locale::De => format!("Bearbeiten: {}", cat.name),
+                    },
+                    45,
+                ),
                 components: vec![
                     modal_text_row(
                         "name",
-                        "Display name",
+                        pick(locale, "Display name", "Görünen ad", "Anzeigename"),
                         TextInputStyle::Short,
                         true,
                         &cat.name,
@@ -822,7 +1098,12 @@ impl TicketService {
                     ),
                     modal_text_row(
                         "description",
-                        "Description (optional)",
+                        pick(
+                            locale,
+                            "Description (optional)",
+                            "Açıklama (isteğe bağlı)",
+                            "Beschreibung (optional)",
+                        ),
                         TextInputStyle::Short,
                         false,
                         &cat.description,
@@ -831,7 +1112,12 @@ impl TicketService {
                     ),
                     modal_text_row(
                         "questions",
-                        "Questions separated by | (max 5, optional)",
+                        pick(
+                            locale,
+                            "Questions separated by | (max 5, optional)",
+                            "| ile ayrılmış sorular (en fazla 5)",
+                            "Fragen getrennt durch | (max. 5, optional)",
+                        ),
                         TextInputStyle::Paragraph,
                         false,
                         &joined_questions,
@@ -851,37 +1137,38 @@ impl TicketService {
         interaction: &Interaction,
         slug: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         match self
             .tickets
             .delete_category(&interaction.guild_id, slug)
             .await
         {
             Ok(true) => {
-                self.open_manage_panel(
-                    client,
-                    interaction,
-                    true,
-                    &format!("Deleted category `{slug}`."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Deleted category `{slug}`."),
+                    Locale::Tr => format!("`{slug}` kategorisi silindi."),
+                    Locale::De => format!("Kategorie `{slug}` gelöscht."),
+                };
+                self.open_manage_panel(client, interaction, true, &msg)
+                    .await;
             }
             Ok(false) => {
-                self.open_manage_panel(
-                    client,
-                    interaction,
-                    true,
-                    &format!("Category `{slug}` was not found."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Category `{slug}` was not found."),
+                    Locale::Tr => format!("`{slug}` kategorisi bulunamadı."),
+                    Locale::De => format!("Kategorie `{slug}` wurde nicht gefunden."),
+                };
+                self.open_manage_panel(client, interaction, true, &msg)
+                    .await;
             }
             Err(err) => {
-                self.open_manage_panel(
-                    client,
-                    interaction,
-                    true,
-                    &format!("Failed to delete category `{slug}`: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to delete category `{slug}`: {err}"),
+                    Locale::Tr => format!("`{slug}` kategorisi silinemedi: {err}"),
+                    Locale::De => format!("Kategorie `{slug}` konnte nicht gelöscht werden: {err}"),
+                };
+                self.open_manage_panel(client, interaction, true, &msg)
+                    .await;
             }
         }
     }
@@ -890,24 +1177,45 @@ impl TicketService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage support tickets.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage support tickets.",
+                    "Destek biletlerini yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Support-Tickets zu verwalten.",
+                ),
             )
             .await;
             return;
         }
         let Some(data) = interaction.modal_submit_data() else {
-            reply_ephemeral(client.as_ref(), &interaction, "Invalid form submission.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Invalid form submission.",
+                    "Geçersiz form gönderimi.",
+                    "Ungültige Formularübermittlung.",
+                ),
+            )
+            .await;
             return;
         };
         let Some(action) = data.custom_id.strip_prefix(TICKET_MGR_MODAL_PREFIX) else {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Unknown ticket manager form.",
+                pick(
+                    locale,
+                    "Unknown ticket manager form.",
+                    "Bilinmeyen bilet yöneticisi formu.",
+                    "Unbekanntes Ticket-Manager-Formular.",
+                ),
             )
             .await;
             return;
@@ -927,7 +1235,12 @@ impl TicketService {
                     client.as_ref(),
                     &interaction,
                     true,
-                    "Both slug and display name are required.",
+                    pick(
+                        locale,
+                        "Both slug and display name are required.",
+                        "Hem kısa ad hem de görünen ad zorunludur.",
+                        "Sowohl Slug als auch Anzeigename sind erforderlich.",
+                    ),
                 )
                 .await;
                 return;
@@ -947,22 +1260,28 @@ impl TicketService {
             };
             match self.tickets.upsert_category(new_cat, now_ms).await {
                 Ok(saved) => {
-                    self.open_manage_panel(
-                        client.as_ref(),
-                        &interaction,
-                        true,
-                        &format!("Added category **{}** (`{}`).", saved.name, saved.slug),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => {
+                            format!("Added category **{}** (`{}`).", saved.name, saved.slug)
+                        }
+                        Locale::Tr => {
+                            format!("**{}** (`{}`) kategorisi eklendi.", saved.name, saved.slug)
+                        }
+                        Locale::De => {
+                            format!("Kategorie **{}** (`{}`) hinzugefügt.", saved.name, saved.slug)
+                        }
+                    };
+                    self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                        .await;
                 }
                 Err(err) => {
-                    self.open_manage_panel(
-                        client.as_ref(),
-                        &interaction,
-                        true,
-                        &format!("Failed to add category: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to add category: {err}"),
+                        Locale::Tr => format!("Kategori eklenemedi: {err}"),
+                        Locale::De => format!("Kategorie konnte nicht hinzugefügt werden: {err}"),
+                    };
+                    self.open_manage_panel(client.as_ref(), &interaction, true, &msg)
+                        .await;
                 }
             }
             return;
@@ -981,7 +1300,12 @@ impl TicketService {
                     client.as_ref(),
                     &interaction,
                     &cat,
-                    "Display name cannot be empty.",
+                    pick(
+                        locale,
+                        "Display name cannot be empty.",
+                        "Görünen ad boş olamaz.",
+                        "Der Anzeigename darf nicht leer sein.",
+                    ),
                 )
                 .await;
                 return;
@@ -994,7 +1318,12 @@ impl TicketService {
                 client.as_ref(),
                 &interaction,
                 cat,
-                "Updated category details.",
+                pick(
+                    locale,
+                    "Updated category details.",
+                    "Kategori ayrıntıları güncellendi.",
+                    "Kategoriedetails aktualisiert.",
+                ),
             )
             .await;
             return;
@@ -1003,7 +1332,12 @@ impl TicketService {
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "Unknown ticket manager form.",
+            pick(
+                locale,
+                "Unknown ticket manager form.",
+                "Bilinmeyen bilet yöneticisi formu.",
+                "Unbekanntes Ticket-Manager-Formular.",
+            ),
         )
         .await;
     }

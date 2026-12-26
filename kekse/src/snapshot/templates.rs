@@ -15,7 +15,7 @@ use crate::bot::{
     RolePositionUpdate, Router, SuppressionGuard, DEFAULT_EMBED_COLOR,
 };
 use crate::config::SnapshotsConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{
     BypassScope, BypassTargetKind, GuildRepo, GuildSettings, LogRepo, NewTicketCategory,
     PendingConfirmation, SecurityRepo, SecuritySettings, SnapshotPeriod, SnapshotRecord,
@@ -352,10 +352,16 @@ impl TemplateService {
                     .await
             }
             _ => {
+                let locale = Locale::from_interaction(&interaction);
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown template subcommand.",
+                    pick(
+                        locale,
+                        "Unknown template subcommand.",
+                        "Bilinmeyen şablon alt komutu.",
+                        "Unbekannter Vorlagen-Unterbefehl.",
+                    ),
                 )
                 .await;
             }
@@ -382,6 +388,7 @@ impl TemplateService {
         actor_id: &str,
         raw_link: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let code = match parse_template_code(raw_link) {
             Ok(c) => c,
             Err(err) => {
@@ -393,12 +400,14 @@ impl TemplateService {
         let template = match client.fetch_discord_template(&code).await {
             Ok(t) => t,
             Err(err) => {
-                reply_ephemeral(
-                    client,
-                    interaction,
-                    &format!("Failed to load Discord template `{code}`: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load Discord template `{code}`: {err}"),
+                    Locale::Tr => format!("Discord şablonu `{code}` yüklenemedi: {err}"),
+                    Locale::De => {
+                        format!("Discord-Vorlage `{code}` konnte nicht geladen werden: {err}")
+                    }
+                };
+                reply_ephemeral(client, interaction, &msg).await;
                 return;
             }
         };
@@ -410,12 +419,14 @@ impl TemplateService {
         }) {
             Ok(j) => j,
             Err(err) => {
-                reply_ephemeral(
-                    client,
-                    interaction,
-                    &format!("Failed to serialize confirmation payload: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to serialize confirmation payload: {err}"),
+                    Locale::Tr => format!("Onay verisi hazırlanamadı: {err}"),
+                    Locale::De => {
+                        format!("Bestätigungsdaten konnten nicht serialisiert werden: {err}")
+                    }
+                };
+                reply_ephemeral(client, interaction, &msg).await;
                 return;
             }
         };
@@ -431,20 +442,38 @@ impl TemplateService {
             .count();
         let tpl_name = custom_template_display_name(&template);
         let tpl_desc = if template.description.trim().is_empty() {
-            "No description provided.".to_string()
+            pick(
+                locale,
+                "No description provided.",
+                "Açıklama sağlanmadı.",
+                "Keine Beschreibung vorhanden.",
+            )
+            .to_string()
         } else {
             template.description.clone()
         };
         let desc = truncate_runes(
-            &format!(
-                "Apply custom Discord template **{}** (`custom:{}`)?\n{}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} role(s) and {} channel(s) will be created.",
-                tpl_name,
-                code,
-                tpl_desc,
-                custom_roles,
-                template.snapshot.channels.len()
-            ),
+            &match locale {
+                Locale::En => format!(
+                    "Apply custom Discord template **{}** (`custom:{}`)?\n{}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} role(s) and {} channel(s) will be created.",
+                    tpl_name, code, tpl_desc, custom_roles, template.snapshot.channels.len()
+                ),
+                Locale::Tr => format!(
+                    "**{}** (`custom:{}`) özel Discord şablonu uygulansın mı?\n{}\n\n**Ne olacak:**\n1. Önce otomatik bir **güvenlik yedeği** alınacak (başarısız olursa iptal edilir).\n2. Tüm mevcut kanallar ve kaldırılabilir roller silinecek.\n3. {} rol ve {} kanal oluşturulacak.",
+                    tpl_name, code, tpl_desc, custom_roles, template.snapshot.channels.len()
+                ),
+                Locale::De => format!(
+                    "Eigene Discord-Vorlage **{}** (`custom:{}`) anwenden?\n{}\n\n**Was passieren wird:**\n1. Zuerst wird automatisch ein **Sicherheits-Snapshot** erstellt (Abbruch bei Fehler).\n2. Alle vorhandenen Kanäle und entfernbaren Rollen werden gelöscht.\n3. {} Rolle(n) und {} Kanal/Kanäle werden erstellt.",
+                    tpl_name, code, tpl_desc, custom_roles, template.snapshot.channels.len()
+                ),
+            },
             4000,
+        );
+        let title = pick(
+            locale,
+            "Confirm Custom Template Apply",
+            "Özel Şablon Uygulamayı Onayla",
+            "Eigene Vorlage bestätigen",
         );
 
         match self
@@ -454,7 +483,7 @@ impl TemplateService {
                 actor_id,
                 TEMPLATE_CONFIRM_ACTION,
                 &payload_json,
-                "Confirm Custom Template Apply",
+                title,
                 &desc,
             )
             .await
@@ -474,6 +503,7 @@ impl TemplateService {
         interaction: Interaction,
         conf: PendingConfirmation,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let _ = client
             .interaction_respond(
                 &interaction,
@@ -487,12 +517,12 @@ impl TemplateService {
         let payload: TemplateApplyPayload = match serde_json::from_str(&conf.payload_json) {
             Ok(p) => p,
             Err(err) => {
-                let _ = client
-                    .interaction_response_edit(
-                        &interaction,
-                        &format!("Invalid confirmation payload: {err}"),
-                    )
-                    .await;
+                let msg = match locale {
+                    Locale::En => format!("Invalid confirmation payload: {err}"),
+                    Locale::Tr => format!("Geçersiz onay verisi: {err}"),
+                    Locale::De => format!("Ungültige Bestätigungsdaten: {err}"),
+                };
+                let _ = client.interaction_response_edit(&interaction, &msg).await;
                 return;
             }
         };
@@ -501,12 +531,12 @@ impl TemplateService {
             let normalized_code = match parse_template_code(code) {
                 Ok(c) => c,
                 Err(err) => {
-                    let _ = client
-                        .interaction_response_edit(
-                            &interaction,
-                            &format!("Invalid custom template code: {err}"),
-                        )
-                        .await;
+                    let msg = match locale {
+                        Locale::En => format!("Invalid custom template code: {err}"),
+                        Locale::Tr => format!("Geçersiz özel şablon kodu: {err}"),
+                        Locale::De => format!("Ungültiger eigener Vorlagencode: {err}"),
+                    };
+                    let _ = client.interaction_response_edit(&interaction, &msg).await;
                     return;
                 }
             };
@@ -516,7 +546,12 @@ impl TemplateService {
                     let _ = client
                         .interaction_response_edit(
                             &interaction,
-                            "Custom template preview mismatch; aborted for safety.",
+                            pick(
+                                locale,
+                                "Custom template preview mismatch; aborted for safety.",
+                                "Özel şablon önizlemesi uyuşmuyor; güvenlik için iptal edildi.",
+                                "Vorschau der eigenen Vorlage stimmt nicht überein; aus Sicherheitsgründen abgebrochen.",
+                            ),
                         )
                         .await;
                     return;
@@ -526,27 +561,37 @@ impl TemplateService {
                 match client.fetch_discord_template(&normalized_code).await {
                     Ok(t) => t,
                     Err(err) => {
-                        let _ = client
-                            .interaction_response_edit(
-                                &interaction,
-                                &format!(
-                                    "Failed to fetch Discord template `{normalized_code}`: {err}"
-                                ),
-                            )
-                            .await;
+                        let msg = match locale {
+                            Locale::En => format!(
+                                "Failed to fetch Discord template `{normalized_code}`: {err}"
+                            ),
+                            Locale::Tr => format!(
+                                "Discord şablonu `{normalized_code}` alınamadı: {err}"
+                            ),
+                            Locale::De => format!(
+                                "Discord-Vorlage `{normalized_code}` konnte nicht abgerufen werden: {err}"
+                            ),
+                        };
+                        let _ = client.interaction_response_edit(&interaction, &msg).await;
                         return;
                     }
                 }
             };
 
             let display_name = custom_template_display_name(&template);
+            let accept_msg = match locale {
+                Locale::En => format!(
+                    "Confirmation accepted. Creating safety snapshot and applying custom template **{display_name}**..."
+                ),
+                Locale::Tr => format!(
+                    "Onay kabul edildi. Güvenlik yedeği alınıyor ve **{display_name}** özel şablonu uygulanıyor..."
+                ),
+                Locale::De => format!(
+                    "Bestätigung akzeptiert. Sicherheits-Snapshot wird erstellt und eigene Vorlage **{display_name}** wird angewendet..."
+                ),
+            };
             let _ = client
-                .interaction_response_edit(
-                    &interaction,
-                    &format!(
-                        "Confirmation accepted. Creating safety snapshot and applying custom template **{display_name}**..."
-                    ),
-                )
+                .interaction_response_edit(&interaction, &accept_msg)
                 .await;
 
             match self
@@ -573,24 +618,32 @@ impl TemplateService {
         }
 
         let Some(tpl) = find_template(&payload.template_key) else {
-            let _ = client
-                .interaction_response_edit(
-                    &interaction,
-                    &format!("Unknown template `{}`.", payload.template_key),
-                )
-                .await;
+            let msg = match locale {
+                Locale::En => format!("Unknown template `{}`.", payload.template_key),
+                Locale::Tr => format!("Bilinmeyen şablon `{}`.", payload.template_key),
+                Locale::De => format!("Unbekannte Vorlage `{}`.", payload.template_key),
+            };
+            let _ = client.interaction_response_edit(&interaction, &msg).await;
             return;
         };
 
         // Update confirmation message BEFORE taking snapshot & deleting channels.
+        let accept_msg = match locale {
+            Locale::En => format!(
+                "Confirmation accepted. Creating safety snapshot and applying template **{}**...",
+                tpl.name
+            ),
+            Locale::Tr => format!(
+                "Onay kabul edildi. Güvenlik yedeği alınıyor ve **{}** şablonu uygulanıyor...",
+                tpl.name
+            ),
+            Locale::De => format!(
+                "Bestätigung akzeptiert. Sicherheits-Snapshot wird erstellt und Vorlage **{}** wird angewendet...",
+                tpl.name
+            ),
+        };
         let _ = client
-            .interaction_response_edit(
-                &interaction,
-                &format!(
-                    "Confirmation accepted. Creating safety snapshot and applying template **{}**...",
-                    tpl.name
-                ),
-            )
+            .interaction_response_edit(&interaction, &accept_msg)
             .await;
 
         match self

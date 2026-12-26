@@ -20,7 +20,7 @@ use crate::bot::{
     DEFAULT_EMBED_COLOR,
 };
 use crate::config::TicketsConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{
     GuildRepo, GuildSettings, NewTicketCategory, SecurityRepo, StoreError, TicketCategory,
     TicketRecord, TicketRepo,
@@ -143,10 +143,16 @@ impl TicketService {
             "claim" => self.cmd_claim(client, interaction).await,
             "close" => self.cmd_close(client, interaction, &opts).await,
             _ => {
+                let locale = Locale::from_interaction(&interaction);
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown `/ticket` subcommand.",
+                    pick(
+                        locale,
+                        "Unknown `/ticket` subcommand.",
+                        "Bilinmeyen `/ticket` alt komutu.",
+                        "Unbekannter `/ticket`-Unterbefehl.",
+                    ),
                 )
                 .await;
             }
@@ -173,11 +179,17 @@ impl TicketService {
         }
 
         if action == "select" {
+            let locale = Locale::from_interaction(&interaction);
             let Some(slug) = data.values.first().cloned() else {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Please select a ticket category.",
+                    pick(
+                        locale,
+                        "Please select a ticket category.",
+                        "Lütfen bir destek bileti kategorisi seçin.",
+                        "Bitte wähle eine Ticket-Kategorie aus.",
+                    ),
                 )
                 .await;
                 return;
@@ -196,10 +208,16 @@ impl TicketService {
             "claim" => self.cmd_claim(client, interaction).await,
             "close" => self.cmd_close(client, interaction, &[]).await,
             _ => {
+                let locale = Locale::from_interaction(&interaction);
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown ticket control action.",
+                    pick(
+                        locale,
+                        "Unknown ticket control action.",
+                        "Bilinmeyen destek bileti kontrol işlemi.",
+                        "Unbekannte Ticket-Steuerungsaktion.",
+                    ),
                 )
                 .await;
             }
@@ -210,17 +228,33 @@ impl TicketService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.modal_submit_data() else {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Invalid ticket form submission.",
+                pick(
+                    locale,
+                    "Invalid ticket form submission.",
+                    "Geçersiz destek bileti form gönderimi.",
+                    "Ungültige Ticket-Formularübermittlung.",
+                ),
             )
             .await;
             return;
         };
         let Some(slug) = data.custom_id.strip_prefix(TICKET_MODAL_PREFIX) else {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown ticket form.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Unknown ticket form.",
+                    "Bilinmeyen destek bileti formu.",
+                    "Unbekanntes Ticket-Formular.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -236,7 +270,12 @@ impl TicketService {
                     &client,
                     &interaction,
                     deferred,
-                    "That ticket category is currently disabled.",
+                    pick(
+                        locale,
+                        "That ticket category is currently disabled.",
+                        "Bu destek bileti kategorisi şu anda devre dışı.",
+                        "Diese Ticket-Kategorie ist derzeit deaktiviert.",
+                    ),
                 )
                 .await;
                 return;
@@ -246,19 +285,23 @@ impl TicketService {
                     &client,
                     &interaction,
                     deferred,
-                    "That ticket category no longer exists.",
+                    pick(
+                        locale,
+                        "That ticket category no longer exists.",
+                        "Bu destek bileti kategorisi artık mevcut değil.",
+                        "Diese Ticket-Kategorie existiert nicht mehr.",
+                    ),
                 )
                 .await;
                 return;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to load ticket category: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load ticket category: {err}"),
+                    Locale::Tr => format!("Destek bileti kategorisi yüklenemedi: {err}"),
+                    Locale::De => format!("Ticket-Kategorie konnte nicht geladen werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
             }
         };
@@ -275,26 +318,32 @@ impl TicketService {
 
         let opener_id = invoker_id(&interaction);
         match self
-            .open_ticket_channel(
+            .open_ticket_channel_localized(
                 Arc::clone(&client),
                 &interaction.guild_id,
                 &opener_id,
                 &category,
                 &answers,
+                locale,
             )
             .await
         {
             Ok(ticket) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!(
+                let msg = match locale {
+                    Locale::En => format!(
                         "Ticket **#{}** created: <#{}>",
                         ticket.ticket_number, ticket.channel_id
                     ),
-                )
-                .await;
+                    Locale::Tr => format!(
+                        "Destek bileti **#{}** oluşturuldu: <#{}>",
+                        ticket.ticket_number, ticket.channel_id
+                    ),
+                    Locale::De => format!(
+                        "Ticket **#{}** erstellt: <#{}>",
+                        ticket.ticket_number, ticket.channel_id
+                    ),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Err(err) => {
                 reply_or_edit(&client, &interaction, deferred, &err).await;
@@ -308,11 +357,17 @@ impl TicketService {
         interaction: Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to configure tickets.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to configure tickets.",
+                    "Destek biletlerini yapılandırmak için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Tickets zu konfigurieren.",
+                ),
             )
             .await;
             return;
@@ -364,13 +419,16 @@ impl TicketService {
             match self.tickets.upsert_category(cat, now_ms).await {
                 Ok(saved) => created_slugs.push(saved.slug),
                 Err(err) => {
-                    reply_or_edit(
-                        &client,
-                        &interaction,
-                        deferred,
-                        &format!("Failed to seed default ticket categories: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to seed default ticket categories: {err}"),
+                        Locale::Tr => {
+                            format!("Varsayılan destek bileti kategorileri oluşturulamadı: {err}")
+                        }
+                        Locale::De => {
+                            format!("Standard-Ticket-Kategorien konnten nicht erstellt werden: {err}")
+                        }
+                    };
+                    reply_or_edit(&client, &interaction, deferred, &msg).await;
                     return;
                 }
             }
@@ -390,16 +448,21 @@ impl TicketService {
         )
         .await;
 
-        reply_or_edit(
-            &client,
-            &interaction,
-            deferred,
-            &format!(
+        let msg = match locale {
+            Locale::En => format!(
                 "Configured default ticket categories: `{}`.",
                 created_slugs.join("`, `")
             ),
-        )
-        .await;
+            Locale::Tr => format!(
+                "Varsayılan destek bileti kategorileri yapılandırıldı: `{}`.",
+                created_slugs.join("`, `")
+            ),
+            Locale::De => format!(
+                "Standard-Ticket-Kategorien eingerichtet: `{}`.",
+                created_slugs.join("`, `")
+            ),
+        };
+        reply_or_edit(&client, &interaction, deferred, &msg).await;
     }
 
     async fn cmd_category_add(
@@ -408,11 +471,17 @@ impl TicketService {
         interaction: Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage ticket categories.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage ticket categories.",
+                    "Destek bileti kategorilerini yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Ticket-Kategorien zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -426,7 +495,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "Slug must contain letters or numbers (e.g. `vip-support`).",
+                pick(
+                    locale,
+                    "Slug must contain letters or numbers (e.g. `vip-support`).",
+                    "Kısa ad (slug) harf veya rakam içermelidir (örn. `vip-support`).",
+                    "Der Slug muss Buchstaben oder Zahlen enthalten (z. B. `vip-support`).",
+                ),
             )
             .await;
             return;
@@ -440,7 +514,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "Category name cannot be empty.",
+                pick(
+                    locale,
+                    "Category name cannot be empty.",
+                    "Kategori adı boş olamaz.",
+                    "Der Kategoriename darf nicht leer sein.",
+                ),
             )
             .await;
             return;
@@ -505,27 +584,35 @@ impl TicketService {
             .await
         {
             Ok(saved) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!(
+                let msg = match locale {
+                    Locale::En => format!(
                         "Saved ticket category **{}** (`{}`) with {} modal question(s).",
                         saved.name,
                         saved.slug,
                         saved.questions.len()
                     ),
-                )
-                .await;
+                    Locale::Tr => format!(
+                        "**{}** (`{}`) destek bileti kategorisi {} form sorusuyla kaydedildi.",
+                        saved.name,
+                        saved.slug,
+                        saved.questions.len()
+                    ),
+                    Locale::De => format!(
+                        "Ticket-Kategorie **{}** (`{}`) gespeichert ({} Formularfrage(n)).",
+                        saved.name,
+                        saved.slug,
+                        saved.questions.len()
+                    ),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to save ticket category: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to save ticket category: {err}"),
+                    Locale::Tr => format!("Destek bileti kategorisi kaydedilemedi: {err}"),
+                    Locale::De => format!("Ticket-Kategorie konnte nicht gespeichert werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
         }
     }
@@ -536,11 +623,17 @@ impl TicketService {
         interaction: Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage ticket categories.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage ticket categories.",
+                    "Destek bileti kategorilerini yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Ticket-Kategorien zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -552,7 +645,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "Category slug is required.",
+                pick(
+                    locale,
+                    "Category slug is required.",
+                    "Kategori kısa adı (slug) zorunludur.",
+                    "Kategorie-Slug ist erforderlich.",
+                ),
             )
             .await;
             return;
@@ -564,31 +662,28 @@ impl TicketService {
             .await
         {
             Ok(true) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Removed ticket category `{slug}`."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Removed ticket category `{slug}`."),
+                    Locale::Tr => format!("`{slug}` destek bileti kategorisi kaldırıldı."),
+                    Locale::De => format!("Ticket-Kategorie `{slug}` entfernt."),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Ok(false) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Ticket category `{slug}` was not found."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Ticket category `{slug}` was not found."),
+                    Locale::Tr => format!("`{slug}` destek bileti kategorisi bulunamadı."),
+                    Locale::De => format!("Ticket-Kategorie `{slug}` wurde nicht gefunden."),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to remove ticket category: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to remove ticket category: {err}"),
+                    Locale::Tr => format!("Destek bileti kategorisi kaldırılamadı: {err}"),
+                    Locale::De => format!("Ticket-Kategorie konnte nicht entfernt werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
         }
     }
@@ -600,9 +695,16 @@ impl TicketService {
         target_channel_id: &str,
         title: Option<&str>,
         description: Option<&str>,
+        locale: Locale,
     ) -> Result<(), String> {
         if target_channel_id.is_empty() {
-            return Err("Target channel is required.".to_string());
+            return Err(pick(
+                locale,
+                "Target channel is required.",
+                "Hedef kanal zorunludur.",
+                "Zielkanal ist erforderlich.",
+            )
+            .to_string());
         }
         validate_channel_in_guild(client, guild_id, target_channel_id, "target channel").await?;
 
@@ -610,15 +712,22 @@ impl TicketService {
             .tickets
             .list_categories(guild_id)
             .await
-            .map_err(|err| format!("Failed to load ticket categories: {err}"))?
+            .map_err(|err| match locale {
+                Locale::En => format!("Failed to load ticket categories: {err}"),
+                Locale::Tr => format!("Destek bileti kategorileri yüklenemedi: {err}"),
+                Locale::De => format!("Ticket-Kategorien konnten nicht geladen werden: {err}"),
+            })?
             .into_iter()
             .filter(|c| c.enabled)
             .collect::<Vec<_>>();
         if categories.is_empty() {
-            return Err(
-                "No enabled ticket categories found. Run `/ticket setup-defaults` or `/ticket category-add` first."
-                    .to_string(),
-            );
+            return Err(pick(
+                locale,
+                "No enabled ticket categories found. Run `/ticket setup-defaults` or `/ticket category-add` first.",
+                "Etkin destek bileti kategorisi bulunamadı. Önce `/ticket setup-defaults` veya `/ticket category-add` çalıştırın.",
+                "Keine aktivierten Ticket-Kategorien gefunden. Führe zuerst `/ticket setup-defaults` oder `/ticket category-add` aus.",
+            )
+            .to_string());
         }
 
         let theme = self.guilds.get(guild_id).await.unwrap_or_default();
@@ -626,11 +735,21 @@ impl TicketService {
         let title = title
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Support Tickets");
+            .unwrap_or(pick(
+                locale,
+                "Support Tickets",
+                "Destek Biletleri",
+                "Support-Tickets",
+            ));
         let custom_desc = description.map(str::trim).filter(|s| !s.is_empty());
 
         let mut body = custom_desc
-            .unwrap_or("Select a category below to open a private support ticket.")
+            .unwrap_or(pick(
+                locale,
+                "Select a category below to open a private support ticket.",
+                "Özel bir destek bileti açmak için aşağıdan bir kategori seçin.",
+                "Wähle unten eine Kategorie aus, um ein privates Support-Ticket zu öffnen.",
+            ))
             .to_string();
         body.push_str("\n\n");
         for cat in &categories {
@@ -669,7 +788,13 @@ impl TicketService {
             components: vec![Component::SelectMenu {
                 kind: SelectMenuKind::String,
                 custom_id: format!("{TICKET_UI_PREFIX}select"),
-                placeholder: "Choose a ticket category...".to_string(),
+                placeholder: pick(
+                    locale,
+                    "Choose a ticket category...",
+                    "Bir destek bileti kategorisi seçin...",
+                    "Ticket-Kategorie auswählen...",
+                )
+                .to_string(),
                 min_values: Some(1),
                 max_values: Some(1),
                 options: select_options,
@@ -701,7 +826,17 @@ impl TicketService {
         client
             .channel_message_send_complex(target_channel_id, msg)
             .await
-            .map_err(|err| format!("Failed to post ticket panel in <#{target_channel_id}>: {err}"))
+            .map_err(|err| match locale {
+                Locale::En => {
+                    format!("Failed to post ticket panel in <#{target_channel_id}>: {err}")
+                }
+                Locale::Tr => {
+                    format!("Destek bileti paneli <#{target_channel_id}> kanalına gönderilemedi: {err}")
+                }
+                Locale::De => {
+                    format!("Ticket-Panel konnte nicht in <#{target_channel_id}> gesendet werden: {err}")
+                }
+            })
     }
 
     async fn cmd_panel(
@@ -710,11 +845,17 @@ impl TicketService {
         interaction: Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to post a ticket panel.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to post a ticket panel.",
+                    "Destek bileti paneli göndermek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um ein Ticket-Panel zu posten.",
+                ),
             )
             .await;
             return;
@@ -732,17 +873,19 @@ impl TicketService {
                 &target_channel_id,
                 sub_string(opts, "title"),
                 sub_string(opts, "description"),
+                locale,
             )
             .await
         {
             Ok(()) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Posted ticket panel to <#{target_channel_id}>."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Posted ticket panel to <#{target_channel_id}>."),
+                    Locale::Tr => {
+                        format!("Destek bileti paneli <#{target_channel_id}> kanalına gönderildi.")
+                    }
+                    Locale::De => format!("Ticket-Panel in <#{target_channel_id}> gepostet."),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Err(err) => {
                 reply_or_edit(&client, &interaction, deferred, &err).await;
@@ -756,6 +899,7 @@ impl TicketService {
         interaction: Interaction,
         slug: &str,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let opener_id = invoker_id(&interaction);
         if opener_id.is_empty() {
             return;
@@ -771,22 +915,37 @@ impl TicketService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "This ticket category is currently disabled.",
+                    pick(
+                        locale,
+                        "This ticket category is currently disabled.",
+                        "Bu destek bileti kategorisi şu anda devre dışı.",
+                        "Diese Ticket-Kategorie ist derzeit deaktiviert.",
+                    ),
                 )
                 .await;
                 return;
             }
             Ok(None) => {
-                reply_ephemeral(client.as_ref(), &interaction, "Ticket category not found.").await;
-                return;
-            }
-            Err(err) => {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    &format!("Failed to load ticket category: {err}"),
+                    pick(
+                        locale,
+                        "Ticket category not found.",
+                        "Destek bileti kategorisi bulunamadı.",
+                        "Ticket-Kategorie nicht gefunden.",
+                    ),
                 )
                 .await;
+                return;
+            }
+            Err(err) => {
+                let msg = match locale {
+                    Locale::En => format!("Failed to load ticket category: {err}"),
+                    Locale::Tr => format!("Destek bileti kategorisi yüklenemedi: {err}"),
+                    Locale::De => format!("Ticket-Kategorie konnte nicht geladen werden: {err}"),
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         };
@@ -797,25 +956,29 @@ impl TicketService {
             .await
         {
             Ok(count) if count >= self.max_open_per_user => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!(
-                        "You already have {count} open tickets (maximum {}). Please close an existing ticket first.",
-                        self.max_open_per_user
+                let max = self.max_open_per_user;
+                let msg = match locale {
+                    Locale::En => format!(
+                        "You already have {count} open tickets (maximum {max}). Please close an existing ticket first."
                     ),
-                )
-                .await;
+                    Locale::Tr => format!(
+                        "Zaten {count} açık destek biletiniz var (en fazla {max}). Lütfen önce mevcut bir bileti kapatın."
+                    ),
+                    Locale::De => format!(
+                        "Du hast bereits {count} offene Tickets (Maximum {max}). Bitte schließe zuerst ein bestehendes Ticket."
+                    ),
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
             }
             Ok(_) => {}
             Err(err) => {
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Failed to check open ticket limit: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to check open ticket limit: {err}"),
+                    Locale::Tr => format!("Açık destek bileti sınırı kontrol edilemedi: {err}"),
+                    Locale::De => format!("Limit für offene Tickets konnte nicht geprüft werden: {err}"),
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         }
@@ -823,26 +986,32 @@ impl TicketService {
         if category.questions.is_empty() {
             let deferred = defer_ephemeral(&client, &interaction).await;
             match self
-                .open_ticket_channel(
+                .open_ticket_channel_localized(
                     Arc::clone(&client),
                     &interaction.guild_id,
                     &opener_id,
                     &category,
                     &[],
+                    locale,
                 )
                 .await
             {
                 Ok(ticket) => {
-                    reply_or_edit(
-                        &client,
-                        &interaction,
-                        deferred,
-                        &format!(
+                    let msg = match locale {
+                        Locale::En => format!(
                             "Ticket **#{}** created: <#{}>",
                             ticket.ticket_number, ticket.channel_id
                         ),
-                    )
-                    .await;
+                        Locale::Tr => format!(
+                            "Destek bileti **#{}** oluşturuldu: <#{}>",
+                            ticket.ticket_number, ticket.channel_id
+                        ),
+                        Locale::De => format!(
+                            "Ticket **#{}** erstellt: <#{}>",
+                            ticket.ticket_number, ticket.channel_id
+                        ),
+                    };
+                    reply_or_edit(&client, &interaction, deferred, &msg).await;
                 }
                 Err(err) => {
                     reply_or_edit(&client, &interaction, deferred, &err).await;
@@ -851,6 +1020,12 @@ impl TicketService {
             return;
         }
 
+        let placeholder = pick(
+            locale,
+            "Enter your answer...",
+            "Yanıtınızı girin...",
+            "Deine Antwort eingeben...",
+        );
         let rows: Vec<ActionRow> = category
             .questions
             .iter()
@@ -861,7 +1036,7 @@ impl TicketService {
                     custom_id: format!("q_{idx}"),
                     label: truncate_runes(q, MAX_MODAL_LABEL_LEN),
                     style: TextInputStyle::Paragraph,
-                    placeholder: "Enter your answer...".to_string(),
+                    placeholder: placeholder.to_string(),
                     value: String::new(),
                     required: true,
                     min_length: None,
@@ -884,6 +1059,7 @@ impl TicketService {
         }
     }
 
+    #[cfg(test)]
     async fn open_ticket_channel(
         &self,
         client: Arc<dyn DiscordClient>,
@@ -892,16 +1068,39 @@ impl TicketService {
         category: &TicketCategory,
         answers: &[String],
     ) -> Result<TicketRecord, String> {
+        self.open_ticket_channel_localized(client, guild_id, opener_id, category, answers, Locale::En)
+            .await
+    }
+
+    async fn open_ticket_channel_localized(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        guild_id: &str,
+        opener_id: &str,
+        category: &TicketCategory,
+        answers: &[String],
+        locale: Locale,
+    ) -> Result<TicketRecord, String> {
         let open_count = self
             .tickets
             .count_open_tickets_by_opener(guild_id, opener_id)
             .await
-            .map_err(|e| format!("Failed to check open ticket limit: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to check open ticket limit: {e}"),
+                Locale::Tr => format!("Açık destek bileti sınırı kontrol edilemedi: {e}"),
+                Locale::De => format!("Limit für offene Tickets konnte nicht geprüft werden: {e}"),
+            })?;
         if open_count >= self.max_open_per_user {
-            return Err(format!(
-                "You already have {open_count} open tickets (maximum {}).",
-                self.max_open_per_user
-            ));
+            let max = self.max_open_per_user;
+            return Err(match locale {
+                Locale::En => format!("You already have {open_count} open tickets (maximum {max})."),
+                Locale::Tr => format!(
+                    "Zaten {open_count} açık destek biletiniz var (en fazla {max})."
+                ),
+                Locale::De => {
+                    format!("Du hast bereits {open_count} offene Tickets (Maximum {max}).")
+                }
+            });
         }
 
         check_bot_guild_permissions(client.as_ref(), guild_id, Permissions::MANAGE_CHANNELS)
@@ -1008,12 +1207,12 @@ impl TicketService {
 
         let mut fields = vec![
             EmbedField {
-                name: "Opener".to_string(),
+                name: pick(locale, "Opener", "Açan", "Erstellt von").to_string(),
                 value: format!("<@{opener_id}>"),
                 inline: true,
             },
             EmbedField {
-                name: "Category".to_string(),
+                name: pick(locale, "Category", "Kategori", "Kategorie").to_string(),
                 value: truncate_runes(&category.name, 1024),
                 inline: true,
             },
@@ -1029,7 +1228,7 @@ impl TicketService {
                 .get(idx)
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .unwrap_or("(no answer)");
+                .unwrap_or(pick(locale, "(no answer)", "(yanıt yok)", "(keine Antwort)"));
             fields.push(EmbedField {
                 name: truncate_runes(q, 256),
                 value: truncate_runes(ans, 1024),
@@ -1039,10 +1238,20 @@ impl TicketService {
 
         let mut embed = Embed {
             title: truncate_runes(
-                &format!("Ticket #{} — {}", ticket.ticket_number, category.name),
+                &match locale {
+                    Locale::En => format!("Ticket #{} — {}", ticket.ticket_number, category.name),
+                    Locale::Tr => format!("Bilet #{} — {}", ticket.ticket_number, category.name),
+                    Locale::De => format!("Ticket #{} — {}", ticket.ticket_number, category.name),
+                },
                 256,
             ),
-            description: "Staff will be with you shortly. Use the buttons below to claim or close this ticket.".to_string(),
+            description: pick(
+                locale,
+                "Staff will be with you shortly. Use the buttons below to claim or close this ticket.",
+                "Yetkili ekibimiz kısa süre içinde sizinle ilgilenecektir. Bu bileti üstlenmek veya kapatmak için aşağıdaki düğmeleri kullanın.",
+                "Unser Team kümmert sich in Kürze um dein Anliegen. Nutze die Schaltflächen unten, um dieses Ticket zu übernehmen oder zu schließen.",
+            )
+            .to_string(),
             fields,
             timestamp: Some(now.to_rfc3339_opts(SecondsFormat::Secs, true)),
             ..Default::default()
@@ -1059,14 +1268,21 @@ impl TicketService {
             components: vec![
                 Component::Button {
                     custom_id: format!("{TICKET_UI_PREFIX}claim"),
-                    label: "Claim Ticket".to_string(),
+                    label: pick(
+                        locale,
+                        "Claim Ticket",
+                        "Bileti Üstlen",
+                        "Ticket übernehmen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TICKET_UI_PREFIX}close"),
-                    label: "Close Ticket".to_string(),
+                    label: pick(locale, "Close Ticket", "Bileti Kapat", "Ticket schließen")
+                        .to_string(),
                     style: ButtonStyle::Danger,
                     disabled: false,
                     url: None,
@@ -1119,6 +1335,7 @@ impl TicketService {
     }
 
     async fn cmd_claim(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let deferred = defer_ephemeral(&client, &interaction).await;
         let caller_id = invoker_id(&interaction);
         let ticket = match self
@@ -1132,19 +1349,23 @@ impl TicketService {
                     &client,
                     &interaction,
                     deferred,
-                    "This channel is not an active ticket.",
+                    pick(
+                        locale,
+                        "This channel is not an active ticket.",
+                        "Bu kanal aktif bir destek bileti değil.",
+                        "Dieser Kanal ist kein aktives Ticket.",
+                    ),
                 )
                 .await;
                 return;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to look up ticket: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to look up ticket: {err}"),
+                    Locale::Tr => format!("Destek bileti sorgulanamadı: {err}"),
+                    Locale::De => format!("Ticket konnte nicht abgerufen werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
             }
         };
@@ -1154,7 +1375,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "This ticket is already closed.",
+                pick(
+                    locale,
+                    "This ticket is already closed.",
+                    "Bu destek bileti zaten kapatılmış.",
+                    "Dieses Ticket ist bereits geschlossen.",
+                ),
             )
             .await;
             return;
@@ -1175,7 +1401,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "Only ticket staff or members with Manage Channels can claim tickets.",
+                pick(
+                    locale,
+                    "Only ticket staff or members with Manage Channels can claim tickets.",
+                    "Biletleri yalnızca destek yetkilileri veya Kanalları Yönet iznine sahip üyeler üstlenebilir.",
+                    "Nur Ticket-Personal oder Mitglieder mit Kanäle verwalten können Tickets übernehmen.",
+                ),
             )
             .await;
             return;
@@ -1187,14 +1418,22 @@ impl TicketService {
             .await
         {
             Ok(true) => {
+                let announce = match locale {
+                    Locale::En => format!(
+                        "Ticket #{} claimed by <@{caller_id}>.",
+                        ticket.ticket_number
+                    ),
+                    Locale::Tr => format!(
+                        "Destek bileti #{} <@{caller_id}> tarafından üstlenildi.",
+                        ticket.ticket_number
+                    ),
+                    Locale::De => format!(
+                        "Ticket #{} wurde von <@{caller_id}> übernommen.",
+                        ticket.ticket_number
+                    ),
+                };
                 let _ = client
-                    .channel_message_send(
-                        &ticket.channel_id,
-                        &format!(
-                            "Ticket #{} claimed by <@{caller_id}>.",
-                            ticket.ticket_number
-                        ),
-                    )
+                    .channel_message_send(&ticket.channel_id, &announce)
                     .await;
                 self.emit_bot_log(
                     Arc::clone(&client),
@@ -1209,31 +1448,34 @@ impl TicketService {
                     },
                 )
                 .await;
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("You claimed ticket **#{}**.", ticket.ticket_number),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("You claimed ticket **#{}**.", ticket.ticket_number),
+                    Locale::Tr => format!("**#{}** numaralı bileti üstlendiniz.", ticket.ticket_number),
+                    Locale::De => format!("Du hast Ticket **#{}** übernommen.", ticket.ticket_number),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Ok(false) => {
                 reply_or_edit(
                     &client,
                     &interaction,
                     deferred,
-                    "Ticket could not be claimed (already closed).",
+                    pick(
+                        locale,
+                        "Ticket could not be claimed (already closed).",
+                        "Destek bileti üstlenilemedi (zaten kapalı).",
+                        "Ticket konnte nicht übernommen werden (bereits geschlossen).",
+                    ),
                 )
                 .await;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to claim ticket: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to claim ticket: {err}"),
+                    Locale::Tr => format!("Destek bileti üstlenilemedi: {err}"),
+                    Locale::De => format!("Ticket konnte nicht übernommen werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
         }
     }
@@ -1244,12 +1486,21 @@ impl TicketService {
         interaction: Interaction,
         opts: &[CommandOption],
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let deferred = defer_ephemeral(&client, &interaction).await;
         let caller_id = invoker_id(&interaction);
         let reason = sub_string(opts, "reason")
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Closed by user/staff".to_string());
+            .unwrap_or_else(|| {
+                pick(
+                    locale,
+                    "Closed by user/staff",
+                    "Kullanıcı/yetkili tarafından kapatıldı",
+                    "Von Benutzer/Team geschlossen",
+                )
+                .to_string()
+            });
 
         let ticket = match self
             .tickets
@@ -1262,19 +1513,23 @@ impl TicketService {
                     &client,
                     &interaction,
                     deferred,
-                    "This channel is not an active ticket.",
+                    pick(
+                        locale,
+                        "This channel is not an active ticket.",
+                        "Bu kanal aktif bir destek bileti değil.",
+                        "Dieser Kanal ist kein aktives Ticket.",
+                    ),
                 )
                 .await;
                 return;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to look up ticket: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to look up ticket: {err}"),
+                    Locale::Tr => format!("Destek bileti sorgulanamadı: {err}"),
+                    Locale::De => format!("Ticket konnte nicht abgerufen werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
             }
         };
@@ -1284,7 +1539,12 @@ impl TicketService {
                 &client,
                 &interaction,
                 deferred,
-                "This ticket is already closed.",
+                pick(
+                    locale,
+                    "This ticket is already closed.",
+                    "Bu destek bileti zaten kapatılmış.",
+                    "Dieses Ticket ist bereits geschlossen.",
+                ),
             )
             .await;
             return;
@@ -1308,9 +1568,19 @@ impl TicketService {
 
         if !can_close_ticket(&ticket, &caller_id, is_staff, has_manage_channels) {
             let msg = if ticket.claimed_by.is_empty() {
-                "Only ticket staff or members with Manage Channels can close this ticket."
+                pick(
+                    locale,
+                    "Only ticket staff or members with Manage Channels can close this ticket.",
+                    "Bu bileti yalnızca destek yetkilileri veya Kanalları Yönet iznine sahip üyeler kapatabilir.",
+                    "Nur Ticket-Personal oder Mitglieder mit Kanäle verwalten können dieses Ticket schließen.",
+                )
             } else {
-                "Only the staff member who claimed this ticket or members with Manage Channels can close it."
+                pick(
+                    locale,
+                    "Only the staff member who claimed this ticket or members with Manage Channels can close it.",
+                    "Bu bileti yalnızca üstlenen yetkili veya Kanalları Yönet iznine sahip üyeler kapatabilir.",
+                    "Nur das Teammitglied, das dieses Ticket übernommen hat, oder Mitglieder mit Kanäle verwalten können es schließen.",
+                )
             };
             reply_or_edit(&client, &interaction, deferred, msg).await;
             return;
@@ -1382,19 +1652,25 @@ impl TicketService {
                     &client,
                     &interaction,
                     deferred,
-                    "This ticket was already closed.",
+                    pick(
+                        locale,
+                        "This ticket was already closed.",
+                        "Bu destek bileti zaten kapatılmıştı.",
+                        "Dieses Ticket wurde bereits geschlossen.",
+                    ),
                 )
                 .await;
                 return;
             }
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to close ticket in database: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to close ticket in database: {err}"),
+                    Locale::Tr => format!("Destek bileti veritabanında kapatılamadı: {err}"),
+                    Locale::De => {
+                        format!("Ticket konnte in der Datenbank nicht geschlossen werden: {err}")
+                    }
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
             }
         }
@@ -1540,16 +1816,21 @@ impl TicketService {
         };
 
         // Reply before deleting the ticket channel so interaction response still succeeds.
-        reply_or_edit(
-            &client,
-            &interaction,
-            deferred,
-            &format!(
+        let close_msg = match locale {
+            Locale::En => format!(
                 "Closing ticket **#{}**. {transcript_note}",
                 ticket.ticket_number
             ),
-        )
-        .await;
+            Locale::Tr => format!(
+                "Destek bileti **#{}** kapatılıyor. {transcript_note}",
+                ticket.ticket_number
+            ),
+            Locale::De => format!(
+                "Ticket **#{}** wird geschlossen. {transcript_note}",
+                ticket.ticket_number
+            ),
+        };
+        reply_or_edit(&client, &interaction, deferred, &close_msg).await;
 
         if let Err(err) = client.guild_channel_delete(&ticket.channel_id).await {
             warn!(guild_id = %interaction.guild_id, channel_id = %ticket.channel_id, error = %err, "failed to delete closed ticket channel");
