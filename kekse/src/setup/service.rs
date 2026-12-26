@@ -8,6 +8,7 @@ use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
 use crate::escalation::EscalationService;
 use crate::feedback::FeedbackService;
+use crate::i18n::{pick, Locale};
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
@@ -102,11 +103,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -129,11 +136,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to send announcement embeds.",
+                pick(
+                    locale,
+                    "You do not have permission to send announcement embeds.",
+                    "Duyuru gömüsü gönderme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Ankündigungs-Embeds zu senden.",
+                ),
             )
             .await;
             return;
@@ -153,7 +166,12 @@ impl SetupService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Title and description are required.",
+                pick(
+                    locale,
+                    "Title and description are required.",
+                    "Başlık ve açıklama gereklidir.",
+                    "Titel und Beschreibung sind erforderlich.",
+                ),
             )
             .await;
             return;
@@ -173,7 +191,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to verify target channel.",
+                        pick(
+                            locale,
+                            "Failed to verify target channel.",
+                            "Hedef kanal doğrulanamadı.",
+                            "Zielkanal konnte nicht überprüft werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -182,7 +205,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Target channel must belong to this server.",
+                        pick(
+                            locale,
+                            "Target channel must belong to this server.",
+                            "Hedef kanal bu sunucuya ait olmalıdır.",
+                            "Der Zielkanal muss zu diesem Server gehören.",
+                        ),
                     )
                     .await;
                     return;
@@ -200,7 +228,12 @@ impl SetupService {
                             reply_ephemeral(
                                 client.as_ref(),
                                 &interaction,
-                                "You do not have permission to send embeds in that channel.",
+                                pick(
+                                    locale,
+                                    "You do not have permission to send embeds in that channel.",
+                                    "O kanalda gömü gönderme izniniz yok.",
+                                    "Du hast keine Berechtigung, in diesem Kanal Embeds zu senden.",
+                                ),
                             )
                             .await;
                             return;
@@ -211,7 +244,12 @@ impl SetupService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Failed to verify your permissions in that channel.",
+                            pick(
+                                locale,
+                                "Failed to verify your permissions in that channel.",
+                                "O kanaldaki izinleriniz doğrulanamadı.",
+                                "Deine Berechtigungen in diesem Kanal konnten nicht geprüft werden.",
+                            ),
                         )
                         .await;
                         return;
@@ -226,7 +264,12 @@ impl SetupService {
                             reply_ephemeral(
                                 client.as_ref(),
                                 &interaction,
-                                "I do not have permission to send embeds in that channel.",
+                                pick(
+                                    locale,
+                                    "I do not have permission to send embeds in that channel.",
+                                    "O kanalda gömü gönderme iznim yok.",
+                                    "Ich habe keine Berechtigung, in diesem Kanal Embeds zu senden.",
+                                ),
                             )
                             .await;
                             return;
@@ -237,7 +280,12 @@ impl SetupService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Failed to verify bot permissions in that channel.",
+                            pick(
+                                locale,
+                                "Failed to verify bot permissions in that channel.",
+                                "O kanaldaki bot izinleri doğrulanamadı.",
+                                "Bot-Berechtigungen in diesem Kanal konnten nicht geprüft werden.",
+                            ),
                         )
                         .await;
                         return;
@@ -291,18 +339,23 @@ impl SetupService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Failed to send announcement embed.",
+                pick(
+                    locale,
+                    "Failed to send announcement embed.",
+                    "Duyuru gömüsü gönderilemedi.",
+                    "Ankündigungs-Embed konnte nicht gesendet werden.",
+                ),
             )
             .await;
             return;
         }
 
-        reply_ephemeral(
-            client.as_ref(),
-            &interaction,
-            &format!("Announcement embed sent to <#{target_ch}>."),
-        )
-        .await;
+        let msg = match locale {
+            Locale::En => format!("Announcement embed sent to <#{target_ch}>."),
+            Locale::Tr => format!("Duyuru gömüsü <#{target_ch}> kanalına gönderildi."),
+            Locale::De => format!("Ankündigungs-Embed an <#{target_ch}> gesendet."),
+        };
+        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
     }
 
     pub(crate) async fn load_guild_settings_best_effort(&self, guild_id: &str) -> GuildSettings {
@@ -320,11 +373,11 @@ pub fn truncate_summary(s: &str, max_chars: usize) -> String {
     truncate_runes(s, max_chars)
 }
 
-pub(crate) fn format_mode_label(embed: bool) -> &'static str {
+pub(crate) fn format_mode_label_localized(embed: bool, locale: Locale) -> &'static str {
     if embed {
-        "Embed"
+        pick(locale, "Embed", "Gömü", "Embed")
     } else {
-        "Plain Text"
+        pick(locale, "Plain Text", "Düz Metin", "Klartext")
     }
 }
 

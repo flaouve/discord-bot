@@ -91,6 +91,10 @@ pub fn register_with_config(
                     kind: CommandOptionType::String,
                     name: "section".to_string(),
                     description: "Settings section to open directly".to_string(),
+                    description_localizations: tr_de_loc(
+                        "Doğrudan açılacak ayarlar bölümü",
+                        "Direkt zu öffnender Einstellungsbereich",
+                    ),
                     required: false,
                     choices: vec![
                         CommandChoice {
@@ -252,6 +256,7 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "title".to_string(),
                         description: "Embed title".to_string(),
+                        description_localizations: tr_de_loc("Gömü başlığı", "Embed-Titel"),
                         required: true,
                         ..Default::default()
                     },
@@ -259,6 +264,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "description".to_string(),
                         description: r"Embed body (use \n for new lines)".to_string(),
+                        description_localizations: tr_de_loc(
+                            r"Gömü metni (yeni satır için \n kullanın)",
+                            r"Embed-Text (\n für Zeilenumbrüche)",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -266,6 +275,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::Channel,
                         name: "channel".to_string(),
                         description: "Target channel (defaults to current channel)".to_string(),
+                        description_localizations: tr_de_loc(
+                            "Hedef kanal (varsayılan: bu kanal)",
+                            "Zielkanal (Standard: aktueller Kanal)",
+                        ),
                         channel_types: vec![ChannelType::GuildText],
                         ..Default::default()
                     },
@@ -275,6 +288,10 @@ pub fn register_with_config(
                         description:
                             "Hex color override (e.g. #FF5733; defaults to server embed color)"
                                 .to_string(),
+                        description_localizations: tr_de_loc(
+                            "Özel hex renk (örn. #FF5733; varsayılan: sunucu rengi)",
+                            "Hex-Farbe überschreiben (z. B. #FF5733)",
+                        ),
                         ..Default::default()
                     },
                     CommandOptionDef {
@@ -282,6 +299,10 @@ pub fn register_with_config(
                         name: "footer".to_string(),
                         description: "Footer override (defaults to server embed footer)"
                             .to_string(),
+                        description_localizations: tr_de_loc(
+                            "Alt bilgi metni (varsayılan: sunucu alt bilgisi)",
+                            "Fußzeile überschreiben (Standard: Server-Fußzeile)",
+                        ),
                         ..Default::default()
                     },
                 ],

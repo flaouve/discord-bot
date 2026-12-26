@@ -4,6 +4,7 @@ use crate::bot::{
     EmbedField, EmbedFooter, Interaction, InteractionResponse, InteractionResponseData,
     InteractionResponseType, Permissions, SelectMenuKind, TextInputStyle, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{FeedbackRecord, FeedbackTarget, GuildSettings};
 
 use super::{FeedbackService, FEEDBACK_MGR_UI_PREFIX, FEEDBACK_MODAL_PREFIX, FEEDBACK_UI_PREFIX};
@@ -243,11 +244,17 @@ impl FeedbackService {
         update: bool,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client,
                 interaction,
-                "You need Manage Server permission to manage feedback.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage feedback.",
+                    "Geri bildirimleri yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Feedback zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -260,7 +267,12 @@ impl FeedbackService {
                 reply_ephemeral(
                     client,
                     interaction,
-                    "Failed to load server settings. Please try again later.",
+                    pick(
+                        locale,
+                        "Failed to load server settings. Please try again later.",
+                        "Sunucu ayarları yüklenemedi. Lütfen daha sonra tekrar deneyin.",
+                        "Servereinstellungen konnten nicht geladen werden. Bitte versuche es später erneut.",
+                    ),
                 )
                 .await;
                 return;
@@ -273,7 +285,12 @@ impl FeedbackService {
                 reply_ephemeral(
                     client,
                     interaction,
-                    "Failed to load feedback entries. Please try again later.",
+                    pick(
+                        locale,
+                        "Failed to load feedback entries. Please try again later.",
+                        "Geri bildirim kayıtları yüklenemedi. Lütfen daha sonra tekrar deneyin.",
+                        "Feedback-Einträge konnten nicht geladen werden. Bitte versuche es später erneut.",
+                    ),
                 )
                 .await;
                 return;
@@ -290,7 +307,12 @@ impl FeedbackService {
                 reply_ephemeral(
                     client,
                     interaction,
-                    "Failed to load feedback entries. Please try again later.",
+                    pick(
+                        locale,
+                        "Failed to load feedback entries. Please try again later.",
+                        "Geri bildirim kayıtları yüklenemedi. Lütfen daha sonra tekrar deneyin.",
+                        "Feedback-Einträge konnten nicht geladen werden. Bitte versuche es später erneut.",
+                    ),
                 )
                 .await;
                 return;
@@ -301,15 +323,25 @@ impl FeedbackService {
         if !notice.trim().is_empty() {
             desc.push_str(&format!("> {}\n\n", notice.trim()));
         }
-        desc.push_str(&format!(
-            "Channel: {}\nSaved entries: **{}**",
-            channel_status(&settings.feedback_channel_id, "Not configured"),
-            count
-        ));
+        let ch_text = channel_status(
+            &settings.feedback_channel_id,
+            pick(locale, "Not configured", "Ayarlanmadı", "Nicht eingerichtet"),
+        );
+        desc.push_str(&match locale {
+            Locale::En => format!("Channel: {ch_text}\nSaved entries: **{count}**"),
+            Locale::Tr => format!("Kanal: {ch_text}\nKayıtlı geri bildirim: **{count}**"),
+            Locale::De => format!("Kanal: {ch_text}\nGespeicherte Einträge: **{count}**"),
+        });
         if recent.is_empty() {
-            desc.push_str("\n\nNo server feedback submitted yet.");
+            desc.push_str(pick(
+                locale,
+                "\n\nNo server feedback submitted yet.",
+                "\n\nHenüz sunucu geri bildirimi gönderilmedi.",
+                "\n\nNoch kein Server-Feedback eingegangen.",
+            ));
         }
 
+        let from_lbl = pick(locale, "From", "Gönderen", "Von");
         let fields: Vec<EmbedField> = recent
             .iter()
             .map(|entry| {
@@ -326,7 +358,7 @@ impl FeedbackService {
                 let body = if entry.subject.is_empty() {
                     entry.content.clone()
                 } else {
-                    format!("From <@{}>: {}", entry.user_id, entry.content)
+                    format!("{from_lbl} <@{}>: {}", entry.user_id, entry.content)
                 };
                 EmbedField {
                     name: truncate_runes(&heading, 256),
@@ -337,7 +369,13 @@ impl FeedbackService {
             .collect();
 
         let mut embed = Embed {
-            title: "Feedback — Manager".to_string(),
+            title: pick(
+                locale,
+                "Feedback — Manager",
+                "Geri Bildirim — Yönetici",
+                "Feedback — Verwaltung",
+            )
+            .to_string(),
             description: desc,
             fields,
             ..Default::default()
@@ -355,7 +393,13 @@ impl FeedbackService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}set_ch"),
-                    placeholder: "Select server feedback channel...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select server feedback channel...",
+                        "Sunucu geri bildirim kanalını seçin...",
+                        "Server-Feedback-Kanal auswählen...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options: Vec::new(),
@@ -367,21 +411,28 @@ impl FeedbackService {
                 components: vec![
                     Component::Button {
                         custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}clear_ch"),
-                        label: "Clear Channel".to_string(),
+                        label: pick(locale, "Clear Channel", "Kanalı Temizle", "Kanal leeren")
+                            .to_string(),
                         style: ButtonStyle::Danger,
                         disabled: settings.feedback_channel_id.is_empty(),
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{FEEDBACK_MGR_UI_PREFIX}refresh"),
-                        label: "Refresh".to_string(),
+                        label: pick(locale, "Refresh", "Yenile", "Aktualisieren").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: BACK_TO_SETTINGS_ID.to_string(),
-                        label: "Back to Settings".to_string(),
+                        label: pick(
+                            locale,
+                            "Back to Settings",
+                            "Ayarlara Dön",
+                            "Zurück zu Einstellungen",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,

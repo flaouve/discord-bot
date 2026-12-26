@@ -12,6 +12,7 @@ use crate::bot::types::{
     InteractionResponse, InteractionResponseData, InteractionResponseType, ModalInputValue,
     Permissions, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::snapshot::templates::all_templates;
 use crate::store::{all_categories, GuildSettings, LogSettings};
 
@@ -28,11 +29,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -57,12 +64,12 @@ impl SetupService {
             return;
         }
         if !is_valid_settings_section(&section) {
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                &format!("Unknown settings section {section:?}."),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Unknown settings section {section:?}."),
+                Locale::Tr => format!("Bilinmeyen ayarlar bölümü {section:?}."),
+                Locale::De => format!("Unbekannter Einstellungsbereich {section:?}."),
+            };
+            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             return;
         }
         if is_feature_section(&section) {
@@ -89,11 +96,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -325,12 +338,14 @@ impl SetupService {
                     .guild_member_nickname(&interaction.guild_id, "@me", "")
                     .await
                 {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to reset bot server nickname: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to reset bot server nickname: {err}"),
+                        Locale::Tr => format!("Bot sunucu takma adı sıfırlanamadı: {err}"),
+                        Locale::De => {
+                            format!("Bot-Server-Nickname konnte nicht zurückgesetzt werden: {err}")
+                        }
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
                 if !self
@@ -350,7 +365,17 @@ impl SetupService {
                 .await;
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown settings action.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown settings action.",
+                        "Bilinmeyen ayarlar işlemi.",
+                        "Unbekannte Einstellungsaktion.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -364,11 +389,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -430,7 +461,17 @@ impl SetupService {
                 .await;
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown settings modal.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown settings modal.",
+                        "Bilinmeyen ayarlar formu.",
+                        "Unbekanntes Einstellungsformular.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -441,21 +482,49 @@ impl SetupService {
         interaction: &Interaction,
         custom_id: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
-            reply_ephemeral(client, interaction, "Failed to load server settings.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
+            )
+            .await;
             return;
         };
         self.respond_modal(
             client,
             interaction,
             custom_id,
-            "Edit Welcome Message",
+            pick(
+                locale,
+                "Edit Welcome Message",
+                "Karşılama Mesajını Düzenle",
+                "Willkommensnachricht bearbeiten",
+            ),
             vec![ActionRow {
                 components: vec![Component::TextInput {
                     custom_id: "welcome_message".to_string(),
-                    label: "Welcome Message ({user}, {server})".to_string(),
+                    label: pick(
+                        locale,
+                        "Welcome Message ({user}, {server})",
+                        "Karşılama Mesajı ({user}, {server})",
+                        "Willkommensnachricht ({user}, {server})",
+                    )
+                    .to_string(),
                     style: TextInputStyle::Paragraph,
-                    placeholder: "Welcome {user} to {server}!".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Welcome {user} to {server}!",
+                        "Hoş geldin {user}, {server} sunucusuna!",
+                        "Willkommen {user} auf {server}!",
+                    )
+                    .to_string(),
                     value: cfg.welcome_message,
                     required: false,
                     min_length: None,
@@ -472,20 +541,42 @@ impl SetupService {
         interaction: &Interaction,
         custom_id: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
-            reply_ephemeral(client, interaction, "Failed to load server settings.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
+            )
+            .await;
             return;
         };
         self.respond_modal(
             client,
             interaction,
             custom_id,
-            "Edit Theme & Titles",
+            pick(
+                locale,
+                "Edit Theme & Titles",
+                "Tema ve Başlıkları Düzenle",
+                "Design & Titel bearbeiten",
+            ),
             vec![
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "color".to_string(),
-                        label: "Embed Color (Hex, e.g. #FF5733)".to_string(),
+                        label: pick(
+                            locale,
+                            "Embed Color (Hex, e.g. #FF5733)",
+                            "Gömü Rengi (Hex, örn. #FF5733)",
+                            "Embed-Farbe (Hex, z. B. #FF5733)",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
                         placeholder: format!("#{:06X}", self.default_embed_color),
                         value: cfg.embed_color,
@@ -497,9 +588,21 @@ impl SetupService {
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "footer".to_string(),
-                        label: "Embed Footer Text".to_string(),
+                        label: pick(
+                            locale,
+                            "Embed Footer Text",
+                            "Gömü Alt Bilgi Metni",
+                            "Embed-Fußzeilentext",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "Leave empty to clear".to_string(),
+                        placeholder: pick(
+                            locale,
+                            "Leave empty to clear",
+                            "Temizlemek için boş bırakın",
+                            "Zum Leeren frei lassen",
+                        )
+                        .to_string(),
                         value: cfg.embed_footer,
                         required: false,
                         min_length: None,
@@ -509,9 +612,16 @@ impl SetupService {
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "welcome_title".to_string(),
-                        label: "Welcome Embed Title".to_string(),
+                        label: pick(
+                            locale,
+                            "Welcome Embed Title",
+                            "Karşılama Gömü Başlığı",
+                            "Willkommens-Embed-Titel",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "Welcome!".to_string(),
+                        placeholder: pick(locale, "Welcome!", "Hoş Geldiniz!", "Willkommen!")
+                            .to_string(),
                         value: cfg.welcome_title,
                         required: false,
                         min_length: None,
@@ -521,9 +631,16 @@ impl SetupService {
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "rules_title".to_string(),
-                        label: "Rules Embed Title".to_string(),
+                        label: pick(
+                            locale,
+                            "Rules Embed Title",
+                            "Kurallar Gömü Başlığı",
+                            "Regeln-Embed-Titel",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "Server Rules".to_string(),
+                        placeholder: pick(locale, "Server Rules", "Sunucu Kuralları", "Serverregeln")
+                            .to_string(),
                         value: cfg.rules_title,
                         required: false,
                         min_length: None,
@@ -533,9 +650,21 @@ impl SetupService {
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "modlog_title".to_string(),
-                        label: "Modlog Title ({action})".to_string(),
+                        label: pick(
+                            locale,
+                            "Modlog Title ({action})",
+                            "Modlog Başlığı ({action})",
+                            "Modlog-Titel ({action})",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "Moderation: {action}".to_string(),
+                        placeholder: pick(
+                            locale,
+                            "Moderation: {action}",
+                            "Moderasyon: {action}",
+                            "Moderation: {action}",
+                        )
+                        .to_string(),
                         value: cfg.modlog_title,
                         required: false,
                         min_length: None,
@@ -553,19 +682,41 @@ impl SetupService {
         interaction: &Interaction,
         custom_id: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
-            reply_ephemeral(client, interaction, "Failed to load server settings.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
+            )
+            .await;
             return;
         };
         self.respond_modal(
             client,
             interaction,
             custom_id,
-            "Edit Bot Nickname",
+            pick(
+                locale,
+                "Edit Bot Nickname",
+                "Bot Takma Adını Düzenle",
+                "Bot-Nickname bearbeiten",
+            ),
             vec![ActionRow {
                 components: vec![Component::TextInput {
                     custom_id: "nickname".to_string(),
-                    label: "Bot Nickname (leave empty to reset)".to_string(),
+                    label: pick(
+                        locale,
+                        "Bot Nickname (leave empty to reset)",
+                        "Bot Takma Adı (sıfırlamak için boş bırakın)",
+                        "Bot-Nickname (leer zum Zurücksetzen)",
+                    )
+                    .to_string(),
                     style: TextInputStyle::Short,
                     placeholder: self.bot_name.clone(),
                     value: cfg.bot_nickname,
@@ -651,16 +802,19 @@ impl SetupService {
             .get("nickname")
             .map(|s| s.trim().to_string())
             .unwrap_or_default();
+        let locale = Locale::from_interaction(interaction);
         if let Err(err) = client
             .guild_member_nickname(&interaction.guild_id, "@me", &nick)
             .await
         {
-            reply_ephemeral(
-                client,
-                interaction,
-                &format!("Failed to update bot server profile: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Failed to update bot server profile: {err}"),
+                Locale::Tr => format!("Bot sunucu profili güncellenemedi: {err}"),
+                Locale::De => {
+                    format!("Bot-Serverprofil konnte nicht aktualisiert werden: {err}")
+                }
+            };
+            reply_ephemeral(client, interaction, &msg).await;
             return false;
         }
         self.mutate_guild_settings(client, interaction, |cfg| {
@@ -678,15 +832,36 @@ impl SetupService {
     where
         F: FnOnce(&mut GuildSettings),
     {
+        let locale = Locale::from_interaction(interaction);
         let guild_mutex = self.guild_lock(&interaction.guild_id);
         let _guard = guild_mutex.lock().await;
         let Ok(mut cfg) = self.guilds.get(&interaction.guild_id).await else {
-            reply_ephemeral(client, interaction, "Failed to load server settings.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
+            )
+            .await;
             return false;
         };
         f(&mut cfg);
         if self.guilds.upsert(cfg).await.is_err() {
-            reply_ephemeral(client, interaction, "Failed to save server settings.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to save server settings.",
+                    "Sunucu ayarları kaydedilemedi.",
+                    "Servereinstellungen konnten nicht gespeichert werden.",
+                ),
+            )
+            .await;
             return false;
         }
         true
@@ -730,13 +905,24 @@ impl SetupService {
         interaction: &Interaction,
         section: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         if section == "logging" {
             self.open_log_panel(client, interaction, InteractionResponseType::UpdateMessage)
                 .await;
             return;
         }
         if !is_valid_settings_section(section) {
-            reply_ephemeral(client.as_ref(), interaction, "Unknown settings section.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                interaction,
+                pick(
+                    locale,
+                    "Unknown settings section.",
+                    "Bilinmeyen ayarlar bölümü.",
+                    "Unbekannter Einstellungsbereich.",
+                ),
+            )
+            .await;
             return;
         }
         if is_feature_section(section) {
@@ -760,6 +946,13 @@ impl SetupService {
         section: &str,
         update: bool,
     ) {
+        let locale = Locale::from_interaction(interaction);
+        let not_cfg = pick(
+            locale,
+            "That feature module is not configured.",
+            "Bu özellik modülü yapılandırılmamış.",
+            "Dieses Funktionsmodul ist nicht eingerichtet.",
+        );
         if matches!(section, "snapshots" | "templates") {
             let actor_id = invoker_id(interaction);
             if let Err(err) =
@@ -771,24 +964,14 @@ impl SetupService {
         }
 
         let Some(deps) = self.features() else {
-            reply_ephemeral(
-                client,
-                interaction,
-                "That feature module is not configured.",
-            )
-            .await;
+            reply_ephemeral(client, interaction, not_cfg).await;
             return;
         };
 
         match section {
             "security" => {
                 let Some(svc) = deps.security_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_panel_at(client, interaction, "overview", update, "")
@@ -796,12 +979,7 @@ impl SetupService {
             }
             "bypass" => {
                 let Some(svc) = deps.security_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_bypass_panel(client, interaction, None, update, "")
@@ -809,66 +987,51 @@ impl SetupService {
             }
             "escalation" => {
                 let Some(svc) = deps.escalation_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "tickets" => {
                 let Some(svc) = deps.ticket_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_manage_panel(client, interaction, update, "").await;
             }
             "snapshots" => {
                 let Some(svc) = deps.snapshot_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "templates" => {
                 let Some(svc) = deps.template_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
             "feedback" => {
                 let Some(svc) = deps.feedback_svc.as_ref() else {
-                    reply_ephemeral(
-                        client,
-                        interaction,
-                        "That feature module is not configured.",
-                    )
-                    .await;
+                    reply_ephemeral(client, interaction, not_cfg).await;
                     return;
                 };
                 svc.open_manage_panel(client, interaction, update, "").await;
             }
             _ => {
-                reply_ephemeral(client, interaction, "Unknown settings section.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Unknown settings section.",
+                        "Bilinmeyen ayarlar bölümü.",
+                        "Unbekannter Einstellungsbereich.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -880,11 +1043,17 @@ impl SetupService {
         section: &str,
         resp_type: InteractionResponseType,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Failed to load server settings.",
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
             )
             .await;
             return;
@@ -897,16 +1066,17 @@ impl SetupService {
         };
 
         let (mut embed, components) = match section {
-            "moderation" => self.build_settings_moderation(&cfg),
-            "onboarding" => self.build_settings_onboarding(&cfg),
-            "appearance" => self.build_settings_appearance(&cfg),
-            "profile" => self.build_settings_profile(&cfg),
+            "moderation" => self.build_settings_moderation(&cfg, locale),
+            "onboarding" => self.build_settings_onboarding(&cfg, locale),
+            "appearance" => self.build_settings_appearance(&cfg, locale),
+            "profile" => self.build_settings_profile(&cfg, locale),
             _ => {
                 self.build_settings_overview(
                     client.as_ref(),
                     &interaction.guild_id,
                     &cfg,
                     log_cfg.as_ref(),
+                    locale,
                 )
                 .await
             }
@@ -950,74 +1120,115 @@ impl SetupService {
         guild_id: &str,
         cfg: &GuildSettings,
         log_cfg: Option<&LogSettings>,
+        locale: Locale,
     ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
+        let default_lbl = pick(locale, "Default", "Varsayılan", "Standard");
         let guild_name = client.guild_name(guild_id);
-        let mut desc = format!(
-            "Select a category below to configure **{}** for this server.",
-            self.bot_name
-        );
+        let mut desc = match locale {
+            Locale::En => format!(
+                "Select a category below to configure **{}** for this server.",
+                self.bot_name
+            ),
+            Locale::Tr => format!(
+                "Bu sunucuda **{}** ayarlarını yapılandırmak için aşağıdan bir kategori seçin.",
+                self.bot_name
+            ),
+            Locale::De => format!(
+                "Wähle unten eine Kategorie, um **{}** für diesen Server zu konfigurieren.",
+                self.bot_name
+            ),
+        };
         if !guild_name.is_empty() {
-            desc = format!("**Server:** {guild_name}\n{desc}");
+            let server_lbl = pick(locale, "Server", "Sunucu", "Server");
+            desc = format!("**{server_lbl}:** {guild_name}\n{desc}");
         }
 
         let mod_status = if cfg.modlog_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.modlog_channel_id)
         };
 
         let wel_ch = if cfg.welcome_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.welcome_channel_id)
         };
         let wel_msg = if cfg.welcome_message.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
-            "🟢 Custom message set".to_string()
+            pick(
+                locale,
+                "🟢 Custom message set",
+                "🟢 Özel mesaj ayarlandı",
+                "🟢 Eigene Nachricht gesetzt",
+            )
+            .to_string()
         };
         let auto_role = if cfg.autorole_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <@&{}>", cfg.autorole_id)
         };
 
         let color_status = if cfg.embed_color.is_empty() {
-            format!("⚪ Default (`#{:06X}`)", self.default_embed_color)
+            format!("⚪ {default_lbl} (`#{:06X}`)", self.default_embed_color)
         } else {
             format!("🟢 `{}`", cfg.embed_color)
         };
         let footer_status = if cfg.embed_footer.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 {}", truncate_summary(&cfg.embed_footer, 60))
         };
 
         let nick_status = if cfg.bot_nickname.is_empty() {
-            format!("⚪ Default ({})", self.bot_name)
+            format!("⚪ {default_lbl} ({})", self.bot_name)
         } else {
             format!("🟢 **{}**", cfg.bot_nickname)
         };
 
         let mut fields = vec![
             EmbedField {
-                name: "Moderation".to_string(),
-                value: format!("Modlog Channel: {mod_status}"),
+                name: pick(locale, "Moderation", "Moderasyon", "Moderation").to_string(),
+                value: format!(
+                    "{}: {mod_status}",
+                    pick(locale, "Modlog Channel", "Modlog Kanalı", "Modlog-Kanal")
+                ),
                 inline: true,
             },
             EmbedField {
-                name: "Bot Profile".to_string(),
-                value: format!("Nickname: {nick_status}"),
+                name: pick(locale, "Bot Profile", "Bot Profili", "Bot-Profil").to_string(),
+                value: format!(
+                    "{}: {nick_status}",
+                    pick(locale, "Nickname", "Takma Ad", "Nickname")
+                ),
                 inline: true,
             },
             EmbedField {
-                name: "Appearance & Theme".to_string(),
-                value: format!("Color: {color_status}\nFooter: {footer_status}"),
+                name: pick(
+                    locale,
+                    "Appearance & Theme",
+                    "Görünüm ve Tema",
+                    "Erscheinungsbild & Design",
+                )
+                .to_string(),
+                value: format!(
+                    "{}: {color_status}\n{}: {footer_status}",
+                    pick(locale, "Color", "Renk", "Farbe"),
+                    pick(locale, "Footer", "Alt Bilgi", "Fußzeile")
+                ),
                 inline: true,
             },
             EmbedField {
-                name: "Onboarding".to_string(),
-                value: format!("Channel: {wel_ch}\nMessage: {wel_msg}\nAutorole: {auto_role}"),
+                name: pick(locale, "Onboarding", "Karşılama", "Onboarding").to_string(),
+                value: format!(
+                    "{}: {wel_ch}\n{}: {wel_msg}\n{}: {auto_role}",
+                    pick(locale, "Channel", "Kanal", "Kanal"),
+                    pick(locale, "Message", "Mesaj", "Nachricht"),
+                    pick(locale, "Autorole", "Otomatik Rol", "Autorolle")
+                ),
                 inline: false,
             },
         ];
@@ -1031,17 +1242,32 @@ impl SetupService {
             let log_ch = if !lcfg.single_channel_id.is_empty() {
                 format!("🟢 <#{}>", lcfg.single_channel_id)
             } else if !cfg.modlog_channel_id.is_empty() {
-                format!("🟢 <#{}> (modlog fallback)", cfg.modlog_channel_id)
+                let fb = pick(
+                    locale,
+                    "modlog fallback",
+                    "modlog yedeği",
+                    "Modlog-Fallback",
+                );
+                format!("🟢 <#{}> ({fb})", cfg.modlog_channel_id)
             } else {
-                "⚪ Not set".to_string()
+                not_set.to_string()
             };
             fields.push(EmbedField {
-                name: "Event Logging".to_string(),
+                name: pick(
+                    locale,
+                    "Event Logging",
+                    "Olay Kayıtları",
+                    "Ereignisprotokollierung",
+                )
+                .to_string(),
                 value: format!(
-                    "Routing: `{}` | Categories: **{}/{}** ON\nPrimary Channel: {}",
+                    "{}: `{}` | {}: **{}/{}** ON\n{}: {}",
+                    pick(locale, "Routing", "Yönlendirme", "Weiterleitung"),
                     lcfg.routing_mode,
+                    pick(locale, "Categories", "Kategoriler", "Kategorien"),
                     enabled_cats,
                     cats.len(),
+                    pick(locale, "Primary Channel", "Birincil Kanal", "Primärkanal"),
                     log_ch
                 ),
                 inline: false,
@@ -1101,37 +1327,78 @@ impl SetupService {
             };
 
             let lockdown_str = if lockdown_active {
-                "🔴 Lockdown ACTIVE"
+                pick(
+                    locale,
+                    "🔴 Lockdown ACTIVE",
+                    "🔴 Kilitleme AKTİF",
+                    "🔴 Lockdown AKTIV",
+                )
             } else {
-                "🟢 Normal"
+                pick(locale, "🟢 Normal", "🟢 Normal", "🟢 Normal")
             };
             fields.push(EmbedField {
-                name: "Security & Protection".to_string(),
+                name: pick(
+                    locale,
+                    "Security & Protection",
+                    "Güvenlik ve Koruma",
+                    "Sicherheit & Schutz",
+                )
+                .to_string(),
                 value: format!(
-                    "Modules: **{enabled_modules}/6** ON | Bypass: **{bypass_count}**\nStatus: {lockdown_str}"
+                    "{}: **{enabled_modules}/6** ON | {}: **{bypass_count}**\n{}: {lockdown_str}",
+                    pick(locale, "Modules", "Modüller", "Module"),
+                    pick(locale, "Bypass", "İstisnalar", "Ausnahmen"),
+                    pick(locale, "Status", "Durum", "Status")
                 ),
                 inline: true,
             });
             fields.push(EmbedField {
-                name: "Escalation & Tickets".to_string(),
+                name: pick(
+                    locale,
+                    "Escalation & Tickets",
+                    "Kademelendirme ve Talepler",
+                    "Eskalation & Tickets",
+                )
+                .to_string(),
                 value: format!(
-                    "Escalation: {} ({tier_count} tiers)\nTicket Categories: **{ticket_cat_count}**",
-                    status_badge(esc_enabled)
+                    "{}: {} ({tier_count} {})\n{}: **{ticket_cat_count}**",
+                    pick(locale, "Escalation", "Kademelendirme", "Eskalation"),
+                    status_badge(esc_enabled),
+                    pick(locale, "tiers", "seviye", "Stufen"),
+                    pick(
+                        locale,
+                        "Ticket Categories",
+                        "Talep Kategorileri",
+                        "Ticket-Kategorien"
+                    )
                 ),
                 inline: true,
             });
             fields.push(EmbedField {
-                name: "Snapshots & Templates".to_string(),
+                name: pick(
+                    locale,
+                    "Snapshots & Templates",
+                    "Anlık Görüntüler ve Şablonlar",
+                    "Snapshots & Vorlagen",
+                )
+                .to_string(),
                 value: format!(
-                    "Snapshots: **{snap_count}/{snap_limit}**\nTemplates: **{}** built-in",
-                    all_templates().len()
+                    "{}: **{snap_count}/{snap_limit}**\n{}: **{}** {}",
+                    pick(locale, "Snapshots", "Anlık Görüntüler", "Snapshots"),
+                    pick(locale, "Templates", "Şablonlar", "Vorlagen"),
+                    all_templates().len(),
+                    pick(locale, "built-in", "yerleşik", "integriert")
                 ),
                 inline: true,
             });
         }
 
         let embed = Embed {
-            title: format!("{} Settings — Overview", self.bot_name),
+            title: match locale {
+                Locale::En => format!("{} Settings — Overview", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — Genel Bakış", self.bot_name),
+                Locale::De => format!("{} Einstellungen — Übersicht", self.bot_name),
+            },
             description: desc,
             fields,
             ..Default::default()
@@ -1140,35 +1407,36 @@ impl SetupService {
         let mut components = vec![ActionRow {
             components: vec![
                 Component::Button {
-                    label: "Moderation".to_string(),
+                    label: pick(locale, "Moderation", "Moderasyon", "Moderation").to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:moderation"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Onboarding".to_string(),
+                    label: pick(locale, "Onboarding", "Karşılama", "Onboarding").to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:onboarding"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Appearance".to_string(),
+                    label: pick(locale, "Appearance", "Görünüm", "Design").to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:appearance"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Bot Profile".to_string(),
+                    label: pick(locale, "Bot Profile", "Bot Profili", "Bot-Profil").to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:profile"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Event Logging".to_string(),
+                    label: pick(locale, "Event Logging", "Olay Kayıtları", "Protokollierung")
+                        .to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:logging"),
                     disabled: false,
@@ -1182,57 +1450,130 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::String,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav_select"),
-                    placeholder: "Open Protection & Management panel...".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Open Protection & Management panel...",
+                        "Koruma ve Yönetim panelini aç...",
+                        "Schutz- & Verwaltungspanel öffnen...",
+                    )
+                    .to_string(),
                     min_values: Some(1),
                     max_values: Some(1),
                     options: vec![
                         SelectOption {
-                            label: "Security & Filters".to_string(),
+                            label: pick(
+                                locale,
+                                "Security & Filters",
+                                "Güvenlik ve Filtreler",
+                                "Sicherheit & Filter",
+                            )
+                            .to_string(),
                             value: "security".to_string(),
-                            description: "Filters, anti-raid, anti-nuke, quarantine & jail"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Filters, anti-raid, anti-nuke, quarantine & jail",
+                                "Filtreler, anti-raid, anti-nuke, karantina ve hapis",
+                                "Filter, Anti-Raid, Anti-Nuke, Quarantäne & Jail",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Security Bypass".to_string(),
+                            label: pick(
+                                locale,
+                                "Security Bypass",
+                                "Güvenlik İstisnaları",
+                                "Sicherheitsausnahmen",
+                            )
+                            .to_string(),
                             value: "bypass".to_string(),
-                            description: "Manage role and user bypass/whitelist entries"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Manage role and user bypass/whitelist entries",
+                                "Rol ve kullanıcı istisna/beyaz liste kayıtlarını yönet",
+                                "Rollen- und Benutzer-Ausnahmen verwalten",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Escalation".to_string(),
+                            label: pick(locale, "Escalation", "Kademelendirme", "Eskalation")
+                                .to_string(),
                             value: "escalation".to_string(),
-                            description: "Points, decay rate, rule weights & punishment tiers"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Points, decay rate, rule weights & punishment tiers",
+                                "Puanlar, düşüş oranı, kural ağırlıkları ve ceza seviyeleri",
+                                "Punkte, Abbau, Regelgewichte & Strafstufen",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Support Tickets".to_string(),
+                            label: pick(
+                                locale,
+                                "Support Tickets",
+                                "Destek Talepleri",
+                                "Support-Tickets",
+                            )
+                            .to_string(),
                             value: "tickets".to_string(),
-                            description: "Categories, modal forms & ticket panel publisher"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Categories, modal forms & ticket panel publisher",
+                                "Kategoriler, form alanları ve talep paneli yayınlayıcı",
+                                "Kategorien, Formulare & Ticket-Panel-Veröffentlichung",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Server Snapshots".to_string(),
+                            label: pick(
+                                locale,
+                                "Server Snapshots",
+                                "Anlık Görüntüler",
+                                "Server-Snapshots",
+                            )
+                            .to_string(),
                             value: "snapshots".to_string(),
-                            description: "Create, inspect, restore & configure quotas (Admin)"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Create, inspect, restore & configure quotas (Admin)",
+                                "Oluştur, incele, geri yükle ve kotaları ayarla (Yönetici)",
+                                "Erstellen, prüfen, wiederherstellen & Quotas (Admin)",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Server Templates".to_string(),
+                            label: pick(
+                                locale,
+                                "Server Templates",
+                                "Sunucu Şablonları",
+                                "Server-Vorlagen",
+                            )
+                            .to_string(),
                             value: "templates".to_string(),
-                            description: "Preview and apply built-in server blueprints (Admin)"
-                                .to_string(),
+                            description: pick(
+                                locale,
+                                "Preview and apply built-in server blueprints (Admin)",
+                                "Yerleşik sunucu şablonlarını önizle ve uygula (Yönetici)",
+                                "Integrierte Server-Vorlagen ansehen & anwenden (Admin)",
+                            )
+                            .to_string(),
                             default: false,
                         },
                         SelectOption {
-                            label: "Feedback".to_string(),
-                            value: "feedback".to_string(),
-                            description: "Configure feedback channel and review recent submissions"
+                            label: pick(locale, "Feedback", "Geri Bildirim", "Feedback")
                                 .to_string(),
+                            value: "feedback".to_string(),
+                            description: pick(
+                                locale,
+                                "Configure feedback channel and review recent submissions",
+                                "Geri bildirim kanalını ayarla ve son gönderimleri incele",
+                                "Feedback-Kanal einrichten und Einsendungen prüfen",
+                            )
+                            .to_string(),
                             default: false,
                         },
                     ],
@@ -1243,35 +1584,35 @@ impl SetupService {
             components.push(ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Security".to_string(),
+                        label: pick(locale, "Security", "Güvenlik", "Sicherheit").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:security"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Bypass".to_string(),
+                        label: pick(locale, "Bypass", "İstisna", "Ausnahmen").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:bypass"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Escalation".to_string(),
+                        label: pick(locale, "Escalation", "Kademe", "Eskalation").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:escalation"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Tickets".to_string(),
+                        label: pick(locale, "Tickets", "Talepler", "Tickets").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:tickets"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Snapshots".to_string(),
+                        label: pick(locale, "Snapshots", "Görüntüler", "Snapshots").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:snapshots"),
                         disabled: false,
@@ -1284,18 +1625,33 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_settings_moderation(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_settings_moderation(
+        &self,
+        cfg: &GuildSettings,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
         let ch_status = if cfg.modlog_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.modlog_channel_id)
         };
 
         let embed = Embed {
-            title: format!("{} Settings — Moderation", self.bot_name),
-            description: "Configure the default moderation audit-log channel. For per-event or per-category log routing, use **Event Logging**.".to_string(),
+            title: match locale {
+                Locale::En => format!("{} Settings — Moderation", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — Moderasyon", self.bot_name),
+                Locale::De => format!("{} Einstellungen — Moderation", self.bot_name),
+            },
+            description: pick(
+                locale,
+                "Configure the default moderation audit-log channel. For per-event or per-category log routing, use **Event Logging**.",
+                "Varsayılan moderasyon denetim kaydı kanalını ayarlayın. Olay veya kategori bazlı yönlendirme için **Olay Kayıtları** bölümünü kullanın.",
+                "Konfiguriere den Standard-Moderations-Logkanal. Für Ereignis- oder Kategorie-Routing nutze **Ereignisprotokollierung**.",
+            )
+            .to_string(),
             fields: vec![EmbedField {
-                name: "Modlog Channel".to_string(),
+                name: pick(locale, "Modlog Channel", "Modlog Kanalı", "Modlog-Kanal").to_string(),
                 value: ch_status,
                 inline: false,
             }],
@@ -1307,7 +1663,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{SETTINGS_UI_PREFIX}mod_ch"),
-                    placeholder: "Select moderation log channel".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select moderation log channel",
+                        "Moderasyon kayıt kanalını seçin",
+                        "Moderationslog-Kanal auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -1318,14 +1680,26 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Clear Modlog Channel".to_string(),
+                        label: pick(
+                            locale,
+                            "Clear Modlog Channel",
+                            "Modlog Kanalını Temizle",
+                            "Modlog-Kanal leeren",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Danger,
                         custom_id: format!("{SETTINGS_UI_PREFIX}mod_clear"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Back to Overview".to_string(),
+                        label: pick(
+                            locale,
+                            "Back to Overview",
+                            "Genel Bakışa Dön",
+                            "Zurück zur Übersicht",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
                         disabled: false,
@@ -1338,41 +1712,61 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_settings_onboarding(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_settings_onboarding(
+        &self,
+        cfg: &GuildSettings,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
         let ch_status = if cfg.welcome_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.welcome_channel_id)
         };
         let msg_status = if cfg.welcome_message.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 {}", truncate_summary(&cfg.welcome_message, 200))
         };
         let role_status = if cfg.autorole_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <@&{}>", cfg.autorole_id)
         };
 
         let embed = Embed {
-            title: format!("{} Settings — Onboarding", self.bot_name),
-            description:
-                "Configure welcome messages and automatic role assignment for new members."
-                    .to_string(),
+            title: match locale {
+                Locale::En => format!("{} Settings — Onboarding", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — Karşılama", self.bot_name),
+                Locale::De => format!("{} Einstellungen — Onboarding", self.bot_name),
+            },
+            description: pick(
+                locale,
+                "Configure welcome messages and automatic role assignment for new members.",
+                "Yeni üyeler için karşılama mesajlarını ve otomatik rol atamasını ayarlayın.",
+                "Konfiguriere Willkommensnachrichten und automatische Rollenvergabe für neue Mitglieder.",
+            )
+            .to_string(),
             fields: vec![
                 EmbedField {
-                    name: "Welcome Channel".to_string(),
+                    name: pick(locale, "Welcome Channel", "Karşılama Kanalı", "Willkommenskanal")
+                        .to_string(),
                     value: ch_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Autorole".to_string(),
+                    name: pick(locale, "Autorole", "Otomatik Rol", "Autorolle").to_string(),
                     value: role_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Welcome Message".to_string(),
+                    name: pick(
+                        locale,
+                        "Welcome Message",
+                        "Karşılama Mesajı",
+                        "Willkommensnachricht",
+                    )
+                    .to_string(),
                     value: msg_status,
                     inline: false,
                 },
@@ -1385,7 +1779,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{SETTINGS_UI_PREFIX}onb_ch"),
-                    placeholder: "Select welcome channel".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select welcome channel",
+                        "Karşılama kanalını seçin",
+                        "Willkommenskanal auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -1397,7 +1797,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Role,
                     custom_id: format!("{SETTINGS_UI_PREFIX}onb_role"),
-                    placeholder: "Select autorole for new members".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select autorole for new members",
+                        "Yeni üyeler için otomatik rol seçin",
+                        "Autorolle für neue Mitglieder auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -1408,35 +1814,55 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Edit Welcome Message".to_string(),
+                        label: pick(
+                            locale,
+                            "Edit Welcome Message",
+                            "Karşılama Mesajını Düzenle",
+                            "Willkommensnachricht ändern",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}onb_msg_modal"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Clear Channel".to_string(),
+                        label: pick(locale, "Clear Channel", "Kanalı Temizle", "Kanal leeren")
+                            .to_string(),
                         style: ButtonStyle::Danger,
                         custom_id: format!("{SETTINGS_UI_PREFIX}onb_clear_ch"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Clear Message".to_string(),
+                        label: pick(locale, "Clear Message", "Mesajı Temizle", "Nachricht leeren")
+                            .to_string(),
                         style: ButtonStyle::Danger,
                         custom_id: format!("{SETTINGS_UI_PREFIX}onb_clear_msg"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Clear Autorole".to_string(),
+                        label: pick(
+                            locale,
+                            "Clear Autorole",
+                            "Otomatik Rolü Temizle",
+                            "Autorolle leeren",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Danger,
                         custom_id: format!("{SETTINGS_UI_PREFIX}onb_clear_role"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Back to Overview".to_string(),
+                        label: pick(
+                            locale,
+                            "Back to Overview",
+                            "Genel Bakışa Dön",
+                            "Zurück zur Übersicht",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
                         disabled: false,
@@ -1449,7 +1875,13 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_settings_appearance(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_settings_appearance(
+        &self,
+        cfg: &GuildSettings,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "Not set", "Ayarlanmadı", "Nicht gesetzt");
+        let default_word = pick(locale, "default", "varsayılan", "Standard");
         let val = |v: &str, fallback: &str| {
             if v.is_empty() {
                 format!("⚪ {fallback}")
@@ -1459,37 +1891,74 @@ impl SetupService {
         };
 
         let embed = Embed {
-            title: format!("{} Settings — Appearance & Theme", self.bot_name),
-            description:
-                "Customize the embed color, footer, and localized titles used across bot responses."
-                    .to_string(),
+            title: match locale {
+                Locale::En => format!("{} Settings — Appearance & Theme", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — Görünüm ve Tema", self.bot_name),
+                Locale::De => format!(
+                    "{} Einstellungen — Erscheinungsbild & Design",
+                    self.bot_name
+                ),
+            },
+            description: pick(
+                locale,
+                "Customize the embed color, footer, and localized titles used across bot responses.",
+                "Bot yanıtlarında kullanılan gömü rengini, alt bilgiyi ve başlıkları özelleştirin.",
+                "Passe Embed-Farbe, Fußzeile und Titel für Bot-Antworten an.",
+            )
+            .to_string(),
             fields: vec![
                 EmbedField {
-                    name: "Embed Color".to_string(),
+                    name: pick(locale, "Embed Color", "Gömü Rengi", "Embed-Farbe").to_string(),
                     value: val(
                         &cfg.embed_color,
-                        &format!("#{:06X} (default)", self.default_embed_color),
+                        &format!("#{:06X} ({default_word})", self.default_embed_color),
                     ),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Embed Footer".to_string(),
-                    value: val(&cfg.embed_footer, "Not set"),
+                    name: pick(locale, "Embed Footer", "Gömü Alt Bilgisi", "Embed-Fußzeile")
+                        .to_string(),
+                    value: val(&cfg.embed_footer, not_set),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Welcome Title".to_string(),
-                    value: val(&cfg.welcome_title, "Welcome! (default)"),
+                    name: pick(locale, "Welcome Title", "Karşılama Başlığı", "Willkommenstitel")
+                        .to_string(),
+                    value: val(
+                        &cfg.welcome_title,
+                        &format!(
+                            "{} ({default_word})",
+                            pick(locale, "Welcome!", "Hoş Geldiniz!", "Willkommen!")
+                        ),
+                    ),
                     inline: false,
                 },
                 EmbedField {
-                    name: "Rules Title".to_string(),
-                    value: val(&cfg.rules_title, "Server Rules (default)"),
+                    name: pick(locale, "Rules Title", "Kurallar Başlığı", "Regeltitel").to_string(),
+                    value: val(
+                        &cfg.rules_title,
+                        &format!(
+                            "{} ({default_word})",
+                            pick(locale, "Server Rules", "Sunucu Kuralları", "Serverregeln")
+                        ),
+                    ),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Modlog Title".to_string(),
-                    value: val(&cfg.modlog_title, "Moderation: {action} (default)"),
+                    name: pick(locale, "Modlog Title", "Modlog Başlığı", "Modlog-Titel")
+                        .to_string(),
+                    value: val(
+                        &cfg.modlog_title,
+                        &format!(
+                            "{} ({default_word})",
+                            pick(
+                                locale,
+                                "Moderation: {action}",
+                                "Moderasyon: {action}",
+                                "Moderation: {action}"
+                            )
+                        ),
+                    ),
                     inline: true,
                 },
             ],
@@ -1499,21 +1968,34 @@ impl SetupService {
         let components = vec![ActionRow {
             components: vec![
                 Component::Button {
-                    label: "Edit Theme & Titles".to_string(),
+                    label: pick(
+                        locale,
+                        "Edit Theme & Titles",
+                        "Tema ve Başlıkları Düzenle",
+                        "Design & Titel ändern",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}app_modal"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Reset Theme".to_string(),
+                    label: pick(locale, "Reset Theme", "Temayı Sıfırla", "Design zurücksetzen")
+                        .to_string(),
                     style: ButtonStyle::Danger,
                     custom_id: format!("{SETTINGS_UI_PREFIX}app_reset"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Back to Overview".to_string(),
+                    label: pick(
+                        locale,
+                        "Back to Overview",
+                        "Genel Bakışa Dön",
+                        "Zurück zur Übersicht",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Secondary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
                     disabled: false,
@@ -1525,21 +2007,41 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_settings_profile(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_settings_profile(
+        &self,
+        cfg: &GuildSettings,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let default_lbl = pick(locale, "Default", "Varsayılan", "Standard");
         let nick_status = if cfg.bot_nickname.is_empty() {
-            format!("⚪ Default ({})", self.bot_name)
+            format!("⚪ {default_lbl} ({})", self.bot_name)
         } else {
             format!("🟢 **{}**", cfg.bot_nickname)
         };
 
         let embed = Embed {
-            title: format!("{} Settings — Bot Profile", self.bot_name),
-            description: format!(
-                "Customize how **{}** appears in this server.",
-                self.bot_name
-            ),
+            title: match locale {
+                Locale::En => format!("{} Settings — Bot Profile", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — Bot Profili", self.bot_name),
+                Locale::De => format!("{} Einstellungen — Bot-Profil", self.bot_name),
+            },
+            description: match locale {
+                Locale::En => format!(
+                    "Customize how **{}** appears in this server.",
+                    self.bot_name
+                ),
+                Locale::Tr => format!(
+                    "**{}** botunun bu sunucuda nasıl göründüğünü özelleştirin.",
+                    self.bot_name
+                ),
+                Locale::De => format!(
+                    "Passe an, wie **{}** auf diesem Server erscheint.",
+                    self.bot_name
+                ),
+            },
             fields: vec![EmbedField {
-                name: "Server Nickname".to_string(),
+                name: pick(locale, "Server Nickname", "Sunucu Takma Adı", "Server-Nickname")
+                    .to_string(),
                 value: nick_status,
                 inline: false,
             }],
@@ -1549,21 +2051,39 @@ impl SetupService {
         let components = vec![ActionRow {
             components: vec![
                 Component::Button {
-                    label: "Edit Bot Nickname".to_string(),
+                    label: pick(
+                        locale,
+                        "Edit Bot Nickname",
+                        "Bot Takma Adını Düzenle",
+                        "Bot-Nickname ändern",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}prof_modal"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Reset Nickname".to_string(),
+                    label: pick(
+                        locale,
+                        "Reset Nickname",
+                        "Takma Adı Sıfırla",
+                        "Nickname zurücksetzen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Danger,
                     custom_id: format!("{SETTINGS_UI_PREFIX}prof_reset"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Back to Overview".to_string(),
+                    label: pick(
+                        locale,
+                        "Back to Overview",
+                        "Genel Bakışa Dön",
+                        "Zurück zur Übersicht",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Secondary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
                     disabled: false,

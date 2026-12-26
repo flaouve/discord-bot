@@ -11,6 +11,7 @@ use crate::bot::types::{
     InteractionResponse, InteractionResponseData, InteractionResponseType, Permissions,
     SelectMenuKind, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{GuildSettings, LogSettings};
 
 use super::service::{sanitize_embed_bounds, truncate_summary, SetupService};
@@ -30,11 +31,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -173,7 +180,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Event logging is not configured.",
+                        pick(
+                            locale,
+                            "Event logging is not configured.",
+                            "Olay kayıt sistemi yapılandırılmamış.",
+                            "Ereignisprotokollierung ist nicht eingerichtet.",
+                        ),
                     )
                     .await;
                     return;
@@ -192,7 +204,12 @@ impl SetupService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Failed to save logging settings.",
+                            pick(
+                                locale,
+                                "Failed to save logging settings.",
+                                "Kayıt ayarları kaydedilemedi.",
+                                "Protokolleinstellungen konnten nicht gespeichert werden.",
+                            ),
                         )
                         .await;
                         return;
@@ -213,7 +230,12 @@ impl SetupService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown setup wizard action.",
+                    pick(
+                        locale,
+                        "Unknown setup wizard action.",
+                        "Bilinmeyen kurulum sihirbazı işlemi.",
+                        "Unbekannte Assistenten-Aktion.",
+                    ),
                 )
                 .await;
             }
@@ -229,11 +251,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage server settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server settings.",
+                    "Sunucu ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Servereinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -295,7 +323,17 @@ impl SetupService {
                 .await;
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown setup wizard modal.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown setup wizard modal.",
+                        "Bilinmeyen kurulum sihirbazı formu.",
+                        "Unbekanntes Assistenten-Formular.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -307,11 +345,17 @@ impl SetupService {
         step: usize,
         resp_type: InteractionResponseType,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Failed to load server settings.",
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
             )
             .await;
             return;
@@ -324,10 +368,10 @@ impl SetupService {
         };
 
         let (mut embed, components) = match step {
-            2 => self.build_wizard_step2(&cfg),
-            3 => self.build_wizard_step3(&cfg),
-            4 => self.build_wizard_step4(&cfg, log_cfg.as_ref()),
-            _ => self.build_wizard_step1(&cfg),
+            2 => self.build_wizard_step2(&cfg, locale),
+            3 => self.build_wizard_step3(&cfg, locale),
+            4 => self.build_wizard_step4(&cfg, log_cfg.as_ref(), locale),
+            _ => self.build_wizard_step1(&cfg, locale),
         };
 
         apply_guild_theme(
@@ -367,11 +411,17 @@ impl SetupService {
         client: Arc<dyn DiscordClient>,
         interaction: &Interaction,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Ok(cfg) = self.guilds.get(&interaction.guild_id).await else {
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Failed to load server settings.",
+                pick(
+                    locale,
+                    "Failed to load server settings.",
+                    "Sunucu ayarları yüklenemedi.",
+                    "Servereinstellungen konnten nicht geladen werden.",
+                ),
             )
             .await;
             return;
@@ -383,7 +433,7 @@ impl SetupService {
             None
         };
 
-        let (mut embed, components) = self.build_wizard_summary(&cfg, log_cfg.as_ref());
+        let (mut embed, components) = self.build_wizard_summary(&cfg, log_cfg.as_ref(), locale);
         apply_guild_theme(
             &mut embed,
             &cfg.embed_color,
@@ -415,24 +465,41 @@ impl SetupService {
         }
     }
 
-    fn build_wizard_step1(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_wizard_step1(&self, cfg: &GuildSettings, locale: Locale) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
         let mod_status = if cfg.modlog_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.modlog_channel_id)
         };
 
         let embed = Embed {
-            title: format!(
-                "{} Setup Wizard [1/4] — Moderation & Modlog",
-                self.bot_name
-            ),
+            title: match locale {
+                Locale::En => format!(
+                    "{} Setup Wizard [1/4] — Moderation & Modlog",
+                    self.bot_name
+                ),
+                Locale::Tr => format!(
+                    "{} Kurulum Sihirbazı [1/4] — Moderasyon ve Modlog",
+                    self.bot_name
+                ),
+                Locale::De => format!(
+                    "{} Einrichtungsassistent [1/4] — Moderation & Modlog",
+                    self.bot_name
+                ),
+            },
             description: format!(
-                "{}\n\nChoose the default channel where moderation actions (bans, kicks, timeouts, warnings) will be logged.",
-                wizard_progress_bar(1)
+                "{}\n\n{}",
+                wizard_progress_bar_localized(1, locale),
+                pick(
+                    locale,
+                    "Choose the default channel where moderation actions (bans, kicks, timeouts, warnings) will be logged.",
+                    "Moderasyon işlemlerinin (yasaklama, atma, zamanaşımı, uyarılar) kaydedileceği varsayılan kanalı seçin.",
+                    "Wähle den Standardkanal, in dem Moderationsaktionen (Bans, Kicks, Timeouts, Verwarnungen) protokolliert werden.",
+                )
             ),
             fields: vec![EmbedField {
-                name: "Modlog Channel".to_string(),
+                name: pick(locale, "Modlog Channel", "Modlog Kanalı", "Modlog-Kanal").to_string(),
                 value: mod_status,
                 inline: false,
             }],
@@ -444,7 +511,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{SETUP_WIZ_PREFIX}mod_ch"),
-                    placeholder: "Select moderation log channel".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select moderation log channel",
+                        "Moderasyon kayıt kanalını seçin",
+                        "Moderationslog-Kanal auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -455,14 +528,14 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Next".to_string(),
+                        label: pick(locale, "Next", "İleri", "Weiter").to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}step:2"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Skip".to_string(),
+                        label: pick(locale, "Skip", "Atla", "Überspringen").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}skip:2"),
                         disabled: false,
@@ -475,42 +548,63 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_wizard_step2(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_wizard_step2(&self, cfg: &GuildSettings, locale: Locale) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
         let ch_status = if cfg.welcome_channel_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <#{}>", cfg.welcome_channel_id)
         };
         let role_status = if cfg.autorole_id.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 <@&{}>", cfg.autorole_id)
         };
         let msg_status = if cfg.welcome_message.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 {}", truncate_summary(&cfg.welcome_message, 200))
         };
 
         let embed = Embed {
-            title: format!("{} Setup Wizard [2/4] — Onboarding", self.bot_name),
+            title: match locale {
+                Locale::En => format!("{} Setup Wizard [2/4] — Onboarding", self.bot_name),
+                Locale::Tr => format!("{} Kurulum Sihirbazı [2/4] — Karşılama", self.bot_name),
+                Locale::De => format!(
+                    "{} Einrichtungsassistent [2/4] — Onboarding",
+                    self.bot_name
+                ),
+            },
             description: format!(
-                "{}\n\nConfigure welcome messages and automatic role assignment for new members.",
-                wizard_progress_bar(2)
+                "{}\n\n{}",
+                wizard_progress_bar_localized(2, locale),
+                pick(
+                    locale,
+                    "Configure welcome messages and automatic role assignment for new members.",
+                    "Yeni üyeler için karşılama mesajlarını ve otomatik rol atamasını ayarlayın.",
+                    "Konfiguriere Willkommensnachrichten und automatische Rollenvergabe für neue Mitglieder.",
+                )
             ),
             fields: vec![
                 EmbedField {
-                    name: "Welcome Channel".to_string(),
+                    name: pick(locale, "Welcome Channel", "Karşılama Kanalı", "Willkommenskanal")
+                        .to_string(),
                     value: ch_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Autorole".to_string(),
+                    name: pick(locale, "Autorole", "Otomatik Rol", "Autorolle").to_string(),
                     value: role_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Welcome Message".to_string(),
+                    name: pick(
+                        locale,
+                        "Welcome Message",
+                        "Karşılama Mesajı",
+                        "Willkommensnachricht",
+                    )
+                    .to_string(),
                     value: msg_status,
                     inline: false,
                 },
@@ -523,7 +617,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{SETUP_WIZ_PREFIX}onb_ch"),
-                    placeholder: "Select welcome channel".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select welcome channel",
+                        "Karşılama kanalını seçin",
+                        "Willkommenskanal auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -535,7 +635,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Role,
                     custom_id: format!("{SETUP_WIZ_PREFIX}onb_role"),
-                    placeholder: "Select autorole for new members".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select autorole for new members",
+                        "Yeni üyeler için otomatik rol seçin",
+                        "Autorolle für neue Mitglieder auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -546,28 +652,34 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Edit Welcome Message".to_string(),
+                        label: pick(
+                            locale,
+                            "Edit Welcome Message",
+                            "Karşılama Mesajını Düzenle",
+                            "Willkommensnachricht ändern",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}welcome_modal"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Back".to_string(),
+                        label: pick(locale, "Back", "Geri", "Zurück").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}step:1"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Next".to_string(),
+                        label: pick(locale, "Next", "İleri", "Weiter").to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}step:3"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Skip".to_string(),
+                        label: pick(locale, "Skip", "Atla", "Überspringen").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}skip:3"),
                         disabled: false,
@@ -580,45 +692,65 @@ impl SetupService {
         (embed, components)
     }
 
-    fn build_wizard_step3(&self, cfg: &GuildSettings) -> (Embed, Vec<ActionRow>) {
+    fn build_wizard_step3(&self, cfg: &GuildSettings, locale: Locale) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
+        let default_lbl = pick(locale, "Default", "Varsayılan", "Standard");
         let color_status = if cfg.embed_color.is_empty() {
-            format!("⚪ Default (`#{:06X}`)", self.default_embed_color)
+            format!("⚪ {default_lbl} (`#{:06X}`)", self.default_embed_color)
         } else {
             format!("🟢 `{}`", cfg.embed_color)
         };
         let footer_status = if cfg.embed_footer.is_empty() {
-            "⚪ Not set".to_string()
+            not_set.to_string()
         } else {
             format!("🟢 {}", truncate_summary(&cfg.embed_footer, 60))
         };
         let nick_status = if cfg.bot_nickname.is_empty() {
-            format!("⚪ Default ({})", self.bot_name)
+            format!("⚪ {default_lbl} ({})", self.bot_name)
         } else {
             format!("🟢 **{}**", cfg.bot_nickname)
         };
 
         let embed = Embed {
-            title: format!(
-                "{} Setup Wizard [3/4] — Appearance & Bot Profile",
-                self.bot_name
-            ),
+            title: match locale {
+                Locale::En => format!(
+                    "{} Setup Wizard [3/4] — Appearance & Bot Profile",
+                    self.bot_name
+                ),
+                Locale::Tr => format!(
+                    "{} Kurulum Sihirbazı [3/4] — Görünüm ve Bot Profili",
+                    self.bot_name
+                ),
+                Locale::De => format!(
+                    "{} Einrichtungsassistent [3/4] — Erscheinungsbild & Bot-Profil",
+                    self.bot_name
+                ),
+            },
             description: format!(
-                "{}\n\nCustomize embed theme colors, titles, and the bot's server nickname.",
-                wizard_progress_bar(3)
+                "{}\n\n{}",
+                wizard_progress_bar_localized(3, locale),
+                pick(
+                    locale,
+                    "Customize embed theme colors, titles, and the bot's server nickname.",
+                    "Gömü tema renklerini, başlıklarını ve botun sunucu takma adını özelleştirin.",
+                    "Passe Embed-Farben, Titel und den Server-Nickname des Bots an.",
+                )
             ),
             fields: vec![
                 EmbedField {
-                    name: "Embed Color".to_string(),
+                    name: pick(locale, "Embed Color", "Gömü Rengi", "Embed-Farbe").to_string(),
                     value: color_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Embed Footer".to_string(),
+                    name: pick(locale, "Embed Footer", "Gömü Alt Bilgisi", "Embed-Fußzeile")
+                        .to_string(),
                     value: footer_status,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Server Nickname".to_string(),
+                    name: pick(locale, "Server Nickname", "Sunucu Takma Adı", "Server-Nickname")
+                        .to_string(),
                     value: nick_status,
                     inline: true,
                 },
@@ -630,14 +762,26 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Edit Theme & Titles".to_string(),
+                        label: pick(
+                            locale,
+                            "Edit Theme & Titles",
+                            "Tema ve Başlıkları Düzenle",
+                            "Design & Titel ändern",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}app_modal"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Edit Bot Nickname".to_string(),
+                        label: pick(
+                            locale,
+                            "Edit Bot Nickname",
+                            "Bot Takma Adını Düzenle",
+                            "Bot-Nickname ändern",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}prof_modal"),
                         disabled: false,
@@ -648,21 +792,21 @@ impl SetupService {
             ActionRow {
                 components: vec![
                     Component::Button {
-                        label: "Back".to_string(),
+                        label: pick(locale, "Back", "Geri", "Zurück").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}step:2"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Next".to_string(),
+                        label: pick(locale, "Next", "İleri", "Weiter").to_string(),
                         style: ButtonStyle::Primary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}step:4"),
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
-                        label: "Skip".to_string(),
+                        label: pick(locale, "Skip", "Atla", "Überspringen").to_string(),
                         style: ButtonStyle::Secondary,
                         custom_id: format!("{SETUP_WIZ_PREFIX}skip:4"),
                         disabled: false,
@@ -679,26 +823,62 @@ impl SetupService {
         &self,
         cfg: &GuildSettings,
         log_cfg: Option<&LogSettings>,
+        locale: Locale,
     ) -> (Embed, Vec<ActionRow>) {
         let log_status = match log_cfg {
-            None => "⚪ Not configured".to_string(),
+            None => pick(
+                locale,
+                "⚪ Not configured",
+                "⚪ Yapılandırılmadı",
+                "⚪ Nicht eingerichtet",
+            )
+            .to_string(),
             Some(lcfg) if !lcfg.single_channel_id.is_empty() => {
                 format!("🟢 <#{}> (`{}`)", lcfg.single_channel_id, lcfg.routing_mode)
             }
             Some(_) if !cfg.modlog_channel_id.is_empty() => {
-                format!("🟢 <#{}> (modlog fallback)", cfg.modlog_channel_id)
+                let fb = pick(
+                    locale,
+                    "modlog fallback",
+                    "modlog yedeği",
+                    "Modlog-Fallback",
+                );
+                format!("🟢 <#{}> ({fb})", cfg.modlog_channel_id)
             }
-            Some(lcfg) => format!("⚪ No channel set (`{}`)", lcfg.routing_mode),
+            Some(lcfg) => match locale {
+                Locale::En => format!("⚪ No channel set (`{}`)", lcfg.routing_mode),
+                Locale::Tr => format!("⚪ Kanal ayarlanmadı (`{}`)", lcfg.routing_mode),
+                Locale::De => format!("⚪ Kein Kanal gesetzt (`{}`)", lcfg.routing_mode),
+            },
         };
 
         let embed = Embed {
-            title: format!("{} Setup Wizard [4/4] — Event Logging", self.bot_name),
+            title: match locale {
+                Locale::En => format!("{} Setup Wizard [4/4] — Event Logging", self.bot_name),
+                Locale::Tr => format!("{} Kurulum Sihirbazı [4/4] — Olay Kayıtları", self.bot_name),
+                Locale::De => format!(
+                    "{} Einrichtungsassistent [4/4] — Ereignisprotokollierung",
+                    self.bot_name
+                ),
+            },
             description: format!(
-                "{}\n\nSelect a primary channel for server event logging, or finish now and fine-tune routing later in `/settings`.",
-                wizard_progress_bar(4)
+                "{}\n\n{}",
+                wizard_progress_bar_localized(4, locale),
+                pick(
+                    locale,
+                    "Select a primary channel for server event logging, or finish now and fine-tune routing later in `/settings`.",
+                    "Sunucu olay kayıtları için birincil bir kanal seçin veya şimdi bitirip yönlendirmeyi daha sonra `/settings` üzerinden ince ayarlayın.",
+                    "Wähle einen primären Kanal für die Ereignisprotokollierung oder schließe jetzt ab und verfeinere die Weiterleitung später in `/settings`.",
+                )
             ),
             fields: vec![EmbedField {
-                name: "Event Logging Channel".to_string(),
+                name: pick(
+                    locale,
+                    "Event Logging Channel",
+                    "Olay Kayıt Kanalı",
+                    "Ereignisprotokoll-Kanal",
+                )
+                .to_string(),
                 value: log_status,
                 inline: false,
             }],
@@ -711,7 +891,13 @@ impl SetupService {
                 components: vec![Component::SelectMenu {
                     kind: SelectMenuKind::Channel,
                     custom_id: format!("{SETUP_WIZ_PREFIX}log_ch"),
-                    placeholder: "Select primary event logging channel".to_string(),
+                    placeholder: pick(
+                        locale,
+                        "Select primary event logging channel",
+                        "Birincil olay kayıt kanalını seçin",
+                        "Primären Protokollkanal auswählen",
+                    )
+                    .to_string(),
                     min_values: None,
                     max_values: None,
                     options: Vec::new(),
@@ -723,14 +909,14 @@ impl SetupService {
         components.push(ActionRow {
             components: vec![
                 Component::Button {
-                    label: "Back".to_string(),
+                    label: pick(locale, "Back", "Geri", "Zurück").to_string(),
                     style: ButtonStyle::Secondary,
                     custom_id: format!("{SETUP_WIZ_PREFIX}step:3"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Finish".to_string(),
+                    label: pick(locale, "Finish", "Bitir", "Abschließen").to_string(),
                     style: ButtonStyle::Success,
                     custom_id: format!("{SETUP_WIZ_PREFIX}finish"),
                     disabled: false,
@@ -746,17 +932,20 @@ impl SetupService {
         &self,
         cfg: &GuildSettings,
         log_cfg: Option<&LogSettings>,
+        locale: Locale,
     ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "Not set", "Ayarlanmadı", "Nicht gesetzt");
+        let default_word = pick(locale, "default", "varsayılan", "Standard");
         let ch = |id: &str| {
             if id.is_empty() {
-                "⚪ Not set".to_string()
+                format!("⚪ {not_set}")
             } else {
                 format!("🟢 <#{id}>")
             }
         };
         let role = |id: &str| {
             if id.is_empty() {
-                "⚪ Not set".to_string()
+                format!("⚪ {not_set}")
             } else {
                 format!("🟢 <@&{id}>")
             }
@@ -771,37 +960,43 @@ impl SetupService {
 
         let mut fields = vec![
             EmbedField {
-                name: "Moderation".to_string(),
+                name: pick(locale, "Moderation", "Moderasyon", "Moderation").to_string(),
                 value: format!("Modlog: {}", ch(&cfg.modlog_channel_id)),
                 inline: true,
             },
             EmbedField {
-                name: "Bot Profile".to_string(),
+                name: pick(locale, "Bot Profile", "Bot Profili", "Bot-Profil").to_string(),
                 value: format!(
-                    "Nickname: {}",
-                    text(&cfg.bot_nickname, &format!("{} (default)", self.bot_name))
+                    "{}: {}",
+                    pick(locale, "Nickname", "Takma Ad", "Nickname"),
+                    text(&cfg.bot_nickname, &format!("{} ({default_word})", self.bot_name))
                 ),
                 inline: true,
             },
             EmbedField {
-                name: "Appearance".to_string(),
+                name: pick(locale, "Appearance", "Görünüm", "Erscheinungsbild").to_string(),
                 value: format!(
-                    "Color: {}\nFooter: {}",
+                    "{}: {}\n{}: {}",
+                    pick(locale, "Color", "Renk", "Farbe"),
                     text(
                         &cfg.embed_color,
-                        &format!("#{:06X} (default)", self.default_embed_color)
+                        &format!("#{:06X} ({default_word})", self.default_embed_color)
                     ),
-                    text(&truncate_summary(&cfg.embed_footer, 60), "Not set")
+                    pick(locale, "Footer", "Alt Bilgi", "Fußzeile"),
+                    text(&truncate_summary(&cfg.embed_footer, 60), not_set)
                 ),
                 inline: true,
             },
             EmbedField {
-                name: "Onboarding".to_string(),
+                name: pick(locale, "Onboarding", "Karşılama", "Onboarding").to_string(),
                 value: format!(
-                    "Channel: {}\nAutorole: {}\nMessage: {}",
+                    "{}: {}\n{}: {}\n{}: {}",
+                    pick(locale, "Channel", "Kanal", "Kanal"),
                     ch(&cfg.welcome_channel_id),
+                    pick(locale, "Autorole", "Otomatik Rol", "Autorolle"),
                     role(&cfg.autorole_id),
-                    text(&truncate_summary(&cfg.welcome_message, 120), "Not set")
+                    pick(locale, "Message", "Mesaj", "Nachricht"),
+                    text(&truncate_summary(&cfg.welcome_message, 120), not_set)
                 ),
                 inline: false,
             },
@@ -811,15 +1006,30 @@ impl SetupService {
             let log_ch = if !lcfg.single_channel_id.is_empty() {
                 format!("🟢 <#{}>", lcfg.single_channel_id)
             } else if !cfg.modlog_channel_id.is_empty() {
-                format!("🟢 <#{}> (modlog fallback)", cfg.modlog_channel_id)
+                let fb = pick(
+                    locale,
+                    "modlog fallback",
+                    "modlog yedeği",
+                    "Modlog-Fallback",
+                );
+                format!("🟢 <#{}> ({fb})", cfg.modlog_channel_id)
             } else {
-                "⚪ Not set".to_string()
+                format!("⚪ {not_set}")
             };
             fields.push(EmbedField {
-                name: "Event Logging".to_string(),
+                name: pick(
+                    locale,
+                    "Event Logging",
+                    "Olay Kayıtları",
+                    "Ereignisprotokollierung",
+                )
+                .to_string(),
                 value: format!(
-                    "Routing: `{}`\nPrimary Channel: {}",
-                    lcfg.routing_mode, log_ch
+                    "{}: `{}`\n{}: {}",
+                    pick(locale, "Routing", "Yönlendirme", "Weiterleitung"),
+                    lcfg.routing_mode,
+                    pick(locale, "Primary Channel", "Birincil Kanal", "Primärkanal"),
+                    log_ch
                 ),
                 inline: false,
             });
@@ -827,21 +1037,49 @@ impl SetupService {
 
         if self.features().is_some() {
             fields.push(EmbedField {
-                name: "Protection & Management".to_string(),
-                value: "Security Filters, Anti-Nuke, Bypass, Escalation, Support Tickets, Snapshots, and Server Templates are ready to configure inside `/settings`.".to_string(),
+                name: pick(
+                    locale,
+                    "Protection & Management",
+                    "Koruma ve Yönetim",
+                    "Schutz & Verwaltung",
+                )
+                .to_string(),
+                value: pick(
+                    locale,
+                    "Security Filters, Anti-Nuke, Bypass, Escalation, Support Tickets, Snapshots, and Server Templates are ready to configure inside `/settings`.",
+                    "Güvenlik Filtreleri, Anti-Nuke, İstisnalar, Kademelendirme, Destek Talepleri, Anlık Görüntüler ve Sunucu Şablonları `/settings` içinde yapılandırmaya hazır.",
+                    "Sicherheitsfilter, Anti-Nuke, Ausnahmen, Eskalation, Support-Tickets, Snapshots und Server-Vorlagen können in `/settings` konfiguriert werden.",
+                )
+                .to_string(),
                 inline: false,
             });
         }
 
         let embed = Embed {
-            title: format!("{} Setup Complete", self.bot_name),
-            description: "Your server configuration has been saved. You can adjust any setting at any time using `/settings`.".to_string(),
+            title: match locale {
+                Locale::En => format!("{} Setup Complete", self.bot_name),
+                Locale::Tr => format!("{} Kurulumu Tamamlandı", self.bot_name),
+                Locale::De => format!("{} Einrichtung abgeschlossen", self.bot_name),
+            },
+            description: pick(
+                locale,
+                "Your server configuration has been saved. You can adjust any setting at any time using `/settings`.",
+                "Sunucu yapılandırmanız kaydedildi. İstediğiniz zaman `/settings` komutunu kullanarak herhangi bir ayarı değiştirebilirsiniz.",
+                "Deine Serverkonfiguration wurde gespeichert. Du kannst jede Einstellung jederzeit über `/settings` anpassen.",
+            )
+            .to_string(),
             fields,
             ..Default::default()
         };
 
         let mut finish_buttons = vec![Component::Button {
-            label: "Open /settings".to_string(),
+            label: pick(
+                locale,
+                "Open /settings",
+                "/settings Aç",
+                "/settings öffnen",
+            )
+            .to_string(),
             style: ButtonStyle::Primary,
             custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
             disabled: false,
@@ -849,14 +1087,26 @@ impl SetupService {
         }];
         if self.features().is_some() {
             finish_buttons.push(Component::Button {
-                label: "Security Panel".to_string(),
+                label: pick(
+                    locale,
+                    "Security Panel",
+                    "Güvenlik Paneli",
+                    "Sicherheitspanel",
+                )
+                .to_string(),
                 style: ButtonStyle::Secondary,
                 custom_id: format!("{SETTINGS_UI_PREFIX}nav:security"),
                 disabled: false,
                 url: None,
             });
             finish_buttons.push(Component::Button {
-                label: "Server Templates".to_string(),
+                label: pick(
+                    locale,
+                    "Server Templates",
+                    "Sunucu Şablonları",
+                    "Server-Vorlagen",
+                )
+                .to_string(),
                 style: ButtonStyle::Secondary,
                 custom_id: format!("{SETTINGS_UI_PREFIX}nav:templates"),
                 disabled: false,
@@ -872,11 +1122,12 @@ impl SetupService {
     }
 }
 
-fn wizard_progress_bar(step: usize) -> String {
+fn wizard_progress_bar_localized(step: usize, locale: Locale) -> String {
     let clamped = step.clamp(1, TOTAL_WIZARD_STEPS);
     let filled = "█".repeat(clamped * 2);
     let empty = "░".repeat((TOTAL_WIZARD_STEPS - clamped) * 2);
-    format!("`[{filled}{empty}]` Step {clamped}/{TOTAL_WIZARD_STEPS}")
+    let step_word = pick(locale, "Step", "Adım", "Schritt");
+    format!("`[{filled}{empty}]` {step_word} {clamped}/{TOTAL_WIZARD_STEPS}")
 }
 
 fn parse_wizard_step(raw: &str) -> usize {

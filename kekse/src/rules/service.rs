@@ -56,7 +56,18 @@ impl RulesService {
             None => self.view_rules(client, interaction, &[]).await,
             Some(("view", opts)) => self.view_rules(client, interaction, opts).await,
             Some((_, _)) => {
-                reply_ephemeral(client, interaction, "Unknown rules subcommand.").await;
+                let locale = Locale::from_interaction(interaction);
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Unknown rules subcommand.",
+                        "Bilinmeyen kurallar alt komutu.",
+                        "Unbekannter Regel-Unterbefehl.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -65,11 +76,17 @@ impl RulesService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client,
                 interaction,
-                "You do not have permission to manage server rules.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server rules.",
+                    "Sunucu kurallarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Serverregeln zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -220,11 +237,17 @@ impl RulesService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client,
                 interaction,
-                "You do not have permission to manage server rules.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server rules.",
+                    "Sunucu kurallarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Serverregeln zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -245,10 +268,10 @@ impl RulesService {
                 self.update_to_view_panel(client, interaction).await;
             }
             "add_modal" => {
-                open_add_rule_modal(client, interaction).await;
+                open_add_rule_modal(client, interaction, locale).await;
             }
             "remove_modal" => {
-                open_remove_rule_modal(client, interaction).await;
+                open_remove_rule_modal(client, interaction, locale).await;
             }
             "remove_select" => {
                 let Some(first) = data.values.first() else {
@@ -256,7 +279,12 @@ impl RulesService {
                         client,
                         interaction,
                         true,
-                        "Please select a rule to remove.",
+                        pick(
+                            locale,
+                            "Please select a rule to remove.",
+                            "Lütfen kaldırılacak bir kural seçin.",
+                            "Bitte wähle eine Regel zum Entfernen aus.",
+                        ),
                     )
                     .await;
                     return;
@@ -266,7 +294,12 @@ impl RulesService {
                         client,
                         interaction,
                         true,
-                        "Invalid rule number selected.",
+                        pick(
+                            locale,
+                            "Invalid rule number selected.",
+                            "Geçersiz kural numarası seçildi.",
+                            "Ungültige Regelnummer ausgewählt.",
+                        ),
                     )
                     .await;
                     return;
@@ -276,37 +309,62 @@ impl RulesService {
                         client,
                         interaction,
                         true,
-                        "Invalid rule number selected.",
+                        pick(
+                            locale,
+                            "Invalid rule number selected.",
+                            "Geçersiz kural numarası seçildi.",
+                            "Ungültige Regelnummer ausgewählt.",
+                        ),
                     )
                     .await;
                     return;
                 }
                 match self.rules.remove(&interaction.guild_id, num).await {
                     Ok(()) => {
-                        self.open_manage_panel(
-                            client,
-                            interaction,
-                            true,
-                            &format!("Removed rule **#{num}**."),
-                        )
-                        .await;
+                        let notice = match locale {
+                            Locale::En => format!("Removed rule **#{num}**."),
+                            Locale::Tr => format!("**#{num}** numaralı kural kaldırıldı."),
+                            Locale::De => format!("Regel **#{num}** entfernt."),
+                        };
+                        self.open_manage_panel(client, interaction, true, &notice)
+                            .await;
                     }
                     Err(StoreError::RuleNotFound) => {
-                        self.open_manage_panel(
-                            client,
-                            interaction,
-                            true,
-                            &format!("Rule #{num} does not exist."),
-                        )
-                        .await;
+                        let notice = match locale {
+                            Locale::En => format!("Rule #{num} does not exist."),
+                            Locale::Tr => format!("#{num} numaralı kural bulunamadı."),
+                            Locale::De => format!("Regel #{num} existiert nicht."),
+                        };
+                        self.open_manage_panel(client, interaction, true, &notice)
+                            .await;
                     }
                     Err(_) => {
-                        reply_ephemeral(client, interaction, "Failed to remove rule.").await;
+                        reply_ephemeral(
+                            client,
+                            interaction,
+                            pick(
+                                locale,
+                                "Failed to remove rule.",
+                                "Kural kaldırılamadı.",
+                                "Regel konnte nicht entfernt werden.",
+                            ),
+                        )
+                        .await;
                     }
                 }
             }
             _ => {
-                reply_ephemeral(client, interaction, "Unknown rules action.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Unknown rules action.",
+                        "Bilinmeyen kurallar işlemi.",
+                        "Unbekannte Regel-Aktion.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -315,18 +373,34 @@ impl RulesService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client,
                 interaction,
-                "You do not have permission to manage server rules.",
+                pick(
+                    locale,
+                    "You do not have permission to manage server rules.",
+                    "Sunucu kurallarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Serverregeln zu verwalten.",
+                ),
             )
             .await;
             return;
         }
 
         let Some(data) = interaction.modal_submit_data() else {
-            reply_ephemeral(client, interaction, "Invalid modal submission.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Invalid modal submission.",
+                    "Geçersiz form gönderimi.",
+                    "Ungültige Formular-Übermittlung.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -344,7 +418,17 @@ impl RulesService {
                     .unwrap_or_default()
                     .to_string();
                 if text.is_empty() {
-                    reply_ephemeral(client, interaction, "Rule text cannot be empty.").await;
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        pick(
+                            locale,
+                            "Rule text cannot be empty.",
+                            "Kural metni boş olamaz.",
+                            "Der Regeltext darf nicht leer sein.",
+                        ),
+                    )
+                    .await;
                     return;
                 }
                 let num_raw = fields.get("number").map(|s| s.trim()).unwrap_or_default();
@@ -353,7 +437,12 @@ impl RulesService {
                         reply_ephemeral(
                             client,
                             interaction,
-                            "Rule number must be a positive integer (>= 1).",
+                            pick(
+                                locale,
+                                "Rule number must be a positive integer (>= 1).",
+                                "Kural numarası pozitif bir tam sayı olmalıdır (>= 1).",
+                                "Die Regelnummer muss eine positive ganze Zahl sein (>= 1).",
+                            ),
                         )
                         .await;
                         return;
@@ -362,7 +451,12 @@ impl RulesService {
                         reply_ephemeral(
                             client,
                             interaction,
-                            "Rule number must be a positive integer (>= 1).",
+                            pick(
+                                locale,
+                                "Rule number must be a positive integer (>= 1).",
+                                "Kural numarası pozitif bir tam sayı olmalıdır (>= 1).",
+                                "Die Regelnummer muss eine positive ganze Zahl sein (>= 1).",
+                            ),
                         )
                         .await;
                         return;
@@ -374,16 +468,26 @@ impl RulesService {
 
                 match res {
                     Ok(rule) => {
-                        self.open_manage_panel(
-                            client,
-                            interaction,
-                            true,
-                            &format!("Saved rule **#{}**.", rule.number),
-                        )
-                        .await;
+                        let notice = match locale {
+                            Locale::En => format!("Saved rule **#{}**.", rule.number),
+                            Locale::Tr => format!("**#{}** numaralı kural kaydedildi.", rule.number),
+                            Locale::De => format!("Regel **#{}** gespeichert.", rule.number),
+                        };
+                        self.open_manage_panel(client, interaction, true, &notice)
+                            .await;
                     }
                     Err(_) => {
-                        reply_ephemeral(client, interaction, "Failed to save rule.").await;
+                        reply_ephemeral(
+                            client,
+                            interaction,
+                            pick(
+                                locale,
+                                "Failed to save rule.",
+                                "Kural kaydedilemedi.",
+                                "Regel konnte nicht gespeichert werden.",
+                            ),
+                        )
+                        .await;
                     }
                 }
             }
@@ -393,7 +497,12 @@ impl RulesService {
                     reply_ephemeral(
                         client,
                         interaction,
-                        "Please provide a valid rule number (>= 1).",
+                        pick(
+                            locale,
+                            "Please provide a valid rule number (>= 1).",
+                            "Lütfen geçerli bir kural numarası girin (>= 1).",
+                            "Bitte gib eine gültige Regelnummer an (>= 1).",
+                        ),
                     )
                     .await;
                     return;
@@ -402,36 +511,61 @@ impl RulesService {
                     reply_ephemeral(
                         client,
                         interaction,
-                        "Please provide a valid rule number (>= 1).",
+                        pick(
+                            locale,
+                            "Please provide a valid rule number (>= 1).",
+                            "Lütfen geçerli bir kural numarası girin (>= 1).",
+                            "Bitte gib eine gültige Regelnummer an (>= 1).",
+                        ),
                     )
                     .await;
                     return;
                 }
                 match self.rules.remove(&interaction.guild_id, num).await {
                     Ok(()) => {
-                        self.open_manage_panel(
-                            client,
-                            interaction,
-                            true,
-                            &format!("Removed rule **#{num}**."),
-                        )
-                        .await;
+                        let notice = match locale {
+                            Locale::En => format!("Removed rule **#{num}**."),
+                            Locale::Tr => format!("**#{num}** numaralı kural kaldırıldı."),
+                            Locale::De => format!("Regel **#{num}** entfernt."),
+                        };
+                        self.open_manage_panel(client, interaction, true, &notice)
+                            .await;
                     }
                     Err(StoreError::RuleNotFound) => {
+                        let msg = match locale {
+                            Locale::En => format!("Rule #{num} does not exist."),
+                            Locale::Tr => format!("#{num} numaralı kural bulunamadı."),
+                            Locale::De => format!("Regel #{num} existiert nicht."),
+                        };
+                        reply_ephemeral(client, interaction, &msg).await;
+                    }
+                    Err(_) => {
                         reply_ephemeral(
                             client,
                             interaction,
-                            &format!("Rule #{num} does not exist."),
+                            pick(
+                                locale,
+                                "Failed to remove rule.",
+                                "Kural kaldırılamadı.",
+                                "Regel konnte nicht entfernt werden.",
+                            ),
                         )
                         .await;
-                    }
-                    Err(_) => {
-                        reply_ephemeral(client, interaction, "Failed to remove rule.").await;
                     }
                 }
             }
             _ => {
-                reply_ephemeral(client, interaction, "Unknown rules modal.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Unknown rules modal.",
+                        "Bilinmeyen kurallar formu.",
+                        "Unbekanntes Regel-Formular.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -443,15 +577,27 @@ impl RulesService {
         update: bool,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let list = match self.rules.list(&interaction.guild_id).await {
             Ok(list) => list,
             Err(_) => {
-                reply_ephemeral(client, interaction, "Failed to load server rules.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load server rules.",
+                        "Sunucu kuralları yüklenemedi.",
+                        "Serverregeln konnten nicht geladen werden.",
+                    ),
+                )
+                .await;
                 return;
             }
         };
         let theme = self.load_theme(&interaction.guild_id).await;
-        let (embed, comps) = build_manage_panel(&theme, &list, notice, self.default_embed_color);
+        let (embed, comps) =
+            build_manage_panel(&theme, &list, notice, self.default_embed_color, locale);
         if update {
             update_embed_with_components(client, interaction, embed, comps).await;
             return;
@@ -460,20 +606,37 @@ impl RulesService {
     }
 
     async fn update_to_view_panel(&self, client: &dyn DiscordClient, interaction: &Interaction) {
+        let locale = Locale::from_interaction(interaction);
         let list = match self.rules.list(&interaction.guild_id).await {
             Ok(list) => list,
             Err(_) => {
-                reply_ephemeral(client, interaction, "Failed to load server rules.").await;
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load server rules.",
+                        "Sunucu kuralları yüklenemedi.",
+                        "Serverregeln konnten nicht geladen werden.",
+                    ),
+                )
+                .await;
                 return;
             }
         };
         let theme = self.load_theme(&interaction.guild_id).await;
-        let title = rules_title(&theme);
+        let title = rules_title_localized(&theme, locale);
 
         let embed = if list.is_empty() {
             let mut e = Embed {
                 title,
-                description: "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.".to_string(),
+                description: pick(
+                    locale,
+                    "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.",
+                    "Henüz sunucu kuralı ayarlanmadı.\nİlk sunucu kuralınızı oluşturmak için `/rules-manage` kullanın.",
+                    "Noch keine Serverregeln eingerichtet.\nNutze `/rules-manage`, um deine erste Serverregel zu erstellen.",
+                )
+                .to_string(),
                 ..Default::default()
             };
             apply_guild_theme(
@@ -500,12 +663,12 @@ impl RulesService {
                 &theme.embed_footer,
                 self.default_embed_color,
             );
-            apply_rule_count_footer_localized(&mut e, list.len(), Locale::En);
+            apply_rule_count_footer_localized(&mut e, list.len(), locale);
             enforce_rules_embed_bounds(&mut e);
             e
         };
 
-        update_embed_with_components(client, interaction, embed, manage_shortcut_row()).await;
+        update_embed_with_components(client, interaction, embed, manage_shortcut_row(locale)).await;
     }
 
     async fn load_theme(&self, guild_id: &str) -> GuildSettings {
@@ -516,10 +679,6 @@ impl RulesService {
     }
 }
 
-fn rules_title(theme: &GuildSettings) -> String {
-    rules_title_localized(theme, Locale::En)
-}
-
 fn rules_title_localized(theme: &GuildSettings, locale: Locale) -> String {
     let trimmed = theme.rules_title.trim();
     if trimmed.is_empty() {
@@ -527,10 +686,6 @@ fn rules_title_localized(theme: &GuildSettings, locale: Locale) -> String {
     } else {
         trimmed.to_string()
     }
-}
-
-fn rule_count_label(n: usize) -> String {
-    rule_count_label_localized(n, Locale::En)
 }
 
 fn rule_count_label_localized(n: usize, locale: Locale) -> String {
@@ -567,11 +722,11 @@ fn apply_rule_count_footer_localized(embed: &mut Embed, count: usize, locale: Lo
     });
 }
 
-fn manage_shortcut_row() -> Vec<ActionRow> {
+fn manage_shortcut_row(locale: Locale) -> Vec<ActionRow> {
     vec![ActionRow {
         components: vec![Component::Button {
             custom_id: format!("{RULES_UI_PREFIX}manage"),
-            label: "Manage Rules".to_string(),
+            label: pick(locale, "Manage Rules", "Kuralları Yönet", "Regeln verwalten").to_string(),
             style: ButtonStyle::Secondary,
             disabled: false,
             url: None,
@@ -584,11 +739,23 @@ fn build_manage_panel(
     list: &[Rule],
     notice: &str,
     default_embed_color: u32,
+    locale: Locale,
 ) -> (Embed, Vec<ActionRow>) {
     let status_line = if list.is_empty() {
-        "⚪ No rules configured yet.".to_string()
+        pick(
+            locale,
+            "⚪ No rules configured yet.",
+            "⚪ Henüz kural ayarlanmadı.",
+            "⚪ Noch keine Regeln eingerichtet.",
+        )
+        .to_string()
     } else {
-        format!("🟢 **{}** configured.", rule_count_label(list.len()))
+        let count = rule_count_label_localized(list.len(), locale);
+        match locale {
+            Locale::En => format!("🟢 **{count}** configured."),
+            Locale::Tr => format!("🟢 **{count}** ayarlandı."),
+            Locale::De => format!("🟢 **{count}** eingerichtet."),
+        }
     };
 
     let mut body = status_line;
@@ -602,12 +769,18 @@ fn build_manage_panel(
             body.push_str(&format!("**{}.** {}\n", r.number, r.text));
         }
     } else {
-        body.push_str("\n\nClick **Add / Edit Rule** below to create your first server rule.");
+        body.push_str(pick(
+            locale,
+            "\n\nClick **Add / Edit Rule** below to create your first server rule.",
+            "\n\nİlk sunucu kuralınızı oluşturmak için aşağıdan **Kural Ekle / Düzenle** düğmesine tıklayın.",
+            "\n\nKlicke unten auf **Regel hinzufügen / ändern**, um deine erste Serverregel zu erstellen.",
+        ));
     }
 
-    let title = rules_title(theme);
+    let title = rules_title_localized(theme, locale);
+    let mgr_suffix = pick(locale, "Manager", "Yönetici", "Verwaltung");
     let mut embed = Embed {
-        title: truncate_runes(&format!("{title} — Manager"), MAX_EMBED_TITLE_CHARS),
+        title: truncate_runes(&format!("{title} — {mgr_suffix}"), MAX_EMBED_TITLE_CHARS),
         description: truncate_runes(body.trim(), MAX_EMBED_DESCRIPTION_CHARS),
         ..Default::default()
     };
@@ -637,7 +810,13 @@ fn build_manage_panel(
             components: vec![Component::SelectMenu {
                 kind: SelectMenuKind::String,
                 custom_id: format!("{RULES_UI_PREFIX}remove_select"),
-                placeholder: "Select a rule to remove...".to_string(),
+                placeholder: pick(
+                    locale,
+                    "Select a rule to remove...",
+                    "Kaldırılacak bir kural seçin...",
+                    "Regel zum Entfernen wählen...",
+                )
+                .to_string(),
                 min_values: None,
                 max_values: None,
                 options: opts,
@@ -649,7 +828,13 @@ fn build_manage_panel(
 
     let mut buttons = vec![Component::Button {
         custom_id: format!("{RULES_UI_PREFIX}add_modal"),
-        label: "Add / Edit Rule".to_string(),
+        label: pick(
+            locale,
+            "Add / Edit Rule",
+            "Kural Ekle / Düzenle",
+            "Regel hinzufügen / ändern",
+        )
+        .to_string(),
         style: ButtonStyle::Primary,
         disabled: false,
         url: None,
@@ -657,7 +842,7 @@ fn build_manage_panel(
     if list.len() > MAX_SELECT_OPTIONS {
         buttons.push(Component::Button {
             custom_id: format!("{RULES_UI_PREFIX}remove_modal"),
-            label: "Remove by #".to_string(),
+            label: pick(locale, "Remove by #", "No ile Kaldır", "Nach # entfernen").to_string(),
             style: ButtonStyle::Danger,
             disabled: false,
             url: None,
@@ -665,7 +850,7 @@ fn build_manage_panel(
     }
     buttons.push(Component::Button {
         custom_id: format!("{RULES_UI_PREFIX}view"),
-        label: "Back to View".to_string(),
+        label: pick(locale, "Back to View", "Görünüme Dön", "Zurück zur Ansicht").to_string(),
         style: ButtonStyle::Secondary,
         disabled: false,
         url: None,
@@ -689,19 +874,35 @@ fn truncate_rule_label(s: &str, max_len: usize) -> String {
     truncate_runes(normalized.trim(), max_len)
 }
 
-async fn open_add_rule_modal(client: &dyn DiscordClient, interaction: &Interaction) {
+async fn open_add_rule_modal(
+    client: &dyn DiscordClient,
+    interaction: &Interaction,
+    locale: Locale,
+) {
     let resp = InteractionResponse {
         kind: InteractionResponseType::Modal,
         data: Some(InteractionResponseData {
             custom_id: format!("{RULES_MODAL_PREFIX}add"),
-            title: "Add or Edit Rule".to_string(),
+            title: pick(
+                locale,
+                "Add or Edit Rule",
+                "Kural Ekle veya Düzenle",
+                "Regel hinzufügen oder ändern",
+            )
+            .to_string(),
             components: vec![
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "number".to_string(),
-                        label: "Rule Number (optional, leave empty = auto)".to_string(),
+                        label: pick(
+                            locale,
+                            "Rule Number (optional, leave empty = auto)",
+                            "Kural No (isteğe bağlı, boş = otomatik)",
+                            "Regelnummer (optional, leer = automatisch)",
+                        )
+                        .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: "e.g. 1".to_string(),
+                        placeholder: pick(locale, "e.g. 1", "örn. 1", "z. B. 1").to_string(),
                         value: String::new(),
                         required: false,
                         min_length: None,
@@ -711,9 +912,15 @@ async fn open_add_rule_modal(client: &dyn DiscordClient, interaction: &Interacti
                 ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "text".to_string(),
-                        label: "Rule Text".to_string(),
+                        label: pick(locale, "Rule Text", "Kural Metni", "Regeltext").to_string(),
                         style: TextInputStyle::Paragraph,
-                        placeholder: "Describe the server rule...".to_string(),
+                        placeholder: pick(
+                            locale,
+                            "Describe the server rule...",
+                            "Sunucu kuralını açıklayın...",
+                            "Beschreibe die Serverregel...",
+                        )
+                        .to_string(),
                         value: String::new(),
                         required: true,
                         min_length: None,
@@ -729,18 +936,28 @@ async fn open_add_rule_modal(client: &dyn DiscordClient, interaction: &Interacti
     }
 }
 
-async fn open_remove_rule_modal(client: &dyn DiscordClient, interaction: &Interaction) {
+async fn open_remove_rule_modal(
+    client: &dyn DiscordClient,
+    interaction: &Interaction,
+    locale: Locale,
+) {
     let resp = InteractionResponse {
         kind: InteractionResponseType::Modal,
         data: Some(InteractionResponseData {
             custom_id: format!("{RULES_MODAL_PREFIX}remove"),
-            title: "Remove Rule".to_string(),
+            title: pick(locale, "Remove Rule", "Kuralı Kaldır", "Regel entfernen").to_string(),
             components: vec![ActionRow {
                 components: vec![Component::TextInput {
                     custom_id: "number".to_string(),
-                    label: "Rule Number to Remove".to_string(),
+                    label: pick(
+                        locale,
+                        "Rule Number to Remove",
+                        "Kaldırılacak Kural Numarası",
+                        "Zu entfernende Regelnummer",
+                    )
+                    .to_string(),
                     style: TextInputStyle::Short,
-                    placeholder: "e.g. 1".to_string(),
+                    placeholder: pick(locale, "e.g. 1", "örn. 1", "z. B. 1").to_string(),
                     value: String::new(),
                     required: true,
                     min_length: None,

@@ -10,14 +10,15 @@ use crate::bot::types::{
     InteractionResponse, InteractionResponseData, InteractionResponseType, Permissions,
     SelectMenuKind, SelectOption, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{
     all_categories, category_label, event_label, events_for_category, GuildSettings, LogCategory,
     LogEventType, LogSettings, RoutingMode,
 };
 
 use super::service::{
-    category_effective_enabled, format_mode_label, sanitize_embed_bounds, truncate_summary,
-    SetupService,
+    category_effective_enabled, format_mode_label_localized, sanitize_embed_bounds,
+    truncate_summary, SetupService,
 };
 use super::settings_panel::SETTINGS_UI_PREFIX;
 
@@ -30,11 +31,17 @@ impl SetupService {
         interaction: &Interaction,
         resp_type: InteractionResponseType,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let Some(logs) = &self.logs else {
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Event logging is not configured.",
+                pick(
+                    locale,
+                    "Event logging is not configured.",
+                    "Olay kayıt sistemi yapılandırılmamış.",
+                    "Ereignisprotokollierung ist nicht eingerichtet.",
+                ),
             )
             .await;
             return;
@@ -47,7 +54,12 @@ impl SetupService {
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Failed to load logging settings.",
+                pick(
+                    locale,
+                    "Failed to load logging settings.",
+                    "Kayıt ayarları yüklenemedi.",
+                    "Protokolleinstellungen konnten nicht geladen werden.",
+                ),
             )
             .await;
             return;
@@ -64,6 +76,7 @@ impl SetupService {
             cat,
             ev,
             self.default_embed_color,
+            locale,
         );
 
         if let Err(err) = client
@@ -98,11 +111,17 @@ impl SetupService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to manage logging settings.",
+                pick(
+                    locale,
+                    "You do not have permission to manage logging settings.",
+                    "Kayıt ayarlarını yönetme yetkiniz yok.",
+                    "Du hast keine Berechtigung, Protokolleinstellungen zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -111,7 +130,12 @@ impl SetupService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Event logging is not configured.",
+                pick(
+                    locale,
+                    "Event logging is not configured.",
+                    "Olay kayıt sistemi yapılandırılmamış.",
+                    "Ereignisprotokollierung ist nicht eingerichtet.",
+                ),
             )
             .await;
             return;
@@ -433,7 +457,12 @@ impl SetupService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown logging panel action.",
+                    pick(
+                        locale,
+                        "Unknown logging panel action.",
+                        "Bilinmeyen kayıt paneli işlemi.",
+                        "Unbekannte Protokollpanel-Aktion.",
+                    ),
                 )
                 .await;
                 return;
@@ -444,7 +473,12 @@ impl SetupService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Updated setting, but failed to reload logging settings.",
+                pick(
+                    locale,
+                    "Updated setting, but failed to reload logging settings.",
+                    "Ayar güncellendi ancak kayıt ayarları yeniden yüklenemedi.",
+                    "Einstellung aktualisiert, aber Protokolleinstellungen konnten nicht neu geladen werden.",
+                ),
             )
             .await;
             return;
@@ -461,6 +495,7 @@ impl SetupService {
             cat,
             ev,
             self.default_embed_color,
+            locale,
         );
 
         if let Err(err) = client
@@ -487,6 +522,7 @@ impl SetupService {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_log_panel(
     client: &dyn DiscordClient,
     guild_id: &str,
@@ -495,6 +531,7 @@ fn build_log_panel(
     cat: LogCategory,
     ev: LogEventType,
     default_embed_color: u32,
+    locale: Locale,
 ) -> (Embed, Vec<ActionRow>) {
     let cat_enabled = category_effective_enabled(settings, cat);
     let ev_enabled = settings.is_event_enabled(ev);
@@ -506,9 +543,9 @@ fn build_log_panel(
         .and_then(|c| c.embed_override)
         .is_some()
     {
-        "override"
+        pick(locale, "override", "özel", "überschrieben")
     } else {
-        "inherited"
+        pick(locale, "inherited", "devralınan", "vererbt")
     };
 
     let ev_embed = settings.use_embed(ev);
@@ -518,20 +555,20 @@ fn build_log_panel(
         .and_then(|e| e.embed_override)
         .is_some()
     {
-        "override"
+        pick(locale, "override", "özel", "überschrieben")
     } else {
-        "inherited"
+        pick(locale, "inherited", "devralınan", "vererbt")
     };
 
     let routing_label = match settings.routing_mode {
-        RoutingMode::Single => "Single",
-        RoutingMode::PerCategory => "Per-Cat",
-        RoutingMode::PerEvent => "Per-Event",
+        RoutingMode::Single => pick(locale, "Single", "Tekil", "Einzeln"),
+        RoutingMode::PerCategory => pick(locale, "Per-Cat", "Kategori", "Pro Kat."),
+        RoutingMode::PerEvent => pick(locale, "Per-Event", "Olay", "Pro Ereignis"),
     };
 
     let resolved_ch = settings.resolve_channel_for_event(ev, &guild_cfg.modlog_channel_id);
     let ch_value = if resolved_ch.is_empty() {
-        "Not set".to_string()
+        pick(locale, "Not set", "Ayarlanmadı", "Nicht gesetzt").to_string()
     } else {
         let mut s = format!("<#{resolved_ch}>");
         match settings.routing_mode {
@@ -548,11 +585,21 @@ fn build_log_panel(
                         .map(|c| !c.channel_id.is_empty())
                         .unwrap_or(false);
                     if cat_has_ch {
-                        s.push_str(" (category fallback)");
+                        s.push_str(pick(
+                            locale,
+                            " (category fallback)",
+                            " (kategori yedeği)",
+                            " (Kategorie-Fallback)",
+                        ));
                     } else if cat == LogCategory::Moderation
                         && !guild_cfg.modlog_channel_id.is_empty()
                     {
-                        s.push_str(" (modlog fallback)");
+                        s.push_str(pick(
+                            locale,
+                            " (modlog fallback)",
+                            " (modlog yedeği)",
+                            " (Modlog-Fallback)",
+                        ));
                     }
                 }
             }
@@ -566,7 +613,12 @@ fn build_log_panel(
                     && cat == LogCategory::Moderation
                     && !guild_cfg.modlog_channel_id.is_empty()
                 {
-                    s.push_str(" (modlog fallback)");
+                    s.push_str(pick(
+                        locale,
+                        " (modlog fallback)",
+                        " (modlog yedeği)",
+                        " (Modlog-Fallback)",
+                    ));
                 }
             }
             RoutingMode::Single => {
@@ -574,7 +626,12 @@ fn build_log_panel(
                     && cat == LogCategory::Moderation
                     && !guild_cfg.modlog_channel_id.is_empty()
                 {
-                    s.push_str(" (modlog fallback)");
+                    s.push_str(pick(
+                        locale,
+                        " (modlog fallback)",
+                        " (modlog yedeği)",
+                        " (Modlog-Fallback)",
+                    ));
                 }
             }
         }
@@ -584,11 +641,7 @@ fn build_log_panel(
     let cats = all_categories();
     let mut status_lines = Vec::with_capacity(cats.len());
     for &c in cats {
-        let state = if category_effective_enabled(settings, c) {
-            "ON"
-        } else {
-            "OFF"
-        };
+        let state = on_off_label_localized(category_effective_enabled(settings, c), locale);
         let mut line = format!("• **{}**: {}", category_label(c), state);
         if settings.routing_mode == RoutingMode::PerCategory
             || settings.routing_mode == RoutingMode::PerEvent
@@ -616,56 +669,74 @@ fn build_log_panel(
     }
 
     let guild_name = client.guild_name(guild_id);
-    let mut desc = "Configure event logging categories, individual events, destination channels, and embed/plain-text format.".to_string();
+    let mut desc = pick(
+        locale,
+        "Configure event logging categories, individual events, destination channels, and embed/plain-text format.",
+        "Olay kayıt kategorilerini, tekil olayları, hedef kanalları ve gömü/düz metin biçimini yapılandırın.",
+        "Konfiguriere Protokollkategorien, einzelne Ereignisse, Zielkanäle und das Embed-/Klartext-Format.",
+    )
+    .to_string();
     if !guild_name.is_empty() {
-        desc = format!("**Server:** {guild_name}\n{desc}");
+        let srv = pick(locale, "Server", "Sunucu", "Server");
+        desc = format!("**{srv}:** {guild_name}\n{desc}");
     }
 
+    let status_word = pick(locale, "Status", "Durum", "Status");
+    let format_word = pick(locale, "Format", "Biçim", "Format");
     let mut embed = Embed {
-        title: "Event Logging Configuration".to_string(),
+        title: pick(
+            locale,
+            "Event Logging Configuration",
+            "Olay Kayıtları Yapılandırması",
+            "Ereignisprotokollierung",
+        )
+        .to_string(),
         description: desc,
         fields: vec![
             EmbedField {
-                name: "Routing Mode".to_string(),
+                name: pick(locale, "Routing Mode", "Yönlendirme Modu", "Routing-Modus").to_string(),
                 value: format!("`{}`", settings.routing_mode),
                 inline: true,
             },
             EmbedField {
-                name: "Destination Channel".to_string(),
+                name: pick(locale, "Destination Channel", "Hedef Kanal", "Zielkanal").to_string(),
                 value: ch_value,
                 inline: true,
             },
             EmbedField {
-                name: "Global Format".to_string(),
-                value: format_mode_label(settings.global_embed).to_string(),
+                name: pick(locale, "Global Format", "Genel Biçim", "Globales Format").to_string(),
+                value: format_mode_label_localized(settings.global_embed, locale).to_string(),
                 inline: true,
             },
             EmbedField {
-                name: "Selected Category".to_string(),
+                name: pick(locale, "Selected Category", "Seçili Kategori", "Gewählte Kategorie")
+                    .to_string(),
                 value: format!(
-                    "**{}** (`{}`)\nStatus: **{}** | Format: **{}** ({})",
+                    "**{}** (`{}`)\n{status_word}: **{}** | {format_word}: **{}** ({})",
                     category_label(cat),
                     cat,
-                    on_off_label(cat_enabled),
-                    format_mode_label(cat_embed),
+                    on_off_label_localized(cat_enabled, locale),
+                    format_mode_label_localized(cat_embed, locale),
                     cat_fmt_suffix
                 ),
                 inline: false,
             },
             EmbedField {
-                name: "Selected Event".to_string(),
+                name: pick(locale, "Selected Event", "Seçili Olay", "Gewähltes Ereignis")
+                    .to_string(),
                 value: format!(
-                    "**{}** (`{}`)\nStatus: **{}** | Format: **{}** ({})",
+                    "**{}** (`{}`)\n{status_word}: **{}** | {format_word}: **{}** ({})",
                     event_label(ev),
                     ev,
-                    on_off_label(ev_enabled),
-                    format_mode_label(ev_embed),
+                    on_off_label_localized(ev_enabled, locale),
+                    format_mode_label_localized(ev_embed, locale),
                     ev_fmt_suffix
                 ),
                 inline: false,
             },
             EmbedField {
-                name: "All Categories".to_string(),
+                name: pick(locale, "All Categories", "Tüm Kategoriler", "Alle Kategorien")
+                    .to_string(),
                 value: status_lines.join("\n"),
                 inline: false,
             },
@@ -684,19 +755,15 @@ fn build_log_panel(
     let cat_options: Vec<SelectOption> = cats
         .iter()
         .map(|&c| {
-            let state = if category_effective_enabled(settings, c) {
-                "ON"
-            } else {
-                "OFF"
-            };
+            let state = on_off_label_localized(category_effective_enabled(settings, c), locale);
             SelectOption {
                 label: truncate_summary(category_label(c), 100),
                 value: truncate_summary(c.as_str(), 100),
                 description: truncate_summary(
                     &format!(
-                        "Status: {} | Format: {}",
+                        "{status_word}: {} | {format_word}: {}",
                         state,
-                        format_mode_label(category_effective_embed(settings, c))
+                        format_mode_label_localized(category_effective_embed(settings, c), locale)
                     ),
                     100,
                 ),
@@ -709,11 +776,7 @@ fn build_log_panel(
     let ev_options: Vec<SelectOption> = events_for_category(cat)
         .iter()
         .map(|&e| {
-            let ev_state = if settings.is_event_enabled(e) {
-                "ON"
-            } else {
-                "OFF"
-            };
+            let ev_state = on_off_label_localized(settings.is_event_enabled(e), locale);
             SelectOption {
                 label: truncate_summary(event_label(e), 100),
                 value: truncate_summary(e.as_str(), 100),
@@ -722,7 +785,7 @@ fn build_log_panel(
                         "{} — {} ({})",
                         e,
                         ev_state,
-                        format_mode_label(settings.use_embed(e))
+                        format_mode_label_localized(settings.use_embed(e), locale)
                     ),
                     100,
                 ),
@@ -734,12 +797,30 @@ fn build_log_panel(
     // Row 3: ChannelSelectMenu placeholder
     let ch_placeholder = match settings.routing_mode {
         RoutingMode::PerEvent => {
-            truncate_summary(&format!("Set channel for {}", event_label(ev)), 100)
+            let prefix = pick(
+                locale,
+                "Set channel for",
+                "Kanal ayarla:",
+                "Kanal setzen für",
+            );
+            truncate_summary(&format!("{prefix} {}", event_label(ev)), 100)
         }
         RoutingMode::PerCategory => {
-            truncate_summary(&format!("Set channel for {}", category_label(cat)), 100)
+            let prefix = pick(
+                locale,
+                "Set channel for",
+                "Kanal ayarla:",
+                "Kanal setzen für",
+            );
+            truncate_summary(&format!("{prefix} {}", category_label(cat)), 100)
         }
-        RoutingMode::Single => "Set single destination channel for all logs".to_string(),
+        RoutingMode::Single => pick(
+            locale,
+            "Set single destination channel for all logs",
+            "Tüm kayıtlar için tek hedef kanal ayarla",
+            "Einzelnen Zielkanal für alle Protokolle setzen",
+        )
+        .to_string(),
     };
 
     let cat_btn_style = if cat_enabled {
@@ -758,7 +839,13 @@ fn build_log_panel(
             components: vec![Component::SelectMenu {
                 kind: SelectMenuKind::String,
                 custom_id: format!("{SETTINGS_LOG_PREFIX}cat"),
-                placeholder: "Select log category".to_string(),
+                placeholder: pick(
+                    locale,
+                    "Select log category",
+                    "Kayıt kategorisi seçin",
+                    "Protokollkategorie wählen",
+                )
+                .to_string(),
                 min_values: None,
                 max_values: None,
                 options: cat_options,
@@ -770,7 +857,13 @@ fn build_log_panel(
             components: vec![Component::SelectMenu {
                 kind: SelectMenuKind::String,
                 custom_id: format!("{SETTINGS_LOG_PREFIX}ev:{cat}"),
-                placeholder: "Select event type".to_string(),
+                placeholder: pick(
+                    locale,
+                    "Select event type",
+                    "Olay türü seçin",
+                    "Ereignistyp wählen",
+                )
+                .to_string(),
                 min_values: None,
                 max_values: None,
                 options: ev_options,
@@ -793,28 +886,43 @@ fn build_log_panel(
         ActionRow {
             components: vec![
                 Component::Button {
-                    label: format!("Category: {}", on_off_label(cat_enabled)),
+                    label: format!(
+                        "{}: {}",
+                        pick(locale, "Category", "Kategori", "Kategorie"),
+                        on_off_label_localized(cat_enabled, locale)
+                    ),
                     style: cat_btn_style,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}cat_toggle:{cat}:{ev}"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: format!("Event: {}", on_off_label(ev_enabled)),
+                    label: format!(
+                        "{}: {}",
+                        pick(locale, "Event", "Olay", "Ereignis"),
+                        on_off_label_localized(ev_enabled, locale)
+                    ),
                     style: ev_btn_style,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}ev_toggle:{cat}:{ev}"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: format!("Routing: {routing_label}"),
+                    label: format!(
+                        "{}: {routing_label}",
+                        pick(locale, "Routing", "Yönlendirme", "Routing")
+                    ),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}mode:{cat}:{ev}"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: format!("Cat Format: {}", short_format_label(cat_embed)),
+                    label: format!(
+                        "{}: {}",
+                        pick(locale, "Cat Format", "Kat. Biçimi", "Kat.-Format"),
+                        short_format_label_localized(cat_embed, locale)
+                    ),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}cat_fmt:{cat}:{ev}"),
                     disabled: false,
@@ -822,8 +930,9 @@ fn build_log_panel(
                 },
                 Component::Button {
                     label: format!(
-                        "Global Format: {}",
-                        short_format_label(settings.global_embed)
+                        "{}: {}",
+                        pick(locale, "Global Format", "Genel Biçim", "Globales Format"),
+                        short_format_label_localized(settings.global_embed, locale)
                     ),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}global_fmt:{cat}:{ev}"),
@@ -835,21 +944,32 @@ fn build_log_panel(
         ActionRow {
             components: vec![
                 Component::Button {
-                    label: format!("Event Format: {}", short_format_label(ev_embed)),
+                    label: format!(
+                        "{}: {}",
+                        pick(locale, "Event Format", "Olay Biçimi", "Ereignis-Format"),
+                        short_format_label_localized(ev_embed, locale)
+                    ),
                     style: ButtonStyle::Primary,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}ev_fmt:{cat}:{ev}"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Clear Channel".to_string(),
+                    label: pick(locale, "Clear Channel", "Kanalı Temizle", "Kanal leeren")
+                        .to_string(),
                     style: ButtonStyle::Danger,
                     custom_id: format!("{SETTINGS_LOG_PREFIX}clear_ch:{cat}:{ev}"),
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
-                    label: "Back to Settings".to_string(),
+                    label: pick(
+                        locale,
+                        "Back to Settings",
+                        "Ayarlara Dön",
+                        "Zurück zu Einstellungen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Secondary,
                     custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
                     disabled: false,
@@ -871,19 +991,19 @@ fn category_effective_embed(settings: &LogSettings, cat: LogCategory) -> bool {
     settings.global_embed
 }
 
-fn on_off_label(on: bool) -> &'static str {
+fn on_off_label_localized(on: bool, locale: Locale) -> &'static str {
     if on {
-        "ON"
+        pick(locale, "ON", "AÇIK", "AN")
     } else {
-        "OFF"
+        pick(locale, "OFF", "KAPALI", "AUS")
     }
 }
 
-fn short_format_label(embed: bool) -> &'static str {
+fn short_format_label_localized(embed: bool, locale: Locale) -> &'static str {
     if embed {
-        "Embed"
+        pick(locale, "Embed", "Gömü", "Embed")
     } else {
-        "Text"
+        pick(locale, "Text", "Metin", "Text")
     }
 }
 

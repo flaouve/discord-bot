@@ -7,7 +7,7 @@ use crate::bot::permissions::invoker_id;
 use crate::bot::router::{reply_ephemeral, Router};
 use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
 use crate::config::ModerationConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{tr_de_loc, Locale};
 use crate::store::GuildRepo;
 
 pub use service::{OnboardingService, ROLE_TOGGLE_PREFIX};
@@ -85,14 +85,16 @@ pub fn register_with_config(
                 let title = data.get_string("title").unwrap_or("");
                 let roles = data.get_string("roles").unwrap_or("");
                 let invoker = invoker_id(&interaction);
+                let locale = Locale::from_interaction(&interaction);
                 let res = svc
-                    .create_role_menu_for_guild_with_invoker(
+                    .create_role_menu_for_guild_with_invoker_locale(
                         client.as_ref(),
                         &interaction.guild_id,
                         &invoker,
                         &interaction.channel_id,
                         title,
                         roles,
+                        locale,
                     )
                     .await;
                 let text = match res {

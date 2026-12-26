@@ -14,6 +14,7 @@ use crate::bot::types::{
     Permissions,
 };
 use crate::config::ModerationConfig;
+use crate::i18n::{pick, Locale};
 use crate::store::{GuildRepo, GuildSettings};
 
 pub const ROLE_TOGGLE_PREFIX: &str = "role_toggle:";
@@ -149,7 +150,30 @@ impl OnboardingService {
         title: &str,
         raw_roles: &str,
     ) -> Result<String, String> {
-        let role_ids = parse_role_list(raw_roles)?;
+        self.create_role_menu_for_guild_with_invoker_locale(
+            client,
+            guild_id,
+            invoker,
+            channel_id,
+            title,
+            raw_roles,
+            Locale::En,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_role_menu_for_guild_with_invoker_locale(
+        &self,
+        client: &dyn DiscordClient,
+        guild_id: &str,
+        invoker: &str,
+        channel_id: &str,
+        title: &str,
+        raw_roles: &str,
+        locale: Locale,
+    ) -> Result<String, String> {
+        let role_ids = parse_role_list_localized(raw_roles, locale)?;
 
         if !guild_id.is_empty() {
             for role_id in &role_ids {
@@ -168,17 +192,30 @@ impl OnboardingService {
                             | Permissions::SEND_MESSAGES
                             | Permissions::EMBED_LINKS;
                         if (perms & need) != need {
-                            return Err(
-                                "bot lacks View Channel, Send Messages, or Embed Links permission in this channel"
-                                    .to_string(),
-                            );
+                            return Err(pick(
+                                locale,
+                                "bot lacks View Channel, Send Messages, or Embed Links permission in this channel",
+                                "botun bu kanalda Kanalı Görüntüle, Mesaj Gönder veya Bağlantı Yerleştir izni yok",
+                                "dem Bot fehlen die Berechtigungen Kanal ansehen, Nachrichten senden oder Links einbetten in diesem Kanal",
+                            )
+                            .to_string());
                         }
                     }
                     Err(DiscordError::NilSession) => {}
                     Err(err) => {
-                        return Err(format!(
-                            "failed to verify bot permissions in channel: {err}"
-                        ));
+                        return Err(match locale {
+                            Locale::En => {
+                                format!("failed to verify bot permissions in channel: {err}")
+                            }
+                            Locale::Tr => {
+                                format!("kanaldaki bot izinleri doğrulanamadı: {err}")
+                            }
+                            Locale::De => {
+                                format!(
+                                    "Bot-Berechtigungen im Kanal konnten nicht geprüft werden: {err}"
+                                )
+                            }
+                        });
                     }
                 }
             }
@@ -198,7 +235,12 @@ impl OnboardingService {
         };
         let menu_title = truncate_runes(menu_title, 256);
 
-        let mut desc = String::from("Click a button below to add or remove a role.\n");
+        let mut desc = String::from(pick(
+            locale,
+            "Click a button below to add or remove a role.\n",
+            "Bir rol eklemek veya kaldırmak için aşağıdan bir düğmeye tıklayın.\n",
+            "Klicke unten auf eine Schaltfläche, um eine Rolle hinzuzufügen oder zu entfernen.\n",
+        ));
         let mut rows = Vec::new();
         for chunk in role_ids.chunks(MAX_BUTTONS_PER_ROW) {
             let mut buttons = Vec::with_capacity(chunk.len());
@@ -206,7 +248,7 @@ impl OnboardingService {
                 desc.push_str(&format!("\n• <@&{role_id}>"));
                 let rname = client.role_name(guild_id, role_id);
                 let label = if rname.trim().is_empty() {
-                    format!("Role {role_id}")
+                    format!("{} {role_id}", pick(locale, "Role", "Rol", "Rolle"))
                 } else {
                     rname
                 };
@@ -245,9 +287,19 @@ impl OnboardingService {
         client
             .channel_message_send_complex(channel_id, msg)
             .await
-            .map_err(|e| format!("failed to post role menu: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("failed to post role menu: {e}"),
+                Locale::Tr => format!("rol menüsü gönderilemedi: {e}"),
+                Locale::De => format!("Rollenmenü konnte nicht gepostet werden: {e}"),
+            })?;
 
-        Ok("Role menu posted.".to_string())
+        Ok(pick(
+            locale,
+            "Role menu posted.",
+            "Rol menüsü paylaşıldı.",
+            "Rollenmenü gepostet.",
+        )
+        .to_string())
     }
 
     pub async fn handle_member_add(&self, client: &dyn DiscordClient, event: &GuildMemberAdd) {
@@ -346,9 +398,20 @@ impl OnboardingService {
     }
 
     pub async fn handle_role_toggle(&self, client: &dyn DiscordClient, interaction: &Interaction) {
+        let locale = Locale::from_interaction(interaction);
         let user_id = invoker_id(interaction);
         if interaction.guild_id.is_empty() || user_id.is_empty() {
-            reply_ephemeral(client, interaction, "unable to identify guild or user").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "unable to identify guild or user",
+                    "sunucu veya kullanıcı tanımlanamadı",
+                    "Server oder Benutzer konnte nicht identifiziert werden",
+                ),
+            )
+            .await;
             return;
         }
 
@@ -360,22 +423,62 @@ impl OnboardingService {
             .strip_prefix(ROLE_TOGGLE_PREFIX)
             .unwrap_or(custom_id);
         if !is_valid_snowflake(role_id) || role_id == interaction.guild_id {
-            reply_ephemeral(client, interaction, "invalid role button").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "invalid role button",
+                    "Geçersiz rol düğmesi.",
+                    "Ungültige Rollen-Schaltfläche.",
+                ),
+            )
+            .await;
             return;
         }
         let Some(msg) = interaction.message.as_ref() else {
-            reply_ephemeral(client, interaction, "This role button is no longer valid.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "This role button is no longer valid.",
+                    "Bu rol düğmesi artık geçerli değil.",
+                    "Diese Rollen-Schaltfläche ist nicht mehr gültig.",
+                ),
+            )
+            .await;
             return;
         };
         if !message_has_button_custom_id(msg, custom_id) {
-            reply_ephemeral(client, interaction, "This role button is no longer valid.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "This role button is no longer valid.",
+                    "Bu rol düğmesi artık geçerli değil.",
+                    "Diese Rollen-Schaltfläche ist nicht mehr gültig.",
+                ),
+            )
+            .await;
             return;
         }
         if validate_role_safety(client, &interaction.guild_id, role_id)
             .await
             .is_err()
         {
-            reply_ephemeral(client, interaction, "This role cannot be self-assigned.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "This role cannot be self-assigned.",
+                    "Bu rol kendi kendine alınamaz.",
+                    "Diese Rolle kann nicht selbst zugewiesen werden.",
+                ),
+            )
+            .await;
             return;
         }
 
@@ -395,7 +498,12 @@ impl OnboardingService {
                 reply_ephemeral(
                     client,
                     interaction,
-                    "Failed to verify your roles. Please try again.",
+                    pick(
+                        locale,
+                        "Failed to verify your roles. Please try again.",
+                        "Rolleriniz doğrulanamadı. Lütfen tekrar deneyin.",
+                        "Deine Rollen konnten nicht geprüft werden. Bitte versuche es erneut.",
+                    ),
                 )
                 .await;
                 return;
@@ -417,12 +525,22 @@ impl OnboardingService {
                 reply_ephemeral(
                     client,
                     interaction,
-                    "Failed to remove role. Please check bot permissions.",
+                    pick(
+                        locale,
+                        "Failed to remove role. Please check bot permissions.",
+                        "Rol kaldırılamadı. Lütfen bot izinlerini kontrol edin.",
+                        "Rolle konnte nicht entfernt werden. Bitte prüfe die Bot-Berechtigungen.",
+                    ),
                 )
                 .await;
                 return;
             }
-            reply_ephemeral(client, interaction, &format!("Removed role <@&{role_id}>.")).await;
+            let msg = match locale {
+                Locale::En => format!("Removed role <@&{role_id}>."),
+                Locale::Tr => format!("<@&{role_id}> rolü kaldırıldı."),
+                Locale::De => format!("Rolle <@&{role_id}> entfernt."),
+            };
+            reply_ephemeral(client, interaction, &msg).await;
             return;
         }
 
@@ -440,12 +558,22 @@ impl OnboardingService {
             reply_ephemeral(
                 client,
                 interaction,
-                "Failed to add role. Please check bot permissions.",
+                pick(
+                    locale,
+                    "Failed to add role. Please check bot permissions.",
+                    "Rol eklenemedi. Lütfen bot izinlerini kontrol edin.",
+                    "Rolle konnte nicht hinzugefügt werden. Bitte prüfe die Bot-Berechtigungen.",
+                ),
             )
             .await;
             return;
         }
-        reply_ephemeral(client, interaction, &format!("Added role <@&{role_id}>.")).await;
+        let msg = match locale {
+            Locale::En => format!("Added role <@&{role_id}>."),
+            Locale::Tr => format!("<@&{role_id}> rolü eklendi."),
+            Locale::De => format!("Rolle <@&{role_id}> hinzugefügt."),
+        };
+        reply_ephemeral(client, interaction, &msg).await;
     }
 }
 
@@ -542,7 +670,7 @@ fn message_has_button_custom_id(msg: &Message, custom_id: &str) -> bool {
     false
 }
 
-fn parse_role_list(raw: &str) -> Result<Vec<String>, String> {
+fn parse_role_list_localized(raw: &str, locale: Locale) -> Result<Vec<String>, String> {
     let mut seen = HashSet::new();
     let mut roles = Vec::new();
 
@@ -555,7 +683,11 @@ fn parse_role_list(raw: &str) -> Result<Vec<String>, String> {
             continue;
         }
         if !is_valid_snowflake(id) {
-            return Err(format!("invalid role ID {id:?}"));
+            return Err(match locale {
+                Locale::En => format!("invalid role ID {id:?}"),
+                Locale::Tr => format!("geçersiz rol kimliği {id:?}"),
+                Locale::De => format!("ungültige Rollen-ID {id:?}"),
+            });
         }
         if seen.insert(id.to_string()) {
             roles.push(id.to_string());
@@ -563,10 +695,22 @@ fn parse_role_list(raw: &str) -> Result<Vec<String>, String> {
     }
 
     if roles.is_empty() {
-        return Err("at least one role ID or mention is required".to_string());
+        return Err(pick(
+            locale,
+            "at least one role ID or mention is required",
+            "en az bir rol kimliği veya etiketi gereklidir",
+            "mindestens eine Rollen-ID oder Erwähnung ist erforderlich",
+        )
+        .to_string());
     }
     if roles.len() > MAX_ROLE_MENU_BUTTONS {
-        return Err("a role menu supports at most 25 roles".to_string());
+        return Err(pick(
+            locale,
+            "a role menu supports at most 25 roles",
+            "bir rol menüsü en fazla 25 rol destekler",
+            "ein Rollenmenü unterstützt höchstens 25 Rollen",
+        )
+        .to_string());
     }
     Ok(roles)
 }
