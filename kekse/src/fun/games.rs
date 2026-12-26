@@ -13,7 +13,7 @@ use crate::bot::types::{
     InteractionResponseType, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::{FunRepo, GameOutcome};
 
 pub const RPS_UI_PREFIX: &str = "fun_rps:";
@@ -742,8 +742,9 @@ fn register_rps(
             CommandDef {
                 name: "rps".to_string(),
                 description: "Play Rock-Paper-Scissors vs bot or a friend.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Bota veya bir arkadaşına karşı Taş-Kağıt-Makas oyna.",
+                    "Spiele Schere-Stein-Papier gegen den Bot oder einen Freund.",
                 ),
                 contexts,
                 integration_types,
@@ -1122,8 +1123,9 @@ fn register_ttt(
             CommandDef {
                 name: "tictactoe".to_string(),
                 description: "Play Tic-Tac-Toe vs smart AI or a friend.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Yapay zekâya veya bir arkadaşına karşı XOX oyna.",
+                    "Spiele Tic-Tac-Toe gegen die KI oder einen Freund.",
                 ),
                 contexts,
                 integration_types,
@@ -1440,8 +1442,9 @@ fn register_c4(
             CommandDef {
                 name: "connect4".to_string(),
                 description: "Play Connect 4 vs tactical AI or a friend.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Yapay zekâya veya bir arkadaşına karşı Connect 4 oyna.",
+                    "Spiele Vier Gewinnt gegen die KI oder einen Freund.",
                 ),
                 contexts,
                 integration_types,
@@ -1732,8 +1735,9 @@ fn register_tod(
             CommandDef {
                 name: "truthordare".to_string(),
                 description: "Play SFW Truth or Dare with interactive buttons.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Etkileşimli düğmelerle Doğruluk mu Cesaret mi oyna.",
+                    "Spiele Wahrheit oder Pflicht mit interaktiven Buttons.",
                 ),
                 contexts,
                 integration_types,
@@ -1900,8 +1904,9 @@ fn register_wyr(
             CommandDef {
                 name: "wouldyourather".to_string(),
                 description: "Vote on a Would You Rather dilemma with live results.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Canlı sonuçlu Hangisini Tercih Edersin oylamasına katıl.",
+                    "Nimm an einer Würdest-du-eher-Abstimmung mit Live-Ergebnissen teil.",
                 ),
                 contexts,
                 integration_types,
@@ -2074,8 +2079,9 @@ fn register_guess(
             CommandDef {
                 name: "guess".to_string(),
                 description: "Guess the secret number solo or in a 2-player race.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Gizli sayıyı tek başına veya 2 oyunculu yarışta tahmin et.",
+                    "Errate die geheime Zahl allein oder im 2-Spieler-Duell.",
                 ),
                 contexts,
                 integration_types,

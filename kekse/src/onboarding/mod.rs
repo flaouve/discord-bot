@@ -7,7 +7,7 @@ use crate::bot::permissions::invoker_id;
 use crate::bot::router::{reply_ephemeral, Router};
 use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
 use crate::config::ModerationConfig;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::GuildRepo;
 
 pub use service::{OnboardingService, ROLE_TOGGLE_PREFIX};
@@ -40,8 +40,9 @@ pub fn register_with_config(
         name: "rolemenu".to_string(),
         description: "Post a button-based self-assignable role menu in the current channel"
             .to_string(),
-        description_localizations: tr_loc(
+        description_localizations: tr_de_loc(
             "Bu kanalda düğme tabanlı kendi kendine alınabilir rol menüsü paylaş",
+            "Poste ein button-basiertes Rollenmenü in diesem Kanal",
         ),
         default_member_permissions: Some(Permissions::MANAGE_ROLES),
         options: vec![
@@ -49,8 +50,9 @@ pub fn register_with_config(
                 kind: CommandOptionType::String,
                 name: "roles".to_string(),
                 description: "Comma-separated role IDs or mentions".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Virgülle ayrılmış rol kimlikleri veya etiketleri",
+                    "Kommagetrennte Rollen-IDs oder Erwähnungen",
                 ),
                 required: true,
                 ..Default::default()
@@ -59,7 +61,10 @@ pub fn register_with_config(
                 kind: CommandOptionType::String,
                 name: "title".to_string(),
                 description: "Title for the role menu embed".to_string(),
-                description_localizations: tr_loc("Rol menüsü kartının başlığı"),
+                description_localizations: tr_de_loc(
+                    "Rol menüsü kartının başlığı",
+                    "Titel für das Rollenmenü-Embed",
+                ),
                 required: false,
                 ..Default::default()
             },

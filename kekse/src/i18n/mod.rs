@@ -5,6 +5,7 @@ pub enum Locale {
     #[default]
     En,
     Tr,
+    De,
 }
 
 impl Locale {
@@ -12,6 +13,7 @@ impl Locale {
         match self {
             Locale::En => "en",
             Locale::Tr => "tr",
+            Locale::De => "de",
         }
     }
 
@@ -19,6 +21,9 @@ impl Locale {
         let normalized = raw.trim().to_ascii_lowercase();
         if normalized == "tr" || normalized.starts_with("tr-") || normalized.starts_with("tr_") {
             Locale::Tr
+        } else if normalized == "de" || normalized.starts_with("de-") || normalized.starts_with("de_")
+        {
+            Locale::De
         } else {
             Locale::En
         }
@@ -29,13 +34,21 @@ impl Locale {
     }
 }
 
-pub fn pick<'a>(locale: Locale, en: &'a str, tr: &'a str) -> &'a str {
+pub fn pick<'a>(locale: Locale, en: &'a str, tr: &'a str, de: &'a str) -> &'a str {
     match locale {
         Locale::En => en,
         Locale::Tr => tr,
+        Locale::De => de,
     }
 }
 
 pub fn tr_loc(text: &str) -> Vec<(String, String)> {
     vec![("tr".to_string(), text.to_string())]
+}
+
+pub fn tr_de_loc(tr: &str, de: &str) -> Vec<(String, String)> {
+    vec![
+        ("tr".to_string(), tr.to_string()),
+        ("de".to_string(), de.to_string()),
+    ]
 }

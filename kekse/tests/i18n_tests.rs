@@ -19,7 +19,7 @@ use serde_json::json;
 #[test]
 fn locale_from_discord_locale_resolves_en_and_tr() {
     for raw in [
-        "", "   ", "en", "en-US", "en-GB", "de", "fr", "troll", "trp", "x-tr",
+        "", "   ", "en", "en-US", "en-GB", "fr", "troll", "trp", "x-tr",
     ] {
         assert_eq!(
             Locale::from_discord_locale(raw),
@@ -64,8 +64,8 @@ fn locale_from_interaction_uses_locale_field() {
 
 #[test]
 fn pick_returns_matching_language_and_tr_loc_builds_vec() {
-    assert_eq!(i18n::pick(Locale::En, "Hello", "Merhaba"), "Hello");
-    assert_eq!(i18n::pick(Locale::Tr, "Hello", "Merhaba"), "Merhaba");
+    assert_eq!(i18n::pick(Locale::En, "Hello", "Merhaba", "Hallo"), "Hello");
+    assert_eq!(i18n::pick(Locale::Tr, "Hello", "Merhaba", "Hallo"), "Merhaba");
     assert_eq!(
         tr_loc("Türkçe açıklama şğıİöüç"),
         vec![("tr".to_string(), "Türkçe açıklama şğıİöüç".to_string())]
@@ -944,6 +944,183 @@ async fn fun_coin_and_8ball_respond_in_caller_locale() {
         assert!(
             embed.description.contains("**Q:**") && embed.description.contains("**A:**"),
             "expected English Q/A labels, got: {}",
+            embed.description
+        );
+    }
+
+    // /8ball in German (Austria)
+    app.router
+        .handle_interaction(client.clone(), make_8ball("de-AT", "Wird es regnen?"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert!(
+            embed.title.contains("Magische 8-Kugel"),
+            "expected German 8ball title, got: {}",
+            embed.title
+        );
+        assert!(
+            embed.description.contains("**F:**") && embed.description.contains("**A:**"),
+            "expected German Q/A labels, got: {}",
+            embed.description
+        );
+    }
+}
+
+#[test]
+fn german_locale_variants_resolve_to_de_and_collisions_fallback_to_en() {
+    for raw in ["de", "DE", "de-DE", "de-AT", "de-CH", " de-at ", "de_CH"] {
+        assert_eq!(
+            Locale::from_discord_locale(raw),
+            Locale::De,
+            "expected Locale::De for {raw:?}"
+        );
+    }
+    assert_eq!(Locale::De.code(), "de");
+    for raw in ["den", "deutsch", "x-de", "de2"] {
+        assert_eq!(
+            Locale::from_discord_locale(raw),
+            Locale::En,
+            "expected Locale::En fallback for {raw:?}"
+        );
+    }
+    let interaction_at = Interaction {
+        locale: "de-AT".to_string(),
+        ..Default::default()
+    };
+    let interaction_ch = Interaction {
+        locale: "de-CH".to_string(),
+        ..Default::default()
+    };
+    assert_eq!(Locale::from_interaction(&interaction_at), Locale::De);
+    assert_eq!(Locale::from_interaction(&interaction_ch), Locale::De);
+    assert_eq!(
+        i18n::pick(Locale::De, "Hello", "Merhaba", "Hallo"),
+        "Hallo"
+    );
+}
+
+#[tokio::test]
+async fn all_registered_chat_input_commands_have_de_description_localizations() {
+    let app = kekse_bot::build_app(open_memory_db(), "Kekse");
+    let mut missing = Vec::new();
+    let mut too_long = Vec::new();
+
+    for cmd in app.router.commands() {
+        if cmd.kind != CommandKind::ChatInput {
+            continue;
+        }
+        match cmd
+            .description_localizations
+            .iter()
+            .find(|(loc, text)| loc == "de" && !text.trim().is_empty())
+        {
+            Some((_, text)) => {
+                if text.chars().count() > 100 {
+                    too_long.push(format!("{} ({} chars)", cmd.name, text.chars().count()));
+                }
+            }
+            None => missing.push(cmd.name),
+        }
+    }
+
+    assert!(
+        missing.is_empty(),
+        "commands missing non-empty 'de' description_localizations: {missing:?}"
+    );
+    assert!(
+        too_long.is_empty(),
+        "commands exceeding 100-char 'de' description_localizations: {too_long:?}"
+    );
+}
+
+#[tokio::test]
+async fn router_help_rules_and_coin_respond_in_german() {
+    let app = kekse_bot::build_app(open_memory_db(), "Kekse");
+    let client = Arc::new(FakeClient::new("bot-1"));
+
+    // Router unknown command in de-AT
+    app.router
+        .handle_interaction(
+            client.clone(),
+            cmd_interaction("does-not-exist", "g-1", 0, "de-AT"),
+        )
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        assert_eq!(data.content, "Unbekannter Befehl.");
+    }
+
+    // /help in de-CH
+    app.router
+        .handle_interaction(client.clone(), cmd_interaction("help", "g-1", 0, "de-CH"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert!(embed.title.contains("Hilfe"), "got: {}", embed.title);
+        assert!(
+            embed.fields.iter().any(|f| f.name == "Regeln"),
+            "expected German Rules field"
+        );
+    }
+
+    // /rules view (empty) in de
+    let rules_ix = Interaction {
+        kind: InteractionType::ApplicationCommand,
+        guild_id: "g-1".to_string(),
+        channel_id: "ch-1".to_string(),
+        locale: "de".to_string(),
+        member: Some(Member {
+            guild_id: "g-1".to_string(),
+            user: Some(User {
+                id: "u-1".to_string(),
+                username: "alice".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(ApplicationCommandData {
+            name: "rules".to_string(),
+            options: vec![CommandOption {
+                name: "view".to_string(),
+                value: CommandOptionValue::SubCommand(vec![]),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    app.router
+        .handle_interaction(client.clone(), rules_ix)
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert_eq!(embed.title, "Serverregeln");
+        assert!(
+            embed.description.contains("Noch keine Serverregeln"),
+            "got: {}",
+            embed.description
+        );
+    }
+
+    // /coin in de-AT
+    app.router
+        .handle_interaction(client.clone(), cmd_interaction("coin", "g-1", 0, "de-AT"))
+        .await;
+    {
+        let st = client.state.lock().unwrap();
+        let data = st.responses.last().unwrap().resp.data.as_ref().unwrap();
+        let embed = &data.embeds[0];
+        assert_eq!(embed.title, "Münzwurf");
+        assert!(
+            embed.description.contains("Kopf") || embed.description.contains("Zahl"),
+            "expected German coin result, got: {}",
             embed.description
         );
     }

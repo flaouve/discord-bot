@@ -16,7 +16,7 @@ use crate::bot::types::{
 };
 
 use super::{helpers, image_engine};
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 
 pub const JAIL_UI_PREFIX: &str = "fun_jail:";
 
@@ -150,12 +150,13 @@ fn global_cmd(
     name: &str,
     description: &str,
     description_tr: &str,
+    description_de: &str,
     options: Vec<CommandOptionDef>,
 ) -> CommandDef {
     CommandDef {
         name: name.to_string(),
         description: description.to_string(),
-        description_localizations: tr_loc(description_tr),
+        description_localizations: tr_de_loc(description_tr, description_de),
         kind: CommandKind::ChatInput,
         contexts: Some(helpers::all_contexts()),
         integration_types: Some(helpers::all_installations()),
@@ -214,6 +215,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "pet",
             "Generate a petpet GIF of a user or image.",
             "Bir kullanıcının veya görselin sevme (petpet) GIF'ini oluştur.",
+            "Erstelle ein Petpet-GIF aus einem Benutzer oder Bild.",
             vec![
                 user_opt("user", "User whose avatar to pet", false),
                 attachment_opt(),
@@ -234,6 +236,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "wanted",
             "Generate a classic WANTED poster for a user or image.",
             "Bir kullanıcı veya görsel için klasik ARANIYOR posteri oluştur.",
+            "Erstelle ein klassisches WANTED-Poster für einen Benutzer oder ein Bild.",
             vec![
                 user_opt("user", "Outlaw to feature", false),
                 attachment_opt(),
@@ -255,6 +258,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "jailpic",
             "Put a user or image behind comic jail bars.",
             "Bir kullanıcıyı veya görseli çizgi roman parmaklıkları arkasına koy.",
+            "Setze einen Benutzer oder ein Bild hinter Comic-Gitterstäbe.",
             vec![
                 user_opt("user", "User to put behind bars", false),
                 attachment_opt(),
@@ -306,6 +310,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "quote",
             "Turn text into a stylized quote card.",
             "Metni şık bir alıntı kartına dönüştür.",
+            "Verwandle Text in eine stilisierte Zitatkarte.",
             vec![
                 str_opt("text", "Quote text", true),
                 user_opt("user", "Author of the quote (defaults to you)", false),
@@ -325,6 +330,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "trigger",
             "Generate a shaky TRIGGERED GIF.",
             "Titrek bir TRIGGERED GIF'i oluştur.",
+            "Erstelle ein wackelndes TRIGGERED-GIF.",
             vec![
                 user_opt("user", "User whose avatar to trigger", false),
                 attachment_opt(),
@@ -344,6 +350,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "bonkify",
             "Generate a comic bonk image with two users.",
             "İki kullanıcıyla eğlenceli bir bonk görseli oluştur.",
+            "Erstelle ein Comic-Bonk-Bild mit zwei Benutzern.",
             vec![
                 user_opt("target", "User getting bonked", true),
                 user_opt("bonker", "User doing the bonking (defaults to you)", false),
@@ -363,6 +370,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "blur",
             "Apply a Gaussian blur to a user's avatar or image.",
             "Bir kullanıcının avatarına veya görsele bulanıklık uygula.",
+            "Wende einen Gaußschen Weichzeichner auf einen Avatar oder ein Bild an.",
             vec![
                 user_opt("user", "User whose avatar to blur", false),
                 attachment_opt(),
@@ -383,6 +391,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "pixelate",
             "Pixelate a user's avatar or image.",
             "Bir kullanıcının avatarını veya görseli pikselleştir.",
+            "Verpixle den Avatar eines Benutzers oder ein Bild.",
             vec![
                 user_opt("user", "User whose avatar to pixelate", false),
                 attachment_opt(),
@@ -403,6 +412,7 @@ pub fn register_media(router: &Router, svc: Arc<MediaService>) {
             "invert",
             "Invert the colors of a user's avatar or image.",
             "Bir kullanıcının avatarının veya görselin renklerini ters çevir.",
+            "Kehre die Farben eines Avatars oder Bildes um.",
             vec![
                 user_opt("user", "User whose avatar to invert", false),
                 attachment_opt(),

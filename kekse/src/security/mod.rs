@@ -21,7 +21,7 @@ use crate::bot::{
     QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SecurityConfig;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::moderation::{format_duration, resolve_rule_reason_with_repo};
 use crate::store::{GuildRepo, RuleRepo, SecurityRepo, SecuritySettings, WarningRepo};
 
@@ -1365,8 +1365,9 @@ fn build_bypass_command_def(
         name: "bypass".to_string(),
         description: "Manage security bypass/whitelist exemptions for roles, channels, and users"
             .to_string(),
-        description_localizations: tr_loc(
+        description_localizations: tr_de_loc(
             "Roller, kanallar ve kullanıcılar için güvenlik istisnalarını yönet",
+            "Sicherheits-Ausnahmen für Rollen, Kanäle und Benutzer verwalten",
         ),
         default_member_permissions: Some(Permissions::ADMINISTRATOR),
         dm_permission: Some(false),
@@ -1428,8 +1429,9 @@ fn build_security_command_def(
         name: "security".to_string(),
         description: "Configure server security filters, honeypot, and anti-raid protection"
             .to_string(),
-        description_localizations: tr_loc(
+        description_localizations: tr_de_loc(
             "Sunucu güvenlik filtrelerini, tuzak kanalı ve baskın korumasını yapılandır",
+            "Sicherheitsfilter, Honeypot und Raid-Schutz des Servers konfigurieren",
         ),
         default_member_permissions: Some(Permissions::MANAGE_GUILD),
         dm_permission: Some(false),

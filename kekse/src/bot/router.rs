@@ -420,7 +420,12 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "Unknown command.", "Bilinmeyen komut."),
+                        pick(
+                            locale,
+                            "Unknown command.",
+                            "Bilinmeyen komut.",
+                            "Unbekannter Befehl.",
+                        ),
                     )
                     .await;
                     return;
@@ -436,6 +441,7 @@ impl Router {
                             locale,
                             "This command can only be used inside a server.",
                             "Bu komut yalnızca bir sunucu içinde kullanılabilir.",
+                            "Dieser Befehl kann nur innerhalb eines Servers verwendet werden.",
                         ),
                     )
                     .await;
@@ -453,6 +459,7 @@ impl Router {
                             locale,
                             "You do not have permission to use this command.",
                             "Bu komutu kullanma izniniz yok.",
+                            "Du hast keine Berechtigung, diesen Befehl zu verwenden.",
                         ),
                     )
                     .await;
@@ -495,6 +502,7 @@ impl Router {
                             locale,
                             "This interaction can only be used inside a server.",
                             "Bu etkileşim yalnızca bir sunucu içinde kullanılabilir.",
+                            "Diese Interaktion kann nur innerhalb eines Servers verwendet werden.",
                         ),
                     )
                     .await;
@@ -512,6 +520,7 @@ impl Router {
                             locale,
                             "You do not have permission to use this control.",
                             "Bu kontrolü kullanma izniniz yok.",
+                            "Du hast keine Berechtigung, dieses Steuerelement zu verwenden.",
                         ),
                     )
                     .await;
@@ -572,7 +581,12 @@ impl Router {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "Unknown modal.", "Bilinmeyen pencere."),
+                        pick(
+                            locale,
+                            "Unknown modal.",
+                            "Bilinmeyen pencere.",
+                            "Unbekanntes Formular.",
+                        ),
                     )
                     .await;
                     return;
@@ -588,6 +602,7 @@ impl Router {
                             locale,
                             "This form can only be submitted inside a server.",
                             "Bu form yalnızca bir sunucu içinde gönderilebilir.",
+                            "Dieses Formular kann nur innerhalb eines Servers gesendet werden.",
                         ),
                     )
                     .await;
@@ -605,6 +620,7 @@ impl Router {
                             locale,
                             "You do not have permission to submit this form.",
                             "Bu formu gönderme izniniz yok.",
+                            "Du hast keine Berechtigung, dieses Formular zu senden.",
                         ),
                     )
                     .await;

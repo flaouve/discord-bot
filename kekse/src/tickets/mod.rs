@@ -20,7 +20,7 @@ use crate::bot::{
     DEFAULT_EMBED_COLOR,
 };
 use crate::config::TicketsConfig;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::{
     GuildRepo, GuildSettings, NewTicketCategory, SecurityRepo, StoreError, TicketCategory,
     TicketRecord, TicketRepo,
@@ -1973,8 +1973,9 @@ pub fn register_with_config(
                 name: "ticket".to_string(),
                 description: "Manage support ticket categories, panels, claims, and closing"
                     .to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Destek bileti kategorilerini, panellerini, üstlenmeyi ve kapatmayı yönet",
+                    "Support-Ticket-Kategorien, Panels, Übernahmen und Abschlüsse verwalten",
                 ),
                 default_member_permissions: None,
                 dm_permission: Some(false),

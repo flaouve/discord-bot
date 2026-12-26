@@ -14,7 +14,7 @@ use crate::bot::types::{
     InteractionResponseData, InteractionResponseType,
 };
 use crate::fun::helpers;
-use crate::i18n::{pick, tr_loc, Locale};
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::FunRepo;
 
 pub const COIN_UI_PREFIX: &str = "fun_coin:";
@@ -78,6 +78,29 @@ const EIGHT_BALL_TR: [&str; 20] = [
     "Kaynaklarım hayır diyor.",
     "Görünüş pek iyi değil.",
     "Çok şüpheli.",
+];
+
+const EIGHT_BALL_DE: [&str; 20] = [
+    "Es ist sicher.",
+    "Es ist entschieden so.",
+    "Ohne jeden Zweifel.",
+    "Ja — definitiv.",
+    "Du kannst dich darauf verlassen.",
+    "So wie ich es sehe, ja.",
+    "Höchstwahrscheinlich.",
+    "Die Aussichten sind gut.",
+    "Ja.",
+    "Die Zeichen stehen auf Ja.",
+    "Antwort unklar, versuch es erneut.",
+    "Frag später noch einmal.",
+    "Besser, ich sage es dir jetzt nicht.",
+    "Kann ich jetzt nicht vorhersagen.",
+    "Konzentriere dich und frag nochmal.",
+    "Verlass dich nicht darauf.",
+    "Meine Antwort ist Nein.",
+    "Meine Quellen sagen Nein.",
+    "Die Aussichten sind nicht so gut.",
+    "Sehr zweifelhaft.",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,7 +350,10 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
             CommandDef {
                 name: "coin".to_string(),
                 description: "Flip a coin, optionally calling heads or tails.".to_string(),
-                description_localizations: tr_loc("İsteğe bağlı tahminle yazı tura at."),
+                description_localizations: tr_de_loc(
+                    "İsteğe bağlı tahminle yazı tura at.",
+                    "Wirf eine Münze, optional mit Tipp.",
+                ),
                 contexts: contexts.clone(),
                 integration_types: integration_types.clone(),
                 options: vec![CommandOptionDef {
@@ -412,7 +438,10 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
             CommandDef {
                 name: "dice".to_string(),
                 description: "Roll dice using notation like d6, 2d6, or 4d10+3.".to_string(),
-                description_localizations: tr_loc("d6, 2d6 veya 4d10+3 gibi gösterimlerle zar at."),
+                description_localizations: tr_de_loc(
+                    "d6, 2d6 veya 4d10+3 gibi gösterimlerle zar at.",
+                    "Würfle mit Notation wie d6, 2d6 oder 4d10+3.",
+                ),
                 contexts: contexts.clone(),
                 integration_types: integration_types.clone(),
                 options: vec![CommandOptionDef {
@@ -469,7 +498,12 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            pick(locale, "Invalid dice notation.", "Geçersiz zar gösterimi."),
+                            pick(
+                                locale,
+                                "Invalid dice notation.",
+                                "Geçersiz zar gösterimi.",
+                                "Ungültige Würfelnotation.",
+                            ),
                         )
                         .await;
                         return;
@@ -494,7 +528,10 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
             CommandDef {
                 name: "try".to_string(),
                 description: "Attempt an action with a percentage chance of success.".to_string(),
-                description_localizations: tr_loc("Yüzde başarı şansıyla bir eylem dene."),
+                description_localizations: tr_de_loc(
+                    "Yüzde başarı şansıyla bir eylem dene.",
+                    "Versuche eine Aktion mit prozentualer Erfolgschance.",
+                ),
                 contexts: contexts.clone(),
                 integration_types: integration_types.clone(),
                 options: vec![
@@ -534,6 +571,7 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                                 locale,
                                 "Please specify an action to try.",
                                 "Lütfen denenecek bir eylem belirtin.",
+                                "Bitte gib eine Aktion an, die du versuchen möchtest.",
                             ),
                         )
                         .await;
@@ -572,6 +610,7 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                             locale,
                             "This `/try` prompt expired. Run `/try` again!",
                             "Bu `/try` isteğinin süresi doldu. `/try` komutunu yeniden çalıştırın!",
+                            "Diese `/try`-Anfrage ist abgelaufen. Führe `/try` erneut aus!",
                         ),
                     )
                     .await;
@@ -595,7 +634,10 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
             CommandDef {
                 name: "8ball".to_string(),
                 description: "Ask the Magic 8-Ball a yes-or-no question (EN/TR).".to_string(),
-                description_localizations: tr_loc("Sihirli 8-Top'a evet-hayır sorusu sor (EN/TR)."),
+                description_localizations: tr_de_loc(
+                    "Sihirli 8-Top'a evet-hayır sorusu sor (EN/TR/DE).",
+                    "Stelle der Magischen 8-Kugel eine Ja/Nein-Frage (EN/TR/DE).",
+                ),
                 contexts: contexts.clone(),
                 integration_types: integration_types.clone(),
                 options: vec![
@@ -645,23 +687,37 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            pick(locale, "Please ask a question!", "Lütfen bir soru sorun!"),
+                            pick(
+                                locale,
+                                "Please ask a question!",
+                                "Lütfen bir soru sorun!",
+                                "Bitte stelle eine Frage!",
+                            ),
                         )
                         .await;
                         return;
                     }
                     let question = truncate_runes(raw_question, 500);
                     let lang = cmd.get_string("lang").unwrap_or("auto");
-                    let use_tr = match lang {
-                        "tr" => true,
-                        "en" => false,
-                        _ => detect_turkish(&question) || locale == Locale::Tr,
+                    let ui_locale = match lang {
+                        "tr" => Locale::Tr,
+                        "en" => Locale::En,
+                        "de" => Locale::De,
+                        _ => {
+                            if detect_turkish(&question) || locale == Locale::Tr {
+                                Locale::Tr
+                            } else if locale == Locale::De {
+                                Locale::De
+                            } else {
+                                Locale::En
+                            }
+                        }
                     };
                     let idx = rand::thread_rng().gen_range(0..20usize);
-                    let answer = if use_tr {
-                        EIGHT_BALL_TR[idx]
-                    } else {
-                        EIGHT_BALL_EN[idx]
+                    let answer = match ui_locale {
+                        Locale::Tr => EIGHT_BALL_TR[idx],
+                        Locale::De => EIGHT_BALL_DE[idx],
+                        Locale::En => EIGHT_BALL_EN[idx],
                     };
                     let color = if idx < 10 {
                         COLOR_WIN
@@ -671,17 +727,22 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
                         COLOR_LOSS
                     };
                     let (_, name, _) = helpers::invoker_info(&interaction);
-                    let ui_locale = if use_tr { Locale::Tr } else { Locale::En };
-                    let q_label = pick(ui_locale, "Q", "S");
-                    let a_label = pick(ui_locale, "A", "C");
+                    let q_label = pick(ui_locale, "Q", "S", "F");
+                    let a_label = pick(ui_locale, "A", "C", "A");
                     let footer_text = match ui_locale {
                         Locale::En => format!("Asked by {name}"),
                         Locale::Tr => format!("{name} tarafından soruldu"),
+                        Locale::De => format!("Gefragt von {name}"),
                     };
                     let data = InteractionResponseData {
                         embeds: vec![Embed {
-                            title: pick(ui_locale, "🎱 Magic 8-Ball", "🎱 Sihirli 8-Top")
-                                .to_string(),
+                            title: pick(
+                                ui_locale,
+                                "🎱 Magic 8-Ball",
+                                "🎱 Sihirli 8-Top",
+                                "🎱 Magische 8-Kugel",
+                            )
+                            .to_string(),
                             description: format!(
                                 "**{q_label}:** {question}\n**{a_label}:** {answer}"
                             ),
@@ -713,8 +774,9 @@ pub fn register_chance(router: &Router, svc: Arc<ChanceService>) {
             CommandDef {
                 name: "roulette".to_string(),
                 description: "Spin the European roulette wheel and wager points.".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Avrupa rulet çarkını çevir ve puanla bahis yap.",
+                    "Drehe das europäische Rouletterad und setze Punkte.",
                 ),
                 contexts,
                 integration_types,
@@ -842,16 +904,16 @@ fn build_coin_response(
         "tails"
     };
     let label = if result == "heads" {
-        pick(locale, "Heads", "Yazı")
+        pick(locale, "Heads", "Yazı", "Kopf")
     } else {
-        pick(locale, "Tails", "Tura")
+        pick(locale, "Tails", "Tura", "Zahl")
     };
     let (description, color) = match call {
         Some(c) if c == "heads" || c == "tails" => {
             let called_label = if c == "heads" {
-                pick(locale, "Heads", "Yazı")
+                pick(locale, "Heads", "Yazı", "Kopf")
             } else {
-                pick(locale, "Tails", "Tura")
+                pick(locale, "Tails", "Tura", "Zahl")
             };
             if c == result {
                 (
@@ -861,6 +923,9 @@ fn build_coin_response(
                         ),
                         Locale::Tr => format!(
                             "🪙 **{name}** **{called_label}** dedi — sonuç **{label}**! **Kazandınız!**"
+                        ),
+                        Locale::De => format!(
+                            "🪙 **{name}** hat **{called_label}** gewählt — Ergebnis: **{label}**! **Gewonnen!**"
                         ),
                     },
                     COLOR_WIN,
@@ -874,6 +939,9 @@ fn build_coin_response(
                         Locale::Tr => format!(
                             "🪙 **{name}** **{called_label}** dedi — sonuç **{label}**. **Bir dahaki sefere bol şans!**"
                         ),
+                        Locale::De => format!(
+                            "🪙 **{name}** hat **{called_label}** gewählt — Ergebnis: **{label}**. **Mehr Glück beim nächsten Mal!**"
+                        ),
                     },
                     COLOR_LOSS,
                 )
@@ -883,6 +951,7 @@ fn build_coin_response(
             match locale {
                 Locale::En => format!("🪙 **{name}** flipped a coin and got **{label}**!"),
                 Locale::Tr => format!("🪙 **{name}** yazı tura attı ve **{label}** geldi!"),
+                Locale::De => format!("🪙 **{name}** hat eine Münze geworfen und **{label}** erhalten!"),
             },
             COLOR_NEUTRAL,
         ),
@@ -890,7 +959,7 @@ fn build_coin_response(
 
     InteractionResponseData {
         embeds: vec![Embed {
-            title: pick(locale, "Coin Flip", "Yazı Tura").to_string(),
+            title: pick(locale, "Coin Flip", "Yazı Tura", "Münzwurf").to_string(),
             description,
             color: Some(color),
             ..Default::default()
@@ -899,21 +968,21 @@ fn build_coin_response(
             components: vec![
                 Component::Button {
                     custom_id: format!("{COIN_UI_PREFIX}heads"),
-                    label: pick(locale, "Heads", "Yazı").to_string(),
+                    label: pick(locale, "Heads", "Yazı", "Kopf").to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{COIN_UI_PREFIX}tails"),
-                    label: pick(locale, "Tails", "Tura").to_string(),
+                    label: pick(locale, "Tails", "Tura", "Zahl").to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{COIN_UI_PREFIX}flip"),
-                    label: pick(locale, "Flip Again", "Tekrar At").to_string(),
+                    label: pick(locale, "Flip Again", "Tekrar At", "Nochmal werfen").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
@@ -957,20 +1026,22 @@ fn build_dice_response(
             title: match locale {
                 Locale::En => format!("🎲 Dice Roll ({canonical})"),
                 Locale::Tr => format!("🎲 Zar Atışı ({canonical})"),
+                Locale::De => format!("🎲 Würfelwurf ({canonical})"),
             },
             description: match locale {
                 Locale::En => format!("**{name}** rolled **{total}**!"),
                 Locale::Tr => format!("**{name}** **{total}** attı!"),
+                Locale::De => format!("**{name}** hat **{total}** gewürfelt!"),
             },
             color: Some(COLOR_NEUTRAL),
             fields: vec![
                 EmbedField {
-                    name: pick(locale, "Rolls", "Zarlar").to_string(),
+                    name: pick(locale, "Rolls", "Zarlar", "Würfe").to_string(),
                     value: format!("[{rolls_str}]{mod_text}"),
                     inline: true,
                 },
                 EmbedField {
-                    name: pick(locale, "Total", "Toplam").to_string(),
+                    name: pick(locale, "Total", "Toplam", "Gesamt").to_string(),
                     value: format!("**{total}**"),
                     inline: true,
                 },
@@ -980,7 +1051,7 @@ fn build_dice_response(
         components: vec![ActionRow {
             components: vec![Component::Button {
                 custom_id: format!("{DICE_UI_PREFIX}{canonical}"),
-                label: pick(locale, "Roll Again", "Tekrar At").to_string(),
+                label: pick(locale, "Roll Again", "Tekrar At", "Nochmal würfeln").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,
@@ -1003,25 +1074,38 @@ fn build_try_response(
     let bar = helpers::progress_bar(chance, 10);
     let (status, color) = if succeeded {
         (
-            pick(locale, "✅ **Succeeded!**", "✅ **Başarılı!**"),
+            pick(
+                locale,
+                "✅ **Succeeded!**",
+                "✅ **Başarılı!**",
+                "✅ **Erfolgreich!**",
+            ),
             COLOR_WIN,
         )
     } else {
         (
-            pick(locale, "❌ **Failed!**", "❌ **Başarısız!**"),
+            pick(
+                locale,
+                "❌ **Failed!**",
+                "❌ **Başarısız!**",
+                "❌ **Fehlgeschlagen!**",
+            ),
             COLOR_LOSS,
         )
     };
 
     InteractionResponseData {
         embeds: vec![Embed {
-            title: pick(locale, "Try Your Luck", "Şansını Dene").to_string(),
+            title: pick(locale, "Try Your Luck", "Şansını Dene", "Versuch dein Glück").to_string(),
             description: match locale {
                 Locale::En => format!(
                     "**{name}** tried: {action}\n\n{status}\nChance: `{bar}` **{chance}%** (rolled **{roll}**)"
                 ),
                 Locale::Tr => format!(
                     "**{name}** denedi: {action}\n\n{status}\nŞans: `{bar}` **%{chance}** (atılan **{roll}**)"
+                ),
+                Locale::De => format!(
+                    "**{name}** hat versucht: {action}\n\n{status}\nChance: `{bar}` **{chance}%** (gewürfelt **{roll}**)"
                 ),
             },
             color: Some(color),
@@ -1030,7 +1114,7 @@ fn build_try_response(
         components: vec![ActionRow {
             components: vec![Component::Button {
                 custom_id: format!("{TRY_UI_PREFIX}{token}"),
-                label: pick(locale, "Try Again", "Tekrar Dene").to_string(),
+                label: pick(locale, "Try Again", "Tekrar Dene", "Nochmal versuchen").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,

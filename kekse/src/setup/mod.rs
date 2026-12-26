@@ -13,7 +13,7 @@ use crate::bot::router::Router;
 use crate::bot::types::{
     ChannelType, CommandChoice, CommandDef, CommandOptionDef, CommandOptionType, Permissions,
 };
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::{GuildRepo, LogRepo};
 
 use self::log_panel::SETTINGS_LOG_PREFIX;
@@ -61,8 +61,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "setup".to_string(),
                 description: "Launch the interactive 4-step server setup wizard".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Etkileşimli 4 adımlı sunucu kurulum sihirbazını başlat",
+                    "Starte den interaktiven 4-Schritte-Einrichtungsassistenten",
                 ),
                 default_member_permissions: Some(manage_guild_perm),
                 ..Default::default()
@@ -81,7 +82,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "settings".to_string(),
                 description: "Open the interactive server settings dashboard".to_string(),
-                description_localizations: tr_loc("Etkileşimli sunucu ayarları panelini aç"),
+                description_localizations: tr_de_loc(
+                    "Etkileşimli sunucu ayarları panelini aç",
+                    "Öffne das interaktive Server-Einstellungspanel",
+                ),
                 default_member_permissions: Some(manage_guild_perm),
                 options: vec![CommandOptionDef {
                     kind: CommandOptionType::String,
@@ -238,7 +242,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "embed".to_string(),
                 description: "Send a custom announcement embed to a channel".to_string(),
-                description_localizations: tr_loc("Bir kanala özel duyuru gömüsü gönder"),
+                description_localizations: tr_de_loc(
+                    "Bir kanala özel duyuru gömüsü gönder",
+                    "Sende ein benutzerdefiniertes Ankündigungs-Embed in einen Kanal",
+                ),
                 default_member_permissions: Some(manage_guild_perm),
                 options: vec![
                     CommandOptionDef {
@@ -297,10 +304,16 @@ pub fn register_with_config(
                     "Show available {} commands and how to use them",
                     svc.bot_name()
                 ),
-                description_localizations: tr_loc(&format!(
-                    "Kullanılabilir {} komutlarını ve nasıl kullanıldıklarını göster",
-                    svc.bot_name()
-                )),
+                description_localizations: tr_de_loc(
+                    &format!(
+                        "Kullanılabilir {} komutlarını ve nasıl kullanıldıklarını göster",
+                        svc.bot_name()
+                    ),
+                    &format!(
+                        "Zeige alle verfügbaren {}-Befehle und ihre Verwendung",
+                        svc.bot_name()
+                    ),
+                ),
                 ..Default::default()
             },
             0,

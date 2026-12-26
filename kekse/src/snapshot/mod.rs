@@ -35,7 +35,7 @@ use crate::bot::{
     Router, SnapshotRestorer, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SnapshotsConfig;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::{
     GuildRepo, LogRepo, NewSnapshot, PendingConfirmation, SecurityRepo, SnapshotPeriod,
     SnapshotRecord, SnapshotRepo, TicketRepo,
@@ -1523,8 +1523,9 @@ fn snapshot_command_def_with_limit(global_limit: usize) -> CommandDef {
     CommandDef {
         name: "snapshot".to_string(),
         description: "Capture, inspect, configure quotas, and restore server snapshots".to_string(),
-        description_localizations: tr_loc(
+        description_localizations: tr_de_loc(
             "Sunucu anlık görüntülerini al, incele, kotaları ayarla ve geri yükle",
+            "Server-Snapshots erstellen, prüfen, Limits setzen und wiederherstellen",
         ),
         default_member_permissions: Some(Permissions::ADMINISTRATOR),
         options: vec![

@@ -22,47 +22,48 @@ impl SetupService {
         };
 
         let mut embed = Embed {
-            title: format!("{} {}", self.bot_name, pick(locale, "Help", "Yardım")),
+            title: format!("{} {}", self.bot_name, pick(locale, "Help", "Yardım", "Hilfe")),
             description: pick(
                 locale,
                 "Here is an overview of all available commands. Use `/settings` for unified interactive management of core settings, security filters, anti-nuke, bypass, escalation, tickets, snapshots, and server templates.",
                 "İşte kullanılabilir komutların genel özeti. Temel ayarlar, güvenlik filtreleri, anti-nuke, bypass, kademeli ceza, destek biletleri, anlık görüntüler ve sunucu şablonlarının etkileşimli yönetimi için `/settings` kullanın.",
+                "Hier ist eine Übersicht aller verfügbaren Befehle. Nutze `/settings` für die einheitliche interaktive Verwaltung von Grundeinstellungen, Sicherheitsfiltern, Anti-Nuke, Bypass, Eskalation, Tickets, Snapshots und Server-Vorlagen.",
             )
             .to_string(),
             fields: vec![
                 EmbedField {
-                    name: pick(locale, "Moderation", "Moderasyon").to_string(),
+                    name: pick(locale, "Moderation", "Moderasyon", "Moderation").to_string(),
                     value: "`/ban` `/unban` `/kick` `/timeout` `/untimeout` `/warn` `/warnings` `/clear`"
                         .to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Rules", "Kurallar").to_string(),
+                    name: pick(locale, "Rules", "Kurallar", "Regeln").to_string(),
                     value: "`/rules view` `/rules-manage`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Onboarding & Roles", "Karşılama ve Roller").to_string(),
+                    name: pick(locale, "Onboarding & Roles", "Karşılama ve Roller", "Begrüßung & Rollen").to_string(),
                     value: "`/rolemenu`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Settings & Setup", "Ayarlar ve Kurulum").to_string(),
+                    name: pick(locale, "Settings & Setup", "Ayarlar ve Kurulum", "Einstellungen & Einrichtung").to_string(),
                     value: "`/settings` `/setup` `/embed`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Utility", "Yardımcı").to_string(),
+                    name: pick(locale, "Utility", "Yardımcı", "Nützliches").to_string(),
                     value: "`/help` `/feedback`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Security & Anti-Raid", "Güvenlik ve Anti-Raid").to_string(),
+                    name: pick(locale, "Security & Anti-Raid", "Güvenlik ve Anti-Raid", "Sicherheit & Anti-Raid").to_string(),
                     value: "`/security` `/bypass`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Anti-Nuke & Escalation", "Anti-Nuke ve Kademeli Ceza")
+                    name: pick(locale, "Anti-Nuke & Escalation", "Anti-Nuke ve Kademeli Ceza", "Anti-Nuke & Eskalation")
                         .to_string(),
                     value:
                         "`/quarantine` `/unquarantine` `/jail` `/unjail` `/escalation` `/infract`"
@@ -74,29 +75,31 @@ impl SetupService {
                         locale,
                         "Tickets, Snapshots & Templates",
                         "Biletler, Anlık Görüntüler ve Şablonlar",
+                        "Tickets, Snapshots & Vorlagen",
                     )
                     .to_string(),
                     value: "`/ticket` `/snapshot` `/template`".to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Interactive & Social", "Etkileşimli ve Sosyal").to_string(),
+                    name: pick(locale, "Interactive & Social", "Etkileşimli ve Sosyal", "Interaktiv & Sozial").to_string(),
                     value: "`/interactive` `/profile` `/marriage` `/vibe` `/confess` `/confess-config`"
                         .to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Visual & GIF Tools", "Görsel ve GIF Araçları").to_string(),
+                    name: pick(locale, "Visual & GIF Tools", "Görsel ve GIF Araçları", "Bild- & GIF-Werkzeuge").to_string(),
                     value: pick(
                         locale,
                         "`/pet` `/wanted` `/jailpic` `/quote` `/trigger` `/bonkify` `/blur` `/pixelate` `/invert` (plus right-click `Quote Message`)",
                         "`/pet` `/wanted` `/jailpic` `/quote` `/trigger` `/bonkify` `/blur` `/pixelate` `/invert` (ayrıca sağ tık `Quote Message`)",
+                        "`/pet` `/wanted` `/jailpic` `/quote` `/trigger` `/bonkify` `/blur` `/pixelate` `/invert` (sowie Rechtsklick `Quote Message`)",
                     )
                     .to_string(),
                     inline: false,
                 },
                 EmbedField {
-                    name: pick(locale, "Chance & Mini Games", "Şans ve Mini Oyunlar").to_string(),
+                    name: pick(locale, "Chance & Mini Games", "Şans ve Mini Oyunlar", "Glück & Minispiele").to_string(),
                     value: "`/coin` `/dice` `/try` `/8ball` `/roulette` `/rps` `/tictactoe` `/connect4` `/truthordare` `/wouldyourather` `/guess`"
                         .to_string(),
                     inline: false,

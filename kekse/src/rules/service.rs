@@ -98,6 +98,7 @@ impl RulesService {
                         locale,
                         "Rule number must be at least 1.",
                         "Kural numarası en az 1 olmalıdır.",
+                        "Die Regelnummer muss mindestens 1 sein.",
                     ),
                 )
                 .await;
@@ -106,7 +107,7 @@ impl RulesService {
             match self.rules.get(&interaction.guild_id, num).await {
                 Ok(rule) => {
                     let mut embed = Embed {
-                        title: format!("{} #{}", pick(locale, "Rule", "Kural"), rule.number),
+                        title: format!("{} #{}", pick(locale, "Rule", "Kural", "Regel"), rule.number),
                         description: rule.text,
                         ..Default::default()
                     };
@@ -124,6 +125,7 @@ impl RulesService {
                     let msg = match locale {
                         Locale::En => format!("Rule #{num} does not exist."),
                         Locale::Tr => format!("#{num} numaralı kural bulunamadı."),
+                        Locale::De => format!("Regel #{num} existiert nicht."),
                     };
                     reply_ephemeral(client, interaction, &msg).await;
                 }
@@ -131,7 +133,12 @@ impl RulesService {
                     reply_ephemeral(
                         client,
                         interaction,
-                        pick(locale, "Failed to load rule.", "Kural yüklenemedi."),
+                        pick(
+                            locale,
+                            "Failed to load rule.",
+                            "Kural yüklenemedi.",
+                            "Regel konnte nicht geladen werden.",
+                        ),
                     )
                     .await;
                 }
@@ -149,6 +156,7 @@ impl RulesService {
                         locale,
                         "Failed to load server rules.",
                         "Sunucu kuralları yüklenemedi.",
+                        "Serverregeln konnten nicht geladen werden.",
                     ),
                 )
                 .await;
@@ -165,6 +173,7 @@ impl RulesService {
                     locale,
                     "No server rules have been configured yet.\nUse `/rules-manage` to create your first server rule.",
                     "Henüz sunucu kuralı ayarlanmadı.\nİlk sunucu kuralınızı oluşturmak için `/rules-manage` kullanın.",
+                    "Noch keine Serverregeln eingerichtet.\nNutze `/rules-manage`, um deine erste Serverregel zu erstellen.",
                 )
                 .to_string(),
                 ..Default::default()
@@ -514,7 +523,7 @@ fn rules_title(theme: &GuildSettings) -> String {
 fn rules_title_localized(theme: &GuildSettings, locale: Locale) -> String {
     let trimmed = theme.rules_title.trim();
     if trimmed.is_empty() {
-        pick(locale, "Server Rules", "Sunucu Kuralları").to_string()
+        pick(locale, "Server Rules", "Sunucu Kuralları", "Serverregeln").to_string()
     } else {
         trimmed.to_string()
     }
@@ -534,6 +543,13 @@ fn rule_count_label_localized(n: usize, locale: Locale) -> String {
             }
         }
         Locale::Tr => format!("{n} kural"),
+        Locale::De => {
+            if n == 1 {
+                "1 Regel".to_string()
+            } else {
+                format!("{n} Regeln")
+            }
+        }
     }
 }
 

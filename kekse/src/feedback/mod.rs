@@ -14,7 +14,7 @@ use crate::bot::{
     has_permission, reply_ephemeral, truncate_runes, CommandDef, DiscordClient, Interaction,
     Permissions, Router, DEFAULT_EMBED_COLOR,
 };
-use crate::i18n::{pick, tr_loc, Locale};
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{FeedbackRepo, FeedbackTarget, GuildRepo, GuildSettings, NewFeedback};
 
 pub const FEEDBACK_UI_PREFIX: &str = "feedback_ui:";
@@ -123,6 +123,8 @@ impl FeedbackService {
             build_chooser_response(&self.bot_name, in_guild, &theme, self.default_embed_color);
         if locale == Locale::Tr {
             localize_chooser_response_tr(&mut resp, &self.bot_name, in_guild);
+        } else if locale == Locale::De {
+            localize_chooser_response_de(&mut resp, &self.bot_name, in_guild);
         }
         let _ = client.interaction_respond(&interaction, resp).await;
     }
@@ -146,6 +148,7 @@ impl FeedbackService {
                             locale,
                             "Server feedback requires a server. Run `/feedback` inside a server to send server feedback.",
                             "Sunucu geri bildirimi için bir sunucu gereklidir. Sunucu geri bildirimi göndermek için bir sunucunun içinde `/feedback` komutunu çalıştırın.",
+                            "Server-Feedback erfordert einen Server. Führe `/feedback` in einem Server aus, um Server-Feedback zu senden.",
                         ),
                     )
                     .await;
@@ -154,6 +157,8 @@ impl FeedbackService {
                 let mut resp = build_feedback_modal(FeedbackTarget::Server);
                 if locale == Locale::Tr {
                     localize_feedback_modal_tr(&mut resp, FeedbackTarget::Server);
+                } else if locale == Locale::De {
+                    localize_feedback_modal_de(&mut resp, FeedbackTarget::Server);
                 }
                 let _ = client.interaction_respond(&interaction, resp).await;
             }
@@ -161,6 +166,8 @@ impl FeedbackService {
                 let mut resp = build_feedback_modal(FeedbackTarget::Bot);
                 if locale == Locale::Tr {
                     localize_feedback_modal_tr(&mut resp, FeedbackTarget::Bot);
+                } else if locale == Locale::De {
+                    localize_feedback_modal_de(&mut resp, FeedbackTarget::Bot);
                 }
                 let _ = client.interaction_respond(&interaction, resp).await;
             }
@@ -172,6 +179,7 @@ impl FeedbackService {
                         locale,
                         "Unknown feedback action.",
                         "Bilinmeyen geri bildirim işlemi.",
+                        "Unbekannte Feedback-Aktion.",
                     ),
                 )
                 .await;
@@ -189,6 +197,7 @@ impl FeedbackService {
                     locale,
                     "Invalid feedback submission.",
                     "Geçersiz geri bildirim gönderimi.",
+                    "Ungültige Feedback-Übermittlung.",
                 ),
             )
             .await;
@@ -205,6 +214,7 @@ impl FeedbackService {
                     locale,
                     "Unknown feedback form.",
                     "Bilinmeyen geri bildirim formu.",
+                    "Unbekanntes Feedback-Formular.",
                 ),
             )
             .await;
@@ -218,6 +228,7 @@ impl FeedbackService {
                     locale,
                     "Unknown feedback target.",
                     "Bilinmeyen geri bildirim hedefi.",
+                    "Unbekanntes Feedback-Ziel.",
                 ),
             )
             .await;
@@ -232,6 +243,7 @@ impl FeedbackService {
                     locale,
                     "Server feedback requires a server.",
                     "Sunucu geri bildirimi için bir sunucu gereklidir.",
+                    "Server-Feedback erfordert einen Server.",
                 ),
             )
             .await;
@@ -247,6 +259,7 @@ impl FeedbackService {
                     locale,
                     "Feedback message cannot be empty.",
                     "Geri bildirim mesajı boş olamaz.",
+                    "Die Feedback-Nachricht darf nicht leer sein.",
                 ),
             )
             .await;
@@ -274,6 +287,9 @@ impl FeedbackService {
                     Locale::En => format!("Please wait {secs}s before submitting more feedback."),
                     Locale::Tr => {
                         format!("Yeni geri bildirim göndermeden önce lütfen {secs} sn bekleyin.")
+                    }
+                    Locale::De => {
+                        format!("Bitte warte {secs} Sek., bevor du weiteres Feedback sendest.")
                     }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -303,6 +319,7 @@ impl FeedbackService {
                         locale,
                         "Failed to save feedback. Please try again later.",
                         "Geri bildirim kaydedilemedi. Lütfen daha sonra tekrar deneyin.",
+                        "Feedback konnte nicht gespeichert werden. Bitte versuche es später erneut.",
                     ),
                 )
                 .await;
@@ -334,6 +351,10 @@ impl FeedbackService {
                             "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi, ancak kanal iletimi için sunucu ayarları yüklenemedi.",
                             record.id
                         ),
+                        Locale::De => format!(
+                            "Danke für dein Feedback! Feedback #{} wurde gespeichert, aber die Servereinstellungen konnten für die Kanalzustellung nicht geladen werden.",
+                            record.id
+                        ),
                     };
                     reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
@@ -347,6 +368,10 @@ impl FeedbackService {
                         ),
                         Locale::Tr => format!(
                             "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi. Henüz bir geri bildirim kanalı ayarlanmadı.",
+                            record.id
+                        ),
+                        Locale::De => format!(
+                            "Danke für dein Feedback! Feedback #{} wurde gespeichert. Es ist noch kein Feedback-Kanal konfiguriert.",
                             record.id
                         ),
                     };
@@ -371,6 +396,10 @@ impl FeedbackService {
                                 "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim <#{channel_id}> kanalına gönderildi.",
                                 record.id
                             ),
+                            Locale::De => format!(
+                                "Danke für dein Feedback! Feedback #{} wurde an <#{channel_id}> gesendet.",
+                                record.id
+                            ),
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
@@ -389,6 +418,10 @@ impl FeedbackService {
                             ),
                             Locale::Tr => format!(
                                 "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi, ancak <#{channel_id}> kanalına iletilemedi.",
+                                record.id
+                            ),
+                            Locale::De => format!(
+                                "Danke für dein Feedback! Feedback #{} wurde gespeichert, aber die Zustellung an <#{channel_id}> ist fehlgeschlagen.",
                                 record.id
                             ),
                         };
@@ -471,6 +504,10 @@ impl FeedbackService {
                             "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim {} ekibine gönderildi.",
                             record.id, self.bot_name
                         ),
+                        Locale::De => format!(
+                            "Danke für dein Feedback! Feedback #{} wurde an das {}-Team gesendet.",
+                            record.id, self.bot_name
+                        ),
                     }
                 } else {
                     match locale {
@@ -480,6 +517,10 @@ impl FeedbackService {
                         ),
                         Locale::Tr => format!(
                             "Geri bildiriminiz için teşekkürler! #{} numaralı geri bildirim kaydedildi.",
+                            record.id
+                        ),
+                        Locale::De => format!(
+                            "Danke für dein Feedback! Feedback #{} wurde gespeichert.",
                             record.id
                         ),
                     }
@@ -503,6 +544,7 @@ impl FeedbackService {
                     locale,
                     "You need Manage Server permission to manage feedback.",
                     "Geri bildirimleri yönetmek için Sunucuyu Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten, um Feedback zu verwalten.",
                 ),
             )
             .await;
@@ -674,7 +716,10 @@ pub fn register_service(router: &Router, svc: Arc<FeedbackService>) -> Arc<Feedb
         CommandDef {
             name: "feedback".to_string(),
             description: "Send feedback for this server or the bot".to_string(),
-            description_localizations: tr_loc("Bu sunucu veya bot hakkında geri bildirim gönder"),
+            description_localizations: tr_de_loc(
+                "Bu sunucu veya bot hakkında geri bildirim gönder",
+                "Feedback zu diesem Server oder dem Bot senden",
+            ),
             ..Default::default()
         },
         0,
@@ -790,6 +835,82 @@ fn localize_feedback_modal_tr(resp: &mut crate::bot::InteractionResponse, target
                     *placeholder = "Kısa özet".to_string();
                 } else if custom_id == "message" {
                     *label = "Geri Bildirim".to_string();
+                    *placeholder = message_placeholder.to_string();
+                }
+            }
+        }
+    }
+}
+
+fn localize_chooser_response_de(
+    resp: &mut crate::bot::InteractionResponse,
+    bot_name: &str,
+    in_guild: bool,
+) {
+    let Some(data) = resp.data.as_mut() else {
+        return;
+    };
+    if let Some(embed) = data.embeds.first_mut() {
+        embed.title = "Feedback senden".to_string();
+        let mut description = if in_guild {
+            format!(
+                "Wähle aus, ob dein Feedback für diesen **Server** oder für **{bot_name}** (den Bot) bestimmt ist."
+            )
+        } else {
+            format!(
+                "Direktnachrichten unterstützen nur Bot-Feedback. Klicke unten auf **Bot-Feedback**, um Feedback zu **{bot_name}** zu senden."
+            )
+        };
+        if !in_guild {
+            description.push_str("\n\nServer-Feedback ist nur innerhalb eines Servers verfügbar.");
+        }
+        embed.description = description;
+    }
+    for row in &mut data.components {
+        for comp in &mut row.components {
+            if let crate::bot::Component::Button {
+                custom_id, label, ..
+            } = comp
+            {
+                if custom_id.ends_with("choose:server") {
+                    *label = "Server-Feedback".to_string();
+                } else if custom_id.ends_with("choose:bot") {
+                    *label = "Bot-Feedback".to_string();
+                }
+            }
+        }
+    }
+}
+
+fn localize_feedback_modal_de(resp: &mut crate::bot::InteractionResponse, target: FeedbackTarget) {
+    let Some(data) = resp.data.as_mut() else {
+        return;
+    };
+    let (title, message_placeholder) = match target {
+        FeedbackTarget::Server => (
+            "Server-Feedback",
+            "Teile einen Vorschlag, ein Problem oder einen Kommentar für diesen Server...",
+        ),
+        FeedbackTarget::Bot => (
+            "Bot-Feedback",
+            "Teile einen Fehlerbericht, eine Funktionsidee oder einen Kommentar zum Bot...",
+        ),
+    };
+    data.title = title.to_string();
+    for row in &mut data.components {
+        for comp in &mut row.components {
+            if let crate::bot::Component::TextInput {
+                custom_id,
+                label,
+                placeholder,
+                ..
+            } = comp
+            {
+                if custom_id == "subject" {
+                    *label = "Betreff (optional)".to_string();
+                    *placeholder = "Kurze Zusammenfassung".to_string();
+                } else if custom_id == "message" {
+                    *label = "Feedback".to_string();
                     *placeholder = message_placeholder.to_string();
                 }
             }

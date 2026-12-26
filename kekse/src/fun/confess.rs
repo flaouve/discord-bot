@@ -11,7 +11,7 @@ use crate::bot::types::{
     MessageSend, Permissions, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::fun_repo::{ConfessionRecord, ConfessionSettings};
 use crate::store::FunRepo;
 
@@ -1000,7 +1000,10 @@ pub fn register_confess(router: &Router, svc: Arc<ConfessService>) {
     let confess_def = CommandDef {
         name: "confess".to_string(),
         description: "Submit an anonymous confession to this server.".to_string(),
-        description_localizations: tr_loc("Bu sunucuya anonim bir itiraf gönder."),
+        description_localizations: tr_de_loc(
+            "Bu sunucuya anonim bir itiraf gönder.",
+            "Sende ein anonymes Geständnis an diesen Server.",
+        ),
         kind: CommandKind::ChatInput,
         dm_permission: Some(false),
         contexts: Some(vec![InteractionContextType::Guild]),
@@ -1018,7 +1021,10 @@ pub fn register_confess(router: &Router, svc: Arc<ConfessService>) {
     let config_def = CommandDef {
         name: "confess-config".to_string(),
         description: "Configure anonymous confessions for this server.".to_string(),
-        description_localizations: tr_loc("Bu sunucu için anonim itirafları yapılandır."),
+        description_localizations: tr_de_loc(
+            "Bu sunucu için anonim itirafları yapılandır.",
+            "Konfiguriere anonyme Geständnisse für diesen Server.",
+        ),
         kind: CommandKind::ChatInput,
         default_member_permissions: Some(Permissions::MANAGE_GUILD),
         dm_permission: Some(false),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::bot::embed::DEFAULT_EMBED_COLOR;
 use crate::bot::router::Router;
 use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
-use crate::i18n::tr_loc;
+use crate::i18n::tr_de_loc;
 use crate::store::{GuildRepo, RuleRepo};
 
 pub use service::{RulesService, RULES_MODAL_PREFIX, RULES_UI_PREFIX};
@@ -31,21 +31,28 @@ pub fn register_with_color(
     let rules_cmd = CommandDef {
         name: "rules".to_string(),
         description: "View server rules".to_string(),
-        description_localizations: tr_loc("Sunucu kurallarını görüntüle"),
+        description_localizations: tr_de_loc(
+            "Sunucu kurallarını görüntüle",
+            "Serverregeln anzeigen",
+        ),
         default_member_permissions: None,
         options: vec![CommandOptionDef {
             kind: CommandOptionType::SubCommand,
             name: "view".to_string(),
             description: "View server rules (all or a specific rule number)".to_string(),
-            description_localizations: tr_loc(
+            description_localizations: tr_de_loc(
                 "Sunucu kurallarını görüntüle (tümü veya belirli bir kural numarası)",
+                "Serverregeln anzeigen (alle oder eine bestimmte Regelnummer)",
             ),
             options: vec![
                 CommandOptionDef {
                     kind: CommandOptionType::Integer,
                     name: "number".to_string(),
                     description: "Specific rule number to view".to_string(),
-                    description_localizations: tr_loc("Görüntülenecek kural numarası"),
+                    description_localizations: tr_de_loc(
+                        "Görüntülenecek kural numarası",
+                        "Anzuzeigende Regelnummer",
+                    ),
                     min_value: Some(1),
                     ..Default::default()
                 },
@@ -55,8 +62,9 @@ pub fn register_with_color(
                     description:
                         "Show publicly in the channel (default: false, only visible to you)"
                             .to_string(),
-                    description_localizations: tr_loc(
+                    description_localizations: tr_de_loc(
                         "Kanalda herkese açık göster (varsayılan: hayır, yalnızca size görünür)",
+                        "Öffentlich im Kanal anzeigen (Standard: nein, nur für dich sichtbar)",
                     ),
                     ..Default::default()
                 },
@@ -77,7 +85,10 @@ pub fn register_with_color(
     let manage_cmd = CommandDef {
         name: "rules-manage".to_string(),
         description: "Open the interactive server rules manager".to_string(),
-        description_localizations: tr_loc("Etkileşimli sunucu kuralları yöneticisini aç"),
+        description_localizations: tr_de_loc(
+            "Etkileşimli sunucu kuralları yöneticisini aç",
+            "Öffne die interaktive Serverregel-Verwaltung",
+        ),
         default_member_permissions: Some(Permissions::MANAGE_GUILD),
         ..Default::default()
     };

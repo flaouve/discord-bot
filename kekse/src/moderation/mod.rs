@@ -19,7 +19,7 @@ use crate::bot::{
     DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::ModerationConfig;
-use crate::i18n::{pick, tr_loc, Locale};
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{GuildRepo, RuleRepo, TimedBanRepo, WarningRepo};
 
 pub fn register(
@@ -81,7 +81,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "ban".to_string(),
                 description: "Ban a member from the server".to_string(),
-                description_localizations: tr_loc("Bir üyeyi sunucudan yasakla"),
+                description_localizations: tr_de_loc(
+                    "Bir üyeyi sunucudan yasakla",
+                    "Ein Mitglied vom Server sperren",
+                ),
                 default_member_permissions: Some(Permissions::BAN_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -90,7 +93,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "Member to ban".to_string(),
-                        description_localizations: tr_loc("Yasaklanacak üye"),
+                        description_localizations: tr_de_loc(
+                            "Yasaklanacak üye",
+                            "Zu sperrendes Mitglied",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -98,8 +104,9 @@ pub fn register_with_config(
                         kind: CommandOptionType::Integer,
                         name: "rule_number".to_string(),
                         description: "Server rule number violated (from /rules)".to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "İhlal edilen sunucu kuralı numarası (/rules)",
+                            "Nummer der verletzten Serverregel (/rules)",
                         ),
                         required: true,
                         min_value: Some(1),
@@ -109,7 +116,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Additional reason for the ban".to_string(),
-                        description_localizations: tr_loc("Yasaklama için ek sebep"),
+                        description_localizations: tr_de_loc(
+                            "Yasaklama için ek sebep",
+                            "Zusätzlicher Grund für die Sperre",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -117,7 +127,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::Integer,
                         name: "delete_days".to_string(),
                         description: "Days of message history to delete (0-7)".to_string(),
-                        description_localizations: tr_loc("Silinecek mesaj geçmişi günü (0-7)"),
+                        description_localizations: tr_de_loc(
+                            "Silinecek mesaj geçmişi günü (0-7)",
+                            "Tage an Nachrichtenverlauf zum Löschen (0-7)",
+                        ),
                         required: false,
                         min_value: Some(0),
                         max_value: Some(7),
@@ -128,8 +141,9 @@ pub fn register_with_config(
                         name: "duration".to_string(),
                         description: "Ban duration (e.g. 4d, 5h, 30m; omit for permanent)"
                             .to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "Yasak süresi (örn. 4d, 5h, 30m; kalıcı için boş bırakın)",
+                            "Sperrdauer (z. B. 4d, 5h, 30m; leer für dauerhaft)",
                         ),
                         required: false,
                         ..Default::default()
@@ -178,7 +192,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "unban".to_string(),
                 description: "Unban a user from the server".to_string(),
-                description_localizations: tr_loc("Bir kullanıcının sunucu yasağını kaldır"),
+                description_localizations: tr_de_loc(
+                    "Bir kullanıcının sunucu yasağını kaldır",
+                    "Sperre eines Benutzers aufheben",
+                ),
                 default_member_permissions: Some(Permissions::BAN_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -187,7 +204,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "User to unban".to_string(),
-                        description_localizations: tr_loc("Yasağı kaldırılacak kullanıcı"),
+                        description_localizations: tr_de_loc(
+                            "Yasağı kaldırılacak kullanıcı",
+                            "Zu entsperrender Benutzer",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -195,7 +215,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Reason for unbanning the user".to_string(),
-                        description_localizations: tr_loc("Yasağı kaldırma sebebi"),
+                        description_localizations: tr_de_loc(
+                            "Yasağı kaldırma sebebi",
+                            "Grund für die Entsperrung",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -237,7 +260,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "kick".to_string(),
                 description: "Kick a member from the server".to_string(),
-                description_localizations: tr_loc("Bir üyeyi sunucudan at"),
+                description_localizations: tr_de_loc(
+                    "Bir üyeyi sunucudan at",
+                    "Ein Mitglied vom Server kicken",
+                ),
                 default_member_permissions: Some(Permissions::KICK_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -246,7 +272,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "Member to kick".to_string(),
-                        description_localizations: tr_loc("Sunucudan atılacak üye"),
+                        description_localizations: tr_de_loc(
+                            "Sunucudan atılacak üye",
+                            "Zu kickendes Mitglied",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -254,8 +283,9 @@ pub fn register_with_config(
                         kind: CommandOptionType::Integer,
                         name: "rule_number".to_string(),
                         description: "Server rule number violated (from /rules)".to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "İhlal edilen sunucu kuralı numarası (/rules)",
+                            "Nummer der verletzten Serverregel (/rules)",
                         ),
                         required: true,
                         min_value: Some(1),
@@ -265,7 +295,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Additional reason for the kick".to_string(),
-                        description_localizations: tr_loc("Sunucudan atma için ek sebep"),
+                        description_localizations: tr_de_loc(
+                            "Sunucudan atma için ek sebep",
+                            "Zusätzlicher Grund für den Kick",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -309,8 +342,9 @@ pub fn register_with_config(
             CommandDef {
                 name: "timeout".to_string(),
                 description: "Timeout a member for a duration (e.g. 10m, 2h)".to_string(),
-                description_localizations: tr_loc(
+                description_localizations: tr_de_loc(
                     "Bir üyeyi belirli bir süre sustur (örn. 10m, 2h)",
+                    "Ein Mitglied für eine bestimmte Dauer stummschalten (z. B. 10m, 2h)",
                 ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
@@ -320,7 +354,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "Member to timeout".to_string(),
-                        description_localizations: tr_loc("Susturulacak üye"),
+                        description_localizations: tr_de_loc(
+                            "Susturulacak üye",
+                            "Mitglied für Timeout",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -328,8 +365,9 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "duration".to_string(),
                         description: "Timeout duration (e.g. 10m, 2h, 4d; max 28d)".to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "Susturma süresi (örn. 10m, 2h, 4d; en fazla 28d)",
+                            "Timeout-Dauer (z. B. 10m, 2h, 4d; max. 28d)",
                         ),
                         required: true,
                         ..Default::default()
@@ -338,8 +376,9 @@ pub fn register_with_config(
                         kind: CommandOptionType::Integer,
                         name: "rule_number".to_string(),
                         description: "Server rule number violated (from /rules)".to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "İhlal edilen sunucu kuralı numarası (/rules)",
+                            "Nummer der verletzten Serverregel (/rules)",
                         ),
                         required: true,
                         min_value: Some(1),
@@ -349,7 +388,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Additional reason for the timeout".to_string(),
-                        description_localizations: tr_loc("Susturma için ek sebep"),
+                        description_localizations: tr_de_loc(
+                            "Susturma için ek sebep",
+                            "Zusätzlicher Grund für das Timeout",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -395,7 +437,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "untimeout".to_string(),
                 description: "Remove an active timeout from a member".to_string(),
-                description_localizations: tr_loc("Bir üyenin aktif susturmasını kaldır"),
+                description_localizations: tr_de_loc(
+                    "Bir üyenin aktif susturmasını kaldır",
+                    "Aktives Timeout eines Mitglieds aufheben",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -404,7 +449,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "Member whose timeout to remove".to_string(),
-                        description_localizations: tr_loc("Susturması kaldırılacak üye"),
+                        description_localizations: tr_de_loc(
+                            "Susturması kaldırılacak üye",
+                            "Mitglied, dessen Timeout aufgehoben wird",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -412,7 +460,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Reason for removing the timeout".to_string(),
-                        description_localizations: tr_loc("Susturmayı kaldırma sebebi"),
+                        description_localizations: tr_de_loc(
+                            "Susturmayı kaldırma sebebi",
+                            "Grund für die Aufhebung des Timeouts",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -454,7 +505,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "warn".to_string(),
                 description: "Issue a warning to a member".to_string(),
-                description_localizations: tr_loc("Bir üyeye uyarı ver"),
+                description_localizations: tr_de_loc(
+                    "Bir üyeye uyarı ver",
+                    "Ein Mitglied verwarnen",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -463,7 +517,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::User,
                         name: "user".to_string(),
                         description: "Member to warn".to_string(),
-                        description_localizations: tr_loc("Uyarılacak üye"),
+                        description_localizations: tr_de_loc(
+                            "Uyarılacak üye",
+                            "Zu verwarnendes Mitglied",
+                        ),
                         required: true,
                         ..Default::default()
                     },
@@ -471,8 +528,9 @@ pub fn register_with_config(
                         kind: CommandOptionType::Integer,
                         name: "rule_number".to_string(),
                         description: "Server rule number violated (from /rules)".to_string(),
-                        description_localizations: tr_loc(
+                        description_localizations: tr_de_loc(
                             "İhlal edilen sunucu kuralı numarası (/rules)",
+                            "Nummer der verletzten Serverregel (/rules)",
                         ),
                         required: true,
                         min_value: Some(1),
@@ -482,7 +540,10 @@ pub fn register_with_config(
                         kind: CommandOptionType::String,
                         name: "reason".to_string(),
                         description: "Additional reason for the warning".to_string(),
-                        description_localizations: tr_loc("Uyarı için ek sebep"),
+                        description_localizations: tr_de_loc(
+                            "Uyarı için ek sebep",
+                            "Zusätzlicher Grund für die Verwarnung",
+                        ),
                         required: false,
                         ..Default::default()
                     },
@@ -526,7 +587,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "warnings".to_string(),
                 description: "List recent warnings for a member".to_string(),
-                description_localizations: tr_loc("Bir üyenin son uyarılarını listele"),
+                description_localizations: tr_de_loc(
+                    "Bir üyenin son uyarılarını listele",
+                    "Letzte Verwarnungen eines Mitglieds anzeigen",
+                ),
                 default_member_permissions: Some(Permissions::MODERATE_MEMBERS),
                 dm_permission: Some(false),
                 contexts: guild_ctx.clone(),
@@ -534,7 +598,10 @@ pub fn register_with_config(
                     kind: CommandOptionType::User,
                     name: "user".to_string(),
                     description: "Member whose warnings to view".to_string(),
-                    description_localizations: tr_loc("Uyarıları görüntülenecek üye"),
+                    description_localizations: tr_de_loc(
+                        "Uyarıları görüntülenecek üye",
+                        "Mitglied, dessen Verwarnungen angezeigt werden",
+                    ),
                     required: true,
                     ..Default::default()
                 }],
@@ -566,7 +633,10 @@ pub fn register_with_config(
             CommandDef {
                 name: "clear".to_string(),
                 description: "Delete messages in this channel (defaults to 10)".to_string(),
-                description_localizations: tr_loc("Bu kanaldaki mesajları sil (varsayılan: 10)"),
+                description_localizations: tr_de_loc(
+                    "Bu kanaldaki mesajları sil (varsayılan: 10)",
+                    "Nachrichten in diesem Kanal löschen (Standard: 10)",
+                ),
                 default_member_permissions: Some(Permissions::MANAGE_MESSAGES),
                 dm_permission: Some(false),
                 contexts: guild_ctx,
@@ -574,8 +644,9 @@ pub fn register_with_config(
                     kind: CommandOptionType::Integer,
                     name: "number".to_string(),
                     description: "Number of messages to delete (1-100, default: 10)".to_string(),
-                    description_localizations: tr_loc(
+                    description_localizations: tr_de_loc(
                         "Silinecek mesaj sayısı (1-100, varsayılan: 10)",
+                        "Anzahl zu löschender Nachrichten (1-100, Standard: 10)",
                     ),
                     required: false,
                     min_value: Some(1),
@@ -636,7 +707,13 @@ async fn reply_embed_deferred(
     let embed = match res {
         Ok(embed) => localize_clear_embed(locale, embed),
         Err(err) => Embed {
-            title: pick(locale, "Clear Failed", "Temizleme Başarısız").to_string(),
+            title: pick(
+                locale,
+                "Clear Failed",
+                "Temizleme Başarısız",
+                "Löschen fehlgeschlagen",
+            )
+            .to_string(),
             description: localize_moderation_text(locale, &err.to_string()),
             color: Some(0xED4245),
             ..Default::default()
@@ -671,8 +748,11 @@ async fn reply_embed_deferred(
 }
 
 fn localize_moderation_text(locale: Locale, text: &str) -> String {
-    if locale != Locale::Tr {
+    if locale == Locale::En {
         return text.to_string();
+    }
+    if locale == Locale::De {
+        return localize_moderation_text_de(text);
     }
 
     match text {
@@ -775,8 +855,137 @@ fn localize_moderation_text(locale: Locale, text: &str) -> String {
     text.to_string()
 }
 
+fn localize_moderation_text_de(text: &str) -> String {
+    match text {
+        "target user is required" => return "Ein Zielbenutzer ist erforderlich.".to_string(),
+        "you cannot target yourself or the bot" => {
+            return "Du kannst dich nicht selbst oder den Bot auswählen.".to_string();
+        }
+        "duration must be positive and at most 28 days (e.g. 10m, 2h, 4d)" => {
+            return "Die Dauer muss positiv und höchstens 28 Tage lang sein (z. B. 10m, 2h, 4d)."
+                .to_string();
+        }
+        "delete_days must be between 0 and 7" => {
+            return "delete_days muss zwischen 0 und 7 liegen.".to_string();
+        }
+        "server context is required" => {
+            return "Dieser Befehl muss in einem Server verwendet werden.".to_string();
+        }
+        "channel context is required" => return "Kanalkontext ist erforderlich.".to_string(),
+        "bot lacks the Manage Messages permission in this channel" => {
+            return "Dem Bot fehlt in diesem Kanal die Berechtigung Nachrichten verwalten."
+                .to_string();
+        }
+        "timed bans repository is not configured" => {
+            return "Der Speicher für zeitlich begrenzte Sperren ist nicht konfiguriert."
+                .to_string();
+        }
+        "warnings repository is not configured" => {
+            return "Der Verwarnungsspeicher ist nicht konfiguriert.".to_string();
+        }
+        _ => {}
+    }
+
+    if let Some(max) = text.strip_prefix("number must be between 1 and ") {
+        return format!("Die Zahl muss zwischen 1 und {max} liegen.");
+    }
+    if let Some(target) = text
+        .strip_prefix("No warnings found for ")
+        .and_then(|s| s.strip_suffix('.'))
+    {
+        return format!("Keine Verwarnungen für {target} gefunden.");
+    }
+    if let Some(rest) = text.strip_prefix("Recent warnings for ") {
+        if let Some((target, lines)) = rest.split_once(":\n") {
+            return format!("Letzte Verwarnungen für {target}:\n{lines}");
+        }
+    }
+    if let Some(target) = text
+        .strip_prefix("User ")
+        .and_then(|s| s.strip_suffix(" is not currently banned."))
+    {
+        return format!("{target} ist derzeit nicht gesperrt.");
+    }
+    if let Some(rest) = text.strip_prefix("Banned ") {
+        return format!("Gesperrt: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("Unbanned ") {
+        return format!("Entsperrt: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("Kicked ") {
+        return format!("Gekickt: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("Timed out ") {
+        return format!("Timeout vergeben: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("Removed timeout for ") {
+        return format!("Timeout entfernt: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("Warned ") {
+        return format!("Verwarnt: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to ban user: ") {
+        return format!("Benutzer konnte nicht gesperrt werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to unban user: ") {
+        return format!("Sperre konnte nicht aufgehoben werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to kick user: ") {
+        return format!("Benutzer konnte nicht gekickt werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to timeout user: ") {
+        return format!("Timeout konnte nicht vergeben werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to remove timeout: ") {
+        return format!("Timeout konnte nicht entfernt werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to record warning: ") {
+        return format!("Verwarnung konnte nicht gespeichert werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to fetch warnings: ") {
+        return format!("Verwarnungen konnten nicht geladen werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to fetch messages: ") {
+        return format!("Nachrichten konnten nicht geladen werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to delete messages: ") {
+        return format!("Nachrichten konnten nicht gelöscht werden: {rest}");
+    }
+    if let Some(rest) = text.strip_prefix("failed to verify bot permissions: ") {
+        return format!("Bot-Berechtigungen konnten nicht geprüft werden: {rest}");
+    }
+
+    text.to_string()
+}
+
 fn localize_clear_embed(locale: Locale, mut embed: Embed) -> Embed {
-    if locale != Locale::Tr {
+    if locale == Locale::En {
+        return embed;
+    }
+    if locale == Locale::De {
+        if embed.title == "Messages Cleared" {
+            embed.title = "Nachrichten gelöscht".to_string();
+        }
+        if let Some(ch) = embed
+            .description
+            .strip_prefix("No messages were found to delete in ")
+            .and_then(|s| s.strip_suffix('.'))
+        {
+            embed.description = format!("In {ch} wurden keine Nachrichten zum Löschen gefunden.");
+        } else if let Some(rest) = embed.description.strip_prefix("Deleted **") {
+            if let Some((count, ch_rest)) = rest.split_once("** message(s) in ") {
+                let ch = ch_rest.trim_end_matches('.');
+                embed.description = format!("**{count}** Nachricht(en) in {ch} gelöscht.");
+            }
+        }
+        for field in &mut embed.fields {
+            field.name = match field.name.as_str() {
+                "Channel" => "Kanal".to_string(),
+                "Deleted" => "Gelöscht".to_string(),
+                "Moderator" => "Moderator".to_string(),
+                _ => field.name.clone(),
+            };
+        }
         return embed;
     }
     if embed.title == "Messages Cleared" {
