@@ -21,7 +21,7 @@ use crate::bot::{
     QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
 use crate::config::SecurityConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::moderation::{format_duration, resolve_rule_reason_with_repo};
 use crate::store::{GuildRepo, RuleRepo, SecurityRepo, SecuritySettings, WarningRepo};
 
@@ -307,6 +307,7 @@ impl SecurityService {
     }
 
     pub async fn handle_security(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         if interaction.guild_id.is_empty() {
             reply_ephemeral(
                 client.as_ref(),
@@ -329,7 +330,12 @@ impl SecurityService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You do not have permission to use this command.",
+                pick(
+                    locale,
+                    "You do not have permission to use this command.",
+                    "Bu komutu kullanmak için yetkin yok.",
+                    "Du hast keine Berechtigung, diesen Befehl zu verwenden.",
+                ),
             )
             .await;
             return;
@@ -355,7 +361,14 @@ impl SecurityService {
             (None, "status") => match self.security.get_settings(&guild_id).await {
                 Ok(settings) => {
                     let embed = self
-                        .build_section_embed(&guild_id, &settings, "overview", "quarantine", "")
+                        .build_section_embed_loc(
+                            &guild_id,
+                            &settings,
+                            "overview",
+                            "quarantine",
+                            "",
+                            locale,
+                        )
                         .await;
                     let resp = InteractionResponse {
                         kind: InteractionResponseType::ChannelMessageWithSource,
@@ -368,12 +381,14 @@ impl SecurityService {
                     let _ = client.interaction_respond(&interaction, resp).await;
                 }
                 Err(err) => {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to load security settings: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to load security settings: {err}"),
+                        Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
+                        Locale::De => {
+                            format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                        }
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             },
             (None, "log-channel") => {
@@ -386,7 +401,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Selected security log channel ID is invalid.",
+                            pick(
+                                locale,
+                                "Selected security log channel ID is invalid.",
+                                "Seçilen güvenlik günlük kanalı kimliği geçersiz.",
+                                "Die ausgewählte Sicherheits-Log-Kanal-ID ist ungültig.",
+                            ),
                         )
                         .await;
                         return;
@@ -397,7 +417,12 @@ impl SecurityService {
                                 reply_ephemeral(
                                     client.as_ref(),
                                     &interaction,
-                                    "Selected security log channel does not belong to this server.",
+                                    pick(
+                                        locale,
+                                        "Selected security log channel does not belong to this server.",
+                                        "Seçilen güvenlik günlük kanalı bu sunucuya ait değil.",
+                                        "Der ausgewählte Sicherheits-Log-Kanal gehört nicht zu diesem Server.",
+                                    ),
                                 )
                                 .await;
                                 return;
@@ -405,12 +430,18 @@ impl SecurityService {
                         }
                         Err(DiscordError::NilSession) => {}
                         Err(err) => {
-                            reply_ephemeral(
-                                client.as_ref(),
-                                &interaction,
-                                &format!("Failed to verify security log channel: {err}"),
-                            )
-                            .await;
+                            let msg = match locale {
+                                Locale::En => {
+                                    format!("Failed to verify security log channel: {err}")
+                                }
+                                Locale::Tr => {
+                                    format!("Güvenlik günlük kanalı doğrulanamadı: {err}")
+                                }
+                                Locale::De => {
+                                    format!("Sicherheits-Log-Kanal konnte nicht überprüft werden: {err}")
+                                }
+                            };
+                            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                             return;
                         }
                     }
@@ -418,29 +449,43 @@ impl SecurityService {
                 let mut settings = match self.security.get_settings(&guild_id).await {
                     Ok(s) => s,
                     Err(err) => {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!("Failed to load security settings: {err}"),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => format!("Failed to load security settings: {err}"),
+                            Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
+                            Locale::De => {
+                                format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                            }
+                        };
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                         return;
                     }
                 };
                 settings.security_log_channel_id = channel_id.clone();
                 if let Err(err) = self.security.upsert_settings(settings).await {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to update security log channel: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to update security log channel: {err}"),
+                        Locale::Tr => format!("Güvenlik günlük kanalı güncellenemedi: {err}"),
+                        Locale::De => {
+                            format!("Sicherheits-Log-Kanal konnte nicht aktualisiert werden: {err}")
+                        }
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
                 let msg = if channel_id.is_empty() {
-                    "Security log channel cleared (will fall back to server modlog).".to_string()
+                    pick(
+                        locale,
+                        "Security log channel cleared (will fall back to server modlog).",
+                        "Güvenlik günlük kanalı temizlendi (sunucu moderasyon günlüğüne dönülecek).",
+                        "Sicherheits-Log-Kanal gelöscht (Fallback auf Server-Modlog).",
+                    )
+                    .to_string()
                 } else {
-                    format!("Security log channel set to <#{channel_id}>.")
+                    match locale {
+                        Locale::En => format!("Security log channel set to <#{channel_id}>."),
+                        Locale::Tr => format!("Güvenlik günlük kanalı <#{channel_id}> olarak ayarlandı."),
+                        Locale::De => format!("Sicherheits-Log-Kanal auf <#{channel_id}> gesetzt."),
+                    }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
@@ -464,19 +509,35 @@ impl SecurityService {
                     .await
                 {
                     Ok((cid, act)) => {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!("Honeypot enabled in <#{cid}> with action `{act}`."),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => {
+                                format!("Honeypot enabled in <#{cid}> with action `{act}`.")
+                            }
+                            Locale::Tr => {
+                                format!("Honeypot <#{cid}> kanalında `{act}` eylemiyle etkinleştirildi.")
+                            }
+                            Locale::De => {
+                                format!("Honeypot in <#{cid}> mit Aktion `{act}` aktiviert.")
+                            }
+                        };
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                     Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
                 }
             }
             (Some("honeypot"), "disable") => match self.honeypot.disable(&guild_id).await {
                 Ok(()) => {
-                    reply_ephemeral(client.as_ref(), &interaction, "Honeypot disabled.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Honeypot disabled.",
+                            "Honeypot devre dışı bırakıldı.",
+                            "Honeypot deaktiviert.",
+                        ),
+                    )
+                    .await;
                 }
                 Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
             },
@@ -484,12 +545,14 @@ impl SecurityService {
                 let mut settings = match self.security.get_settings(&guild_id).await {
                     Ok(s) => s,
                     Err(err) => {
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!("Failed to load security settings: {err}"),
-                        )
-                        .await;
+                        let msg = match locale {
+                            Locale::En => format!("Failed to load security settings: {err}"),
+                            Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
+                            Locale::De => {
+                                format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                            }
+                        };
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                         return;
                     }
                 };
@@ -511,7 +574,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Invalid action. Use `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine`, or `escalation`.",
+                            pick(
+                                locale,
+                                "Invalid action. Use `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine`, or `escalation`.",
+                                "Geçersiz eylem. `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine` veya `escalation` kullanın.",
+                                "Ungültige Aktion. Verwende `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine` oder `escalation`.",
+                            ),
                         )
                         .await;
                         return;
@@ -519,18 +587,18 @@ impl SecurityService {
                     settings.link_action = norm;
                 }
                 if let Err(err) = self.security.upsert_settings(settings.clone()).await {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to save link filter configuration: {err}"),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Failed to save link filter configuration: {err}"),
+                        Locale::Tr => format!("Bağlantı filtresi yapılandırması kaydedilemedi: {err}"),
+                        Locale::De => {
+                            format!("Link-Filter-Konfiguration konnte nicht gespeichert werden: {err}")
+                        }
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!(
+                let msg = match locale {
+                    Locale::En => format!(
                         "Link filter updated: enabled=`{}`, phishing=`{}`, masked_links=`{}`, malicious_urls=`{}`, action=`{}`.",
                         settings.link_filter_enabled,
                         settings.phishing_block_enabled,
@@ -538,12 +606,38 @@ impl SecurityService {
                         settings.malicious_url_ext_block_enabled,
                         settings.link_action
                     ),
-                )
-                .await;
+                    Locale::Tr => format!(
+                        "Bağlantı filtresi güncellendi: enabled=`{}`, phishing=`{}`, masked_links=`{}`, malicious_urls=`{}`, action=`{}`.",
+                        settings.link_filter_enabled,
+                        settings.phishing_block_enabled,
+                        settings.masked_link_block_enabled,
+                        settings.malicious_url_ext_block_enabled,
+                        settings.link_action
+                    ),
+                    Locale::De => format!(
+                        "Link-Filter aktualisiert: enabled=`{}`, phishing=`{}`, masked_links=`{}`, malicious_urls=`{}`, action=`{}`.",
+                        settings.link_filter_enabled,
+                        settings.phishing_block_enabled,
+                        settings.masked_link_block_enabled,
+                        settings.malicious_url_ext_block_enabled,
+                        settings.link_action
+                    ),
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("link-filter"), "block-domain") => {
                 let Some(raw_dom) = get_str_opt(opts, "domain") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Domain is required.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Domain is required.",
+                            "Alan adı gereklidir.",
+                            "Domain ist erforderlich.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 let remove = get_bool_opt(opts, "remove").unwrap_or(false);
@@ -573,17 +667,37 @@ impl SecurityService {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
-                let verb = if remove { "Removed" } else { "Added" };
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("{verb} `{dom}` in custom blocked domains."),
-                )
-                .await;
+                let msg = match (locale, remove) {
+                    (Locale::En, true) => format!("Removed `{dom}` in custom blocked domains."),
+                    (Locale::En, false) => format!("Added `{dom}` in custom blocked domains."),
+                    (Locale::Tr, true) => {
+                        format!("`{dom}` özel engellenen alan adlarından kaldırıldı.")
+                    }
+                    (Locale::Tr, false) => {
+                        format!("`{dom}` özel engellenen alan adlarına eklendi.")
+                    }
+                    (Locale::De, true) => {
+                        format!("`{dom}` aus den benutzerdefinierten blockierten Domains entfernt.")
+                    }
+                    (Locale::De, false) => {
+                        format!("`{dom}` zu den benutzerdefinierten blockierten Domains hinzugefügt.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("link-filter"), "allow-domain") => {
                 let Some(raw_dom) = get_str_opt(opts, "domain") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Domain is required.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Domain is required.",
+                            "Alan adı gereklidir.",
+                            "Domain ist erforderlich.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 let remove = get_bool_opt(opts, "remove").unwrap_or(false);
@@ -613,20 +727,35 @@ impl SecurityService {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
-                let verb = if remove { "Removed" } else { "Added" };
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("{verb} `{dom}` in custom allowed domains."),
-                )
-                .await;
+                let msg = match (locale, remove) {
+                    (Locale::En, true) => format!("Removed `{dom}` in custom allowed domains."),
+                    (Locale::En, false) => format!("Added `{dom}` in custom allowed domains."),
+                    (Locale::Tr, true) => {
+                        format!("`{dom}` özel izin verilen alan adlarından kaldırıldı.")
+                    }
+                    (Locale::Tr, false) => {
+                        format!("`{dom}` özel izin verilen alan adlarına eklendi.")
+                    }
+                    (Locale::De, true) => {
+                        format!("`{dom}` aus den benutzerdefinierten erlaubten Domains entfernt.")
+                    }
+                    (Locale::De, false) => {
+                        format!("`{dom}` zu den benutzerdefinierten erlaubten Domains hinzugefügt.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("file-filter"), "toggle") => {
                 let Some(enabled) = get_bool_opt(opts, "enabled") else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "`enabled` boolean option is required.",
+                        pick(
+                            locale,
+                            "`enabled` boolean option is required.",
+                            "`enabled` boolean seçeneği gereklidir.",
+                            "Die Option `enabled` (Boolean) ist erforderlich.",
+                        ),
                     )
                     .await;
                     return;
@@ -645,7 +774,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Invalid action. Use `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine`, or `escalation`.",
+                            pick(
+                                locale,
+                                "Invalid action. Use `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine`, or `escalation`.",
+                                "Geçersiz eylem. `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine` veya `escalation` kullanın.",
+                                "Ungültige Aktion. Verwende `delete_only`, `delete_warn`, `delete_timeout`, `delete_quarantine` oder `escalation`.",
+                            ),
                         )
                         .await;
                         return;
@@ -657,16 +791,30 @@ impl SecurityService {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("File filter enabled=`{enabled}`, action=`{act_out}`."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("File filter enabled=`{enabled}`, action=`{act_out}`."),
+                    Locale::Tr => {
+                        format!("Dosya filtresi enabled=`{enabled}`, action=`{act_out}`.")
+                    }
+                    Locale::De => {
+                        format!("Dateifilter enabled=`{enabled}`, action=`{act_out}`.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("file-filter"), "allow-ext") => {
                 let Some(raw_ext) = get_str_opt(opts, "extension") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Extension is required.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Extension is required.",
+                            "Uzantı gereklidir.",
+                            "Dateiendung ist erforderlich.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 let to_add = match parse_extension_list(raw_ext) {
@@ -697,19 +845,31 @@ impl SecurityService {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!(
-                        "Added `{}`. Allowed extensions: `{list_str}`.",
-                        to_add.join(", ")
-                    ),
-                )
-                .await;
+                let added = to_add.join(", ");
+                let msg = match locale {
+                    Locale::En => format!("Added `{added}`. Allowed extensions: `{list_str}`."),
+                    Locale::Tr => {
+                        format!("`{added}` eklendi. İzin verilen uzantılar: `{list_str}`.")
+                    }
+                    Locale::De => {
+                        format!("`{added}` hinzugefügt. Erlaubte Dateiendungen: `{list_str}`.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("file-filter"), "remove-ext") => {
                 let Some(raw_ext) = get_str_opt(opts, "extension") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Extension is required.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Extension is required.",
+                            "Uzantı gereklidir.",
+                            "Dateiendung ist erforderlich.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 let ext = match normalize_extension(raw_ext) {
@@ -731,16 +891,18 @@ impl SecurityService {
                     .allowed_extensions
                     .retain(|e| !e.eq_ignore_ascii_case(&ext));
                 if settings.allowed_extensions.len() == before {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Extension `{ext}` was not in the allowlist."),
-                    )
-                    .await;
+                    let msg = match locale {
+                        Locale::En => format!("Extension `{ext}` was not in the allowlist."),
+                        Locale::Tr => format!("`{ext}` uzantısı izin listesinde bulunamadı."),
+                        Locale::De => {
+                            format!("Die Dateiendung `{ext}` war nicht in der Freigabeliste.")
+                        }
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 }
                 let list_str = if settings.allowed_extensions.is_empty() {
-                    "(none)".to_string()
+                    pick(locale, "(none)", "(yok)", "(keine)").to_string()
                 } else {
                     settings.allowed_extensions.join(", ")
                 };
@@ -748,30 +910,42 @@ impl SecurityService {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
                 }
-                reply_ephemeral(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Removed `{ext}`. Allowed extensions: `{list_str}`."),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Removed `{ext}`. Allowed extensions: `{list_str}`."),
+                    Locale::Tr => {
+                        format!("`{ext}` kaldırıldı. İzin verilen uzantılar: `{list_str}`.")
+                    }
+                    Locale::De => {
+                        format!("`{ext}` entfernt. Erlaubte Dateiendungen: `{list_str}`.")
+                    }
+                };
+                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             (Some("file-filter"), "list") => match self.security.get_settings(&guild_id).await {
                 Ok(settings) => {
                     let list_str = if settings.allowed_extensions.is_empty() {
-                        "(none)".to_string()
+                        pick(locale, "(none)", "(yok)", "(keine)").to_string()
                     } else {
                         settings.allowed_extensions.join(", ")
                     };
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!(
+                    let msg = match locale {
+                        Locale::En => format!(
                             "File filter is **{}** (action: `{}`).\nAllowed extensions: `{list_str}`",
                             if settings.file_filter_enabled { "ENABLED" } else { "DISABLED" },
                             settings.file_action
                         ),
-                    )
-                    .await;
+                        Locale::Tr => format!(
+                            "Dosya filtresi **{}** (eylem: `{}`).\nİzin verilen uzantılar: `{list_str}`",
+                            if settings.file_filter_enabled { "ETKİN" } else { "DEVRE DIŞI" },
+                            settings.file_action
+                        ),
+                        Locale::De => format!(
+                            "Dateifilter ist **{}** (Aktion: `{}`).\nErlaubte Dateiendungen: `{list_str}`",
+                            if settings.file_filter_enabled { "AKTIVIERT" } else { "DEAKTIVIERT" },
+                            settings.file_action
+                        ),
+                    };
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
                 Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await,
             },
@@ -787,7 +961,12 @@ impl SecurityService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Administrator or server owner permission is required to configure anti-raid.",
+                        pick(
+                            locale,
+                            "Administrator or server owner permission is required to configure anti-raid.",
+                            "Baskın korumasını yapılandırmak için Yönetici veya sunucu sahibi yetkisi gereklidir.",
+                            "Administrator- oder Serverinhaber-Berechtigung ist erforderlich, um Anti-Raid zu konfigurieren.",
+                        ),
                     )
                     .await;
                     return;
@@ -807,7 +986,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "`min_account_age_days` must be >= 0.",
+                            pick(
+                                locale,
+                                "`min_account_age_days` must be >= 0.",
+                                "`min_account_age_days` >= 0 olmalıdır.",
+                                "`min_account_age_days` muss >= 0 sein.",
+                            ),
                         )
                         .await;
                         return;
@@ -819,7 +1003,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "`join_rate_limit` must be >= 1.",
+                            pick(
+                                locale,
+                                "`join_rate_limit` must be >= 1.",
+                                "`join_rate_limit` >= 1 olmalıdır.",
+                                "`join_rate_limit` muss >= 1 sein.",
+                            ),
                         )
                         .await;
                         return;
@@ -831,7 +1020,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "`join_rate_window_secs` must be >= 1.",
+                            pick(
+                                locale,
+                                "`join_rate_window_secs` must be >= 1.",
+                                "`join_rate_window_secs` >= 1 olmalıdır.",
+                                "`join_rate_window_secs` muss >= 1 sein.",
+                            ),
                         )
                         .await;
                         return;
@@ -847,7 +1041,12 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Invalid anti-raid action. Use `quarantine`, `timeout`, `kick`, or `lockdown`.",
+                            pick(
+                                locale,
+                                "Invalid anti-raid action. Use `quarantine`, `timeout`, `kick`, or `lockdown`.",
+                                "Geçersiz baskın koruması eylemi. `quarantine`, `timeout`, `kick` veya `lockdown` kullanın.",
+                                "Ungültige Anti-Raid-Aktion. Verwende `quarantine`, `timeout`, `kick` oder `lockdown`.",
+                            ),
                         )
                         .await;
                         return;
@@ -859,21 +1058,44 @@ impl SecurityService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "`timeout_secs` must be between 60 and 2419200 (28 days).",
+                            pick(
+                                locale,
+                                "`timeout_secs` must be between 60 and 2419200 (28 days).",
+                                "`timeout_secs` 60 ile 2419200 (28 gün) arasında olmalıdır.",
+                                "`timeout_secs` muss zwischen 60 und 2419200 (28 Tagen) liegen.",
+                            ),
                         )
                         .await;
                         return;
                     }
                     settings.anti_raid_timeout_secs = secs;
                 }
-                let summary = format!(
-                    "Anti-Raid updated: enabled=`{}`, min_account_age_days=`{}`, join_rate=`{}/{}s`, action=`{}`.",
-                    settings.anti_raid_enabled,
-                    settings.min_account_age_days,
-                    settings.join_rate_limit,
-                    settings.join_rate_window_secs,
-                    settings.anti_raid_action
-                );
+                let summary = match locale {
+                    Locale::En => format!(
+                        "Anti-Raid updated: enabled=`{}`, min_account_age_days=`{}`, join_rate=`{}/{}s`, action=`{}`.",
+                        settings.anti_raid_enabled,
+                        settings.min_account_age_days,
+                        settings.join_rate_limit,
+                        settings.join_rate_window_secs,
+                        settings.anti_raid_action
+                    ),
+                    Locale::Tr => format!(
+                        "Baskın Koruması güncellendi: enabled=`{}`, min_account_age_days=`{}`, join_rate=`{}/{}s`, action=`{}`.",
+                        settings.anti_raid_enabled,
+                        settings.min_account_age_days,
+                        settings.join_rate_limit,
+                        settings.join_rate_window_secs,
+                        settings.anti_raid_action
+                    ),
+                    Locale::De => format!(
+                        "Anti-Raid aktualisiert: enabled=`{}`, min_account_age_days=`{}`, join_rate=`{}/{}s`, action=`{}`.",
+                        settings.anti_raid_enabled,
+                        settings.min_account_age_days,
+                        settings.join_rate_limit,
+                        settings.join_rate_window_secs,
+                        settings.anti_raid_action
+                    ),
+                };
                 if let Err(err) = self.security.upsert_settings(settings).await {
                     reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
                     return;
@@ -892,7 +1114,12 @@ impl SecurityService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Administrator or server owner permission is required to unlock server lockdown.",
+                        pick(
+                            locale,
+                            "Administrator or server owner permission is required to unlock server lockdown.",
+                            "Sunucu kilidini kaldırmak için Yönetici veya sunucu sahibi yetkisi gereklidir.",
+                            "Administrator- oder Serverinhaber-Berechtigung ist erforderlich, um die Serversperre aufzuheben.",
+                        ),
                     )
                     .await;
                     return;
@@ -910,7 +1137,12 @@ impl SecurityService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown security subcommand.",
+                    pick(
+                        locale,
+                        "Unknown security subcommand.",
+                        "Bilinmeyen güvenlik alt komutu.",
+                        "Unbekannter Sicherheits-Unterbefehl.",
+                    ),
                 )
                 .await;
             }

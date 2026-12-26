@@ -10,6 +10,7 @@ use crate::bot::{
     InteractionResponseData, InteractionResponseType, ModAuditEntry, ModAuditLogger, Permissions,
     SelectMenuKind, SelectOption, DEFAULT_EMBED_COLOR, EPHEMERAL_FLAG,
 };
+use crate::i18n::{pick, Locale};
 use crate::store::{
     BypassScope, BypassTargetKind, GuildRepo, SecurityRepo, StoreError, WhitelistEntry,
 };
@@ -170,6 +171,7 @@ impl BypassService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         if interaction.guild_id.is_empty() {
             reply_ephemeral(
                 client.as_ref(),
@@ -197,7 +199,12 @@ impl BypassService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "You need Manage Server permission to manage bypass entries.",
+                    pick(
+                        locale,
+                        "You need Manage Server permission to manage bypass entries.",
+                        "İstisna kayıtlarını yönetmek için Sunucuyu Yönet yetkisi gereklidir.",
+                        "Du benötigst die Berechtigung „Server verwalten“, um Bypass-Einträge zu verwalten.",
+                    ),
                 )
                 .await;
                 return;
@@ -221,7 +228,12 @@ impl BypassService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You need Manage Server permission to manage bypass entries.",
+                        pick(
+                            locale,
+                            "You need Manage Server permission to manage bypass entries.",
+                            "İstisna kayıtlarını yönetmek için Sunucuyu Yönet yetkisi gereklidir.",
+                            "Du benötigst die Berechtigung „Server verwalten“, um Bypass-Einträge zu verwalten.",
+                        ),
                     )
                     .await;
                     return;
@@ -230,12 +242,8 @@ impl BypassService {
                     Some(raw) if !raw.trim().is_empty() => match BypassScope::from_str_opt(raw) {
                         Some(s) => Some(s),
                         None => {
-                            reply_ephemeral(
-                                client.as_ref(),
-                                &interaction,
-                                &format!("Invalid bypass scope `{raw}`."),
-                            )
-                            .await;
+                            let msg = invalid_scope_msg(locale, raw);
+                            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                             return;
                         }
                     },
@@ -257,7 +265,12 @@ impl BypassService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You need Manage Server permission to view bypass entries.",
+                        pick(
+                            locale,
+                            "You need Manage Server permission to view bypass entries.",
+                            "İstisna kayıtlarını görüntülemek için Sunucuyu Yönet yetkisi gereklidir.",
+                            "Du benötigst die Berechtigung „Server verwalten“, um Bypass-Einträge anzuzeigen.",
+                        ),
                     )
                     .await;
                     return;
@@ -267,12 +280,8 @@ impl BypassService {
                     Some(raw) if !raw.trim().is_empty() => match BypassScope::from_str_opt(raw) {
                         Some(s) => Some(s),
                         None => {
-                            reply_ephemeral(
-                                client.as_ref(),
-                                &interaction,
-                                &format!("Invalid bypass scope `{raw}`."),
-                            )
-                            .await;
+                            let msg = invalid_scope_msg(locale, raw);
+                            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                             return;
                         }
                     },
@@ -282,11 +291,20 @@ impl BypassService {
                 match self.list_entries(&interaction.guild_id, scope_filter).await {
                     Ok(entries) => {
                         let embed = self
-                            .build_list_embed(&interaction.guild_id, &entries, scope_filter, "")
+                            .build_list_embed_loc(
+                                &interaction.guild_id,
+                                &entries,
+                                scope_filter,
+                                "",
+                                locale,
+                            )
                             .await;
                         let active_scope = scope_filter.unwrap_or(BypassScope::LinkFilter);
-                        let components =
-                            build_bypass_components(active_scope, scope_filter.is_some());
+                        let components = build_bypass_components_loc(
+                            active_scope,
+                            scope_filter.is_some(),
+                            locale,
+                        );
                         let resp = InteractionResponse {
                             kind: InteractionResponseType::ChannelMessageWithSource,
                             data: Some(InteractionResponseData {
@@ -303,17 +321,22 @@ impl BypassService {
             }
             "add" => {
                 let Some(scope_raw) = get_str_opt(sub_opts, "scope") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Bypass scope is required.")
-                        .await;
-                    return;
-                };
-                let Some(scope) = BypassScope::from_str_opt(scope_raw) else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        &format!("Invalid bypass scope `{scope_raw}`."),
+                        pick(
+                            locale,
+                            "Bypass scope is required.",
+                            "İstisna kapsamı gereklidir.",
+                            "Bypass-Bereich ist erforderlich.",
+                        ),
                     )
                     .await;
+                    return;
+                };
+                let Some(scope) = BypassScope::from_str_opt(scope_raw) else {
+                    let msg = invalid_scope_msg(locale, scope_raw);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 };
 
@@ -322,19 +345,20 @@ impl BypassService {
                     .has_scope_permission(client.as_ref(), &interaction, &actor_id, req_perm)
                     .await
                 {
-                    let msg = if req_perm == Permissions::ADMINISTRATOR {
-                        "Administrator or server owner permission is required for `all`, `anti_nuke`, and `webhook` bypass scopes."
-                    } else {
-                        "Manage Server permission is required for filter bypass scopes."
-                    };
-                    reply_ephemeral(client.as_ref(), &interaction, msg).await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        scope_perm_denied_msg(locale, req_perm),
+                    )
+                    .await;
                     return;
                 }
 
-                let (target_kind, target_id) = match resolve_target_from_options(
+                let (target_kind, target_id) = match resolve_target_from_options_loc(
                     client.as_ref(),
                     &interaction.guild_id,
                     sub_opts,
+                    locale,
                 )
                 .await
                 {
@@ -376,32 +400,35 @@ impl BypassService {
                                 )
                                 .await;
                         }
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
-                                "Added {} bypass for {} on scope `{}`.",
-                                entry.target_kind, target_disp, entry.scope
-                            ),
-                        )
-                        .await;
+                        let msg = bypass_added_msg(
+                            locale,
+                            &entry.target_kind,
+                            &target_disp,
+                            &entry.scope,
+                        );
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                     Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
                 }
             }
             "remove" => {
                 let Some(scope_raw) = get_str_opt(sub_opts, "scope") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Bypass scope is required.")
-                        .await;
-                    return;
-                };
-                let Some(scope) = BypassScope::from_str_opt(scope_raw) else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        &format!("Invalid bypass scope `{scope_raw}`."),
+                        pick(
+                            locale,
+                            "Bypass scope is required.",
+                            "İstisna kapsamı gereklidir.",
+                            "Bypass-Bereich ist erforderlich.",
+                        ),
                     )
                     .await;
+                    return;
+                };
+                let Some(scope) = BypassScope::from_str_opt(scope_raw) else {
+                    let msg = invalid_scope_msg(locale, scope_raw);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     return;
                 };
 
@@ -410,19 +437,20 @@ impl BypassService {
                     .has_scope_permission(client.as_ref(), &interaction, &actor_id, req_perm)
                     .await
                 {
-                    let msg = if req_perm == Permissions::ADMINISTRATOR {
-                        "Administrator or server owner permission is required for `all`, `anti_nuke`, and `webhook` bypass scopes."
-                    } else {
-                        "Manage Server permission is required for filter bypass scopes."
-                    };
-                    reply_ephemeral(client.as_ref(), &interaction, msg).await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        scope_perm_denied_msg(locale, req_perm),
+                    )
+                    .await;
                     return;
                 }
 
-                let (target_kind, target_id) = match resolve_target_from_options(
+                let (target_kind, target_id) = match resolve_target_from_options_loc(
                     client.as_ref(),
                     &interaction.guild_id,
                     sub_opts,
+                    locale,
                 )
                 .await
                 {
@@ -459,23 +487,24 @@ impl BypassService {
                                 )
                                 .await;
                         }
-                        reply_ephemeral(
-                            client.as_ref(),
-                            &interaction,
-                            &format!(
-                                "Removed {} bypass for {} on scope `{}`.",
-                                target_kind.as_str(),
-                                target_disp,
-                                scope.as_str()
-                            ),
-                        )
-                        .await;
+                        let msg = bypass_removed_msg(
+                            locale,
+                            target_kind.as_str(),
+                            &target_disp,
+                            scope.as_str(),
+                        );
+                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                     Ok(false) => {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "No matching bypass entry was found.",
+                            pick(
+                                locale,
+                                "No matching bypass entry was found.",
+                                "Eşleşen bir istisna kaydı bulunamadı.",
+                                "Es wurde kein passender Bypass-Eintrag gefunden.",
+                            ),
                         )
                         .await;
                     }
@@ -483,7 +512,17 @@ impl BypassService {
                 }
             }
             _ => {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown bypass subcommand.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown bypass subcommand.",
+                        "Bilinmeyen istisna alt komutu.",
+                        "Unbekannter Bypass-Unterbefehl.",
+                    ),
+                )
+                .await;
             }
         }
     }
@@ -526,6 +565,7 @@ impl BypassService {
         update: bool,
         notice: &str,
     ) {
+        let locale = Locale::from_interaction(interaction);
         let active_scope = scope.unwrap_or(BypassScope::LinkFilter);
         let filter_scoped = scope.is_some();
         let entries = match self.list_entries(&interaction.guild_id, scope).await {
@@ -536,9 +576,9 @@ impl BypassService {
             }
         };
         let embed = self
-            .build_list_embed(&interaction.guild_id, &entries, scope, notice)
+            .build_list_embed_loc(&interaction.guild_id, &entries, scope, notice, locale)
             .await;
-        let components = build_bypass_components(active_scope, filter_scoped);
+        let components = build_bypass_components_loc(active_scope, filter_scoped, locale);
         let resp = InteractionResponse {
             kind: if update {
                 InteractionResponseType::UpdateMessage
@@ -563,6 +603,7 @@ impl BypassService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         let actor_id = invoker_id(&interaction);
         if !self
             .has_scope_permission(
@@ -576,7 +617,12 @@ impl BypassService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server permission to manage bypass entries.",
+                pick(
+                    locale,
+                    "You need Manage Server permission to manage bypass entries.",
+                    "İstisna kayıtlarını yönetmek için Sunucuyu Yönet yetkisi gereklidir.",
+                    "Du benötigst die Berechtigung „Server verwalten“, um Bypass-Einträge zu verwalten.",
+                ),
             )
             .await;
             return;
@@ -631,14 +677,29 @@ impl BypassService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Unknown bypass panel action.",
+                pick(
+                    locale,
+                    "Unknown bypass panel action.",
+                    "Bilinmeyen istisna paneli eylemi.",
+                    "Unbekannte Bypass-Panel-Aktion.",
+                ),
             )
             .await;
             return;
         };
 
         let Some(scope) = BypassScope::from_str_opt(scope_raw) else {
-            reply_ephemeral(client.as_ref(), &interaction, "Invalid bypass scope.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Invalid bypass scope.",
+                    "Geçersiz istisna kapsamı.",
+                    "Ungültiger Bypass-Bereich.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -647,20 +708,30 @@ impl BypassService {
             .has_scope_permission(client.as_ref(), &interaction, &actor_id, req_perm)
             .await
         {
-            let msg = if req_perm == Permissions::ADMINISTRATOR {
-                "Administrator or server owner permission is required for `all`, `anti_nuke`, and `webhook` bypass scopes."
-            } else {
-                "Manage Server permission is required for filter bypass scopes."
-            };
-            reply_ephemeral(client.as_ref(), &interaction, msg).await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                scope_perm_denied_msg(locale, req_perm),
+            )
+            .await;
             return;
         }
 
         let Some(target_id) = data.values.first() else {
-            reply_ephemeral(client.as_ref(), &interaction, "Please select a target.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Please select a target.",
+                    "Lütfen bir hedef seçin.",
+                    "Bitte wähle ein Ziel aus.",
+                ),
+            )
+            .await;
             return;
         };
-        let clean_id = match parse_target_id(target_id) {
+        let clean_id = match parse_target_id_loc(target_id, locale) {
             Ok(id) => id,
             Err(err) => {
                 reply_ephemeral(client.as_ref(), &interaction, &err).await;
@@ -671,7 +742,12 @@ impl BypassService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Cannot add @everyone role to bypass list.",
+                pick(
+                    locale,
+                    "Cannot add @everyone role to bypass list.",
+                    "@everyone rolü istisna listesine eklenemez.",
+                    "Die Rolle @everyone kann nicht zur Bypass-Liste hinzugefügt werden.",
+                ),
             )
             .await;
             return;
@@ -712,12 +788,7 @@ impl BypassService {
                             )
                             .await;
                     }
-                    format!(
-                        "Removed {} bypass for {} on scope `{}`.",
-                        kind.as_str(),
-                        target_disp,
-                        scope.as_str()
-                    )
+                    bypass_removed_msg(locale, kind.as_str(), &target_disp, scope.as_str())
                 }
                 Err(err) => {
                     reply_ephemeral(client.as_ref(), &interaction, &err).await;
@@ -750,10 +821,7 @@ impl BypassService {
                             )
                             .await;
                     }
-                    format!(
-                        "Added {} bypass for {} on scope `{}`.",
-                        entry.target_kind, target_disp, entry.scope
-                    )
+                    bypass_added_msg(locale, &entry.target_kind, &target_disp, &entry.scope)
                 }
                 Err(err) => {
                     reply_ephemeral(client.as_ref(), &interaction, &err).await;
@@ -766,20 +834,31 @@ impl BypassService {
             .await;
     }
 
-    async fn build_list_embed(
+    async fn build_list_embed_loc(
         &self,
         guild_id: &str,
         entries: &[WhitelistEntry],
         scope_filter: Option<BypassScope>,
         notice: &str,
+        locale: Locale,
     ) -> Embed {
-        let title = match scope_filter {
-            Some(s) => format!("Security Bypass List ({})", s.as_str()),
-            None => "Security Bypass List".to_string(),
+        let title = match (scope_filter, locale) {
+            (Some(s), Locale::En) => format!("Security Bypass List ({})", s.as_str()),
+            (None, Locale::En) => "Security Bypass List".to_string(),
+            (Some(s), Locale::Tr) => format!("Güvenlik İstisna Listesi ({})", s.as_str()),
+            (None, Locale::Tr) => "Güvenlik İstisna Listesi".to_string(),
+            (Some(s), Locale::De) => format!("Sicherheits-Bypass-Liste ({})", s.as_str()),
+            (None, Locale::De) => "Sicherheits-Bypass-Liste".to_string(),
         };
 
         let body = if entries.is_empty() {
-            "No bypass entries configured.".to_string()
+            pick(
+                locale,
+                "No bypass entries configured.",
+                "Yapılandırılmış istisna kaydı yok.",
+                "Keine Bypass-Einträge konfiguriert.",
+            )
+            .to_string()
         } else {
             let mut lines = Vec::with_capacity(entries.len());
             for e in entries {
@@ -802,7 +881,7 @@ impl BypassService {
             title: truncate_runes(&title, 256),
             description,
             fields: vec![EmbedField {
-                name: "Total Entries".to_string(),
+                name: pick(locale, "Total Entries", "Toplam Kayıt", "Gesamteinträge").to_string(),
                 value: entries.len().to_string(),
                 inline: true,
             }],
@@ -828,12 +907,26 @@ impl BypassService {
 }
 
 pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -> Vec<ActionRow> {
+    build_bypass_components_loc(active_scope, filter_scoped, Locale::En)
+}
+
+pub fn build_bypass_components_loc(
+    active_scope: BypassScope,
+    filter_scoped: bool,
+    locale: Locale,
+) -> Vec<ActionRow> {
     let scope_str = active_scope.as_str();
     let row1 = ActionRow {
         components: vec![Component::SelectMenu {
             kind: SelectMenuKind::String,
             custom_id: format!("{BYPASS_UI_PREFIX}scope"),
-            placeholder: "Choose active bypass scope...".to_string(),
+            placeholder: pick(
+                locale,
+                "Choose active bypass scope...",
+                "Etkin istisna kapsamını seçin...",
+                "Aktiven Bypass-Bereich wählen...",
+            )
+            .to_string(),
             min_values: Some(1),
             max_values: Some(1),
             options: ALL_BYPASS_SCOPES
@@ -841,7 +934,7 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
                 .map(|(s, label, desc)| SelectOption {
                     label: (*label).to_string(),
                     value: s.as_str().to_string(),
-                    description: (*desc).to_string(),
+                    description: scope_desc_loc(*s, desc, locale).to_string(),
                     default: *s == active_scope,
                 })
                 .collect(),
@@ -853,7 +946,11 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
         components: vec![Component::SelectMenu {
             kind: SelectMenuKind::Role,
             custom_id: format!("{BYPASS_UI_PREFIX}toggle_role:{scope_str}"),
-            placeholder: format!("Toggle role bypass for {scope_str}..."),
+            placeholder: match locale {
+                Locale::En => format!("Toggle role bypass for {scope_str}..."),
+                Locale::Tr => format!("{scope_str} için rol istisnasını aç/kapat..."),
+                Locale::De => format!("Rollen-Bypass für {scope_str} umschalten..."),
+            },
             min_values: Some(1),
             max_values: Some(1),
             options: Vec::new(),
@@ -865,7 +962,11 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
         components: vec![Component::SelectMenu {
             kind: SelectMenuKind::Channel,
             custom_id: format!("{BYPASS_UI_PREFIX}toggle_ch:{scope_str}"),
-            placeholder: format!("Toggle channel bypass for {scope_str}..."),
+            placeholder: match locale {
+                Locale::En => format!("Toggle channel bypass for {scope_str}..."),
+                Locale::Tr => format!("{scope_str} için kanal istisnasını aç/kapat..."),
+                Locale::De => format!("Kanal-Bypass für {scope_str} umschalten..."),
+            },
             min_values: Some(1),
             max_values: Some(1),
             options: Vec::new(),
@@ -877,7 +978,11 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
         components: vec![Component::SelectMenu {
             kind: SelectMenuKind::User,
             custom_id: format!("{BYPASS_UI_PREFIX}toggle_user:{scope_str}"),
-            placeholder: format!("Toggle user/bot bypass for {scope_str}..."),
+            placeholder: match locale {
+                Locale::En => format!("Toggle user/bot bypass for {scope_str}..."),
+                Locale::Tr => format!("{scope_str} için kullanıcı/bot istisnasını aç/kapat..."),
+                Locale::De => format!("Benutzer-/Bot-Bypass für {scope_str} umschalten..."),
+            },
             min_values: Some(1),
             max_values: Some(1),
             options: Vec::new(),
@@ -886,9 +991,20 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
         }],
     };
     let (filter_label, filter_target) = if filter_scoped {
-        ("Show All Scopes", "all")
+        (
+            pick(
+                locale,
+                "Show All Scopes",
+                "Tüm Kapsamları Göster",
+                "Alle Bereiche anzeigen",
+            ),
+            "all",
+        )
     } else {
-        ("Filter Scope", "scoped")
+        (
+            pick(locale, "Filter Scope", "Kapsamı Filtrele", "Bereich filtern"),
+            "scoped",
+        )
     };
     let row5 = ActionRow {
         components: vec![
@@ -901,14 +1017,20 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
             },
             Component::Button {
                 custom_id: format!("{BYPASS_UI_PREFIX}refresh:{scope_str}"),
-                label: "Refresh".to_string(),
+                label: pick(locale, "Refresh", "Yenile", "Aktualisieren").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,
             },
             Component::Button {
                 custom_id: BACK_TO_SETTINGS_ID.to_string(),
-                label: "Back to Settings".to_string(),
+                label: pick(
+                    locale,
+                    "Back to Settings",
+                    "Ayarlara Dön",
+                    "Zurück zu Einstellungen",
+                )
+                .to_string(),
                 style: ButtonStyle::Secondary,
                 disabled: false,
                 url: None,
@@ -916,6 +1038,106 @@ pub fn build_bypass_components(active_scope: BypassScope, filter_scoped: bool) -
         ],
     };
     vec![row1, row2, row3, row4, row5]
+}
+
+fn scope_desc_loc<'a>(scope: BypassScope, default_en: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return default_en;
+    }
+    match scope {
+        BypassScope::All => pick(
+            locale,
+            default_en,
+            "Yönetici/Sahip: tüm korumaları atla",
+            "Admin/Inhaber: alle Schutzmaßnahmen umgehen",
+        ),
+        BypassScope::FileFilter => pick(
+            locale,
+            default_en,
+            "Dosya uzantısı izin listesi filtresi",
+            "Dateiendungs-Freigabefilter",
+        ),
+        BypassScope::LinkFilter => pick(
+            locale,
+            default_en,
+            "Oltalama ve maskeli bağlantı filtresi",
+            "Phishing- & maskierte Links-Filter",
+        ),
+        BypassScope::Honeypot => pick(
+            locale,
+            default_en,
+            "Honeypot tuzak kanalı",
+            "Honeypot-Fallenkanal",
+        ),
+        BypassScope::AntiRaid => pick(
+            locale,
+            default_en,
+            "Baskın koruması katılım kontrolleri",
+            "Anti-Raid-Beitrittskontrollen",
+        ),
+        BypassScope::AntiNuke => pick(
+            locale,
+            default_en,
+            "Yönetici/Sahip: anti-nuke koruması",
+            "Admin/Inhaber: Anti-Nuke-Schutz",
+        ),
+        BypassScope::Webhook => pick(
+            locale,
+            default_en,
+            "Yönetici/Sahip: webhook spam koruması",
+            "Admin/Inhaber: Webhook-Spam-Schutz",
+        ),
+    }
+}
+
+fn invalid_scope_msg(locale: Locale, raw: &str) -> String {
+    match locale {
+        Locale::En => format!("Invalid bypass scope `{raw}`."),
+        Locale::Tr => format!("Geçersiz istisna kapsamı `{raw}`."),
+        Locale::De => format!("Ungültiger Bypass-Bereich `{raw}`."),
+    }
+}
+
+fn scope_perm_denied_msg(locale: Locale, req_perm: u64) -> &'static str {
+    if req_perm == Permissions::ADMINISTRATOR {
+        pick(
+            locale,
+            "Administrator or server owner permission is required for `all`, `anti_nuke`, and `webhook` bypass scopes.",
+            "`all`, `anti_nuke` ve `webhook` istisna kapsamları için Yönetici veya sunucu sahibi yetkisi gereklidir.",
+            "Für die Bypass-Bereiche `all`, `anti_nuke` und `webhook` ist Administrator- oder Serverinhaber-Berechtigung erforderlich.",
+        )
+    } else {
+        pick(
+            locale,
+            "Manage Server permission is required for filter bypass scopes.",
+            "Filtre istisna kapsamları için Sunucuyu Yönet yetkisi gereklidir.",
+            "Für Filter-Bypass-Bereiche ist die Berechtigung „Server verwalten“ erforderlich.",
+        )
+    }
+}
+
+fn bypass_added_msg(locale: Locale, kind: &str, target_disp: &str, scope: &str) -> String {
+    match locale {
+        Locale::En => format!("Added {kind} bypass for {target_disp} on scope `{scope}`."),
+        Locale::Tr => {
+            format!("`{scope}` kapsamı için {target_disp} ({kind}) istisnası eklendi.")
+        }
+        Locale::De => {
+            format!("{kind}-Bypass für {target_disp} im Bereich `{scope}` hinzugefügt.")
+        }
+    }
+}
+
+fn bypass_removed_msg(locale: Locale, kind: &str, target_disp: &str, scope: &str) -> String {
+    match locale {
+        Locale::En => format!("Removed {kind} bypass for {target_disp} on scope `{scope}`."),
+        Locale::Tr => {
+            format!("`{scope}` kapsamı için {target_disp} ({kind}) istisnası kaldırıldı.")
+        }
+        Locale::De => {
+            format!("{kind}-Bypass für {target_disp} im Bereich `{scope}` entfernt.")
+        }
+    }
 }
 
 pub fn required_perm_for_scope(scope: BypassScope) -> u64 {
@@ -931,9 +1153,19 @@ pub fn required_perm_for_scope(scope: BypassScope) -> u64 {
 }
 
 pub fn parse_target_id(raw: &str) -> Result<String, String> {
+    parse_target_id_loc(raw, Locale::En)
+}
+
+fn parse_target_id_loc(raw: &str, locale: Locale) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Target ID cannot be empty.".to_string());
+        return Err(pick(
+            locale,
+            "Target ID cannot be empty.",
+            "Hedef kimliği boş olamaz.",
+            "Die Ziel-ID darf nicht leer sein.",
+        )
+        .to_string());
     }
     let unwrapped = if let Some(inner) = trimmed
         .strip_prefix("<@&")
@@ -955,18 +1187,31 @@ pub fn parse_target_id(raw: &str) -> Result<String, String> {
 
     let clean = unwrapped.trim();
     if clean.is_empty() || clean.chars().any(char::is_whitespace) {
-        return Err("Target ID is invalid or contains whitespace.".to_string());
+        return Err(pick(
+            locale,
+            "Target ID is invalid or contains whitespace.",
+            "Hedef kimliği geçersiz veya boşluk içeriyor.",
+            "Die Ziel-ID ist ungültig oder enthält Leerzeichen.",
+        )
+        .to_string());
     }
     if !is_valid_snowflake(clean) {
-        return Err("Target ID must be a valid Discord snowflake ID.".to_string());
+        return Err(pick(
+            locale,
+            "Target ID must be a valid Discord snowflake ID.",
+            "Hedef kimliği geçerli bir Discord snowflake kimliği olmalıdır.",
+            "Die Ziel-ID muss eine gültige Discord-Snowflake-ID sein.",
+        )
+        .to_string());
     }
     Ok(clean.to_string())
 }
 
-async fn resolve_target_from_options(
+async fn resolve_target_from_options_loc(
     client: &dyn DiscordClient,
     guild_id: &str,
     opts: &[crate::bot::CommandOption],
+    locale: Locale,
 ) -> Result<(BypassTargetKind, String), String> {
     let user_opt = get_user_opt(opts, "user");
     let channel_opt = get_channel_opt(opts, "channel");
@@ -976,28 +1221,50 @@ async fn resolve_target_from_options(
         + usize::from(channel_opt.is_some())
         + usize::from(role_opt.is_some());
     if count == 0 {
-        return Err("Please provide one target: `user`, `channel`, or `role`.".to_string());
+        return Err(pick(
+            locale,
+            "Please provide one target: `user`, `channel`, or `role`.",
+            "Lütfen bir hedef belirtin: `user`, `channel` veya `role`.",
+            "Bitte gib ein Ziel an: `user`, `channel` oder `role`.",
+        )
+        .to_string());
     }
     if count > 1 {
-        return Err(
-            "Please provide only one target (`user`, `channel`, or `role`) at a time.".to_string(),
-        );
+        return Err(pick(
+            locale,
+            "Please provide only one target (`user`, `channel`, or `role`) at a time.",
+            "Lütfen aynı anda yalnızca bir hedef (`user`, `channel` veya `role`) belirtin.",
+            "Bitte gib jeweils nur ein Ziel (`user`, `channel` oder `role`) an.",
+        )
+        .to_string());
     }
 
     if let Some(uid) = user_opt {
-        return Ok((BypassTargetKind::User, parse_target_id(uid)?));
+        return Ok((BypassTargetKind::User, parse_target_id_loc(uid, locale)?));
     }
     if let Some(cid) = channel_opt {
-        return Ok((BypassTargetKind::Channel, parse_target_id(cid)?));
+        return Ok((BypassTargetKind::Channel, parse_target_id_loc(cid, locale)?));
     }
     let Some(role_raw) = role_opt else {
-        return Err("Please provide one target: `user`, `channel`, or `role`.".to_string());
+        return Err(pick(
+            locale,
+            "Please provide one target: `user`, `channel`, or `role`.",
+            "Lütfen bir hedef belirtin: `user`, `channel` veya `role`.",
+            "Bitte gib ein Ziel an: `user`, `channel` oder `role`.",
+        )
+        .to_string());
     };
     let role_trimmed = role_raw.trim();
     if role_trimmed.is_empty() {
-        return Err("Target role cannot be empty.".to_string());
+        return Err(pick(
+            locale,
+            "Target role cannot be empty.",
+            "Hedef rol boş olamaz.",
+            "Die Zielrolle darf nicht leer sein.",
+        )
+        .to_string());
     }
-    let snowflake_opt = parse_target_id(role_trimmed).ok();
+    let snowflake_opt = parse_target_id_loc(role_trimmed, locale).ok();
     match client.guild_roles_list(guild_id).await {
         Ok(roles) => {
             if let Some(ref sf) = snowflake_opt {
@@ -1014,22 +1281,42 @@ async fn resolve_target_from_options(
             if let Some(sf) = snowflake_opt {
                 return Ok((BypassTargetKind::Role, sf));
             }
-            Err(format!(
-                "Role `{role_trimmed}` was not found in this server. Provide a valid role ID, mention, or exact role name."
-            ))
+            Err(match locale {
+                Locale::En => format!(
+                    "Role `{role_trimmed}` was not found in this server. Provide a valid role ID, mention, or exact role name."
+                ),
+                Locale::Tr => format!(
+                    "`{role_trimmed}` rolü bu sunucuda bulunamadı. Geçerli bir rol kimliği, etiket veya tam rol adı belirtin."
+                ),
+                Locale::De => format!(
+                    "Die Rolle `{role_trimmed}` wurde auf diesem Server nicht gefunden. Gib eine gültige Rollen-ID, Erwähnung oder den genauen Rollennamen an."
+                ),
+            })
         }
         Err(DiscordError::NilSession) => {
             if let Some(sf) = snowflake_opt {
                 Ok((BypassTargetKind::Role, sf))
             } else {
-                Err("Role target must be a valid role ID or mention.".to_string())
+                Err(pick(
+                    locale,
+                    "Role target must be a valid role ID or mention.",
+                    "Rol hedefi geçerli bir rol kimliği veya etiketi olmalıdır.",
+                    "Das Rollenziel muss eine gültige Rollen-ID oder Erwähnung sein.",
+                )
+                .to_string())
             }
         }
         Err(err) => {
             if let Some(sf) = snowflake_opt {
                 Ok((BypassTargetKind::Role, sf))
             } else {
-                Err(format!("Failed to resolve role `{role_trimmed}`: {err}"))
+                Err(match locale {
+                    Locale::En => format!("Failed to resolve role `{role_trimmed}`: {err}"),
+                    Locale::Tr => format!("`{role_trimmed}` rolü çözümlenemedi: {err}"),
+                    Locale::De => {
+                        format!("Rolle `{role_trimmed}` konnte nicht aufgelöst werden: {err}")
+                    }
+                })
             }
         }
     }
