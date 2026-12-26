@@ -13,7 +13,7 @@ use crate::bot::types::{
     InteractionResponseType, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{FunRepo, GameOutcome};
 
 pub const RPS_UI_PREFIX: &str = "fun_rps:";
@@ -263,6 +263,296 @@ const WYR_QUESTIONS: [(&str, &str); 52] = [
     ),
 ];
 
+const TRUTHS_TR: [&str; 42] = [
+    "Gizlice sevdiğin en utanç verici şarkı hangisi?",
+    "Bir günlüğüne kurgusal bir karakterle hayat değiştirebilseydin kim olurdu?",
+    "Gerçekten sevdiğin en garip yemek karışımı nedir?",
+    "Telefonuna bakmadan geçirdiğin en uzun süre ne kadardı?",
+    "Seni anında mutlu eden küçük şey nedir?",
+    "Çocukken öğrenmeyi çok istediğin bir beceri nedir?",
+    "Gönderdiğin en komik otomatik düzeltme hatası neydi?",
+    "Baştan sona neredeyse ezbere bildiğin film hangisi?",
+    "İlk kullanıcı adın veya oyun ismin neydi?",
+    "Tuhaf bir şekilde inandırıcı bulduğun zararsız komplo teorisi nedir?",
+    "Şu an bedava bir uçak bileti kazansan nereye giderdin?",
+    "Pişman olmadığın en dürtüsel alışverişin neydi?",
+    "Gizlice en çok gurur duyduğun bıraktığın veya edindiğin alışkanlık nedir?",
+    "Herkesin bayıldığı ama senin bir türlü anlamadığın popüler yemek hangisi?",
+    "Aldığın en güzel iltifat neydi?",
+    "İlk ünlü veya çizgi film aşkın kimdi?",
+    "Ağlayana kadar güldüğün son şey neydi?",
+    "Sonsuza kadar tek bir kahvaltılık yiyecek seçsen ne olurdu?",
+    "Hâlâ net hatırladığın en garip rüya nedir?",
+    "En tartışmalı ama zararsız fikrin nedir?",
+    "Kabul etmek istediğinden çok daha sık açtığın uygulama hangisi?",
+    "Denediğin en kötü saç kesimi veya moda tercihi neydi?",
+    "Duşta veya arabada hep söylediğin şarkı hangisi?",
+    "İstediğin zaman yeniden yaşamak için tek bir anıyı dondurabilsen hangisi olurdu?",
+    "Gizlice rahatlatıcı bulduğun bir ev işi nedir?",
+    "En kötü mümkün anda kahkahaya boğulduğun oldu mu?",
+    "Sonuna kadar savunacağın en önemsiz fikir nedir?",
+    "Heyecanla başlayıp bir hafta içinde bıraktığın hobi nedir?",
+    "Başına gelen en havalı tesadüf neydi?",
+    "Arkadaşların seni tek cümleyle tiye alsa ne derlerdi?",
+    "Çok yorgunken açtığın vazgeçilmez dizin hangisi?",
+    "Geçen yıl yaptığın en cesur şey neydi?",
+    "Yapılacaklar listende çok az kişinin bildiği bir şey nedir?",
+    "Gelecekteki kendine tek bir soru sorabilsen ne sorardın?",
+    "Çocukken korktuğun en saçma şey neydi?",
+    "Gereğinden fazla kullandığın emoji hangisi?",
+    "Tamamen işe yaramaz ama sende olan bir yetenek nedir?",
+    "Bir yabancının sana yaptığı en güzel şey neydi?",
+    "Bir şeyi anlamış gibi gereğinden uzun süre davrandığın oldu mu?",
+    "En sevdiğin gece yarısı atıştırmalığı nedir?",
+    "Hangi kurgusal dünyada en uzun süre hayatta kalırdın?",
+    "Gerçekten uyguladığın en iyi tavsiye neydi?",
+];
+
+const TRUTHS_DE: [&str; 42] = [
+    "Welcher peinliche Song gefällt dir insgeheim richtig gut?",
+    "Wenn du für einen Tag mit einer fiktiven Figur tauschen könntest, wer wäre es?",
+    "Welche seltsame Essenskombination schmeckt dir wirklich?",
+    "Wie lange hast du es am längsten ohne dein Handy ausgehalten?",
+    "Welche Kleinigkeit hebt sofort deine Laune?",
+    "Welche Fähigkeit hättest du gern schon als Kind gelernt?",
+    "Was war dein lustigster Autokorrektur-Fehler?",
+    "Welchen Film kannst du fast komplett mitsprechen?",
+    "Wie lautete dein allererster Benutzername oder Gamertag?",
+    "Welche harmlose Verschwörungstheorie findest du seltsam überzeugend?",
+    "Wohin würdest du jetzt sofort mit einem kostenlosen Flugticket reisen?",
+    "Welcher spontane Kauf hat sich für dich wirklich gelohnt?",
+    "Auf welche abgelegte oder neue Gewohnheit bist du insgeheim stolz?",
+    "Welches beliebte Essen mag jeder außer dir?",
+    "Was war das schönste Kompliment, das du je bekommen hast?",
+    "Wer war dein erster Promi- oder Zeichentrick-Schwarm?",
+    "Worüber hast du zuletzt so gelacht, dass du Tränen in den Augen hattest?",
+    "Wenn du für immer nur ein Frühstück essen dürftest, welches wäre es?",
+    "An welchen seltsamen Traum erinnerst du dich noch genau?",
+    "Was ist deine umstrittenste harmlose Meinung?",
+    "Welche App öffnest du viel öfter, als du zugeben würdest?",
+    "Was war dein schlimmster Haarschnitt oder Mode-Fehltritt?",
+    "Welchen Song singst du immer unter der Dusche oder im Auto?",
+    "Welche Erinnerung würdest du einfrieren, um sie jederzeit nochmal zu erleben?",
+    "Welche Hausarbeit findest du insgeheim entspannend?",
+    "Musstest du schon mal im absolut unpassendsten Moment lachen?",
+    "Für welche völlig belanglose Sache würdest du leidenschaftlich diskutieren?",
+    "Welches Hobby hast du begeistert angefangen und nach einer Woche aufgegeben?",
+    "Was war der coolste Zufall, der dir je passiert ist?",
+    "Wie würden dich deine Freunde in einem Satz aufziehen?",
+    "Welche Wohlfühlserie schaust du, wenn du völlig erschöpft bist?",
+    "Was war das Mutigste, was du im letzten Jahr getan hast?",
+    "Was steht auf deiner Wunschliste, von dem kaum jemand weiß?",
+    "Wenn du deinem zukünftigen Ich eine Frage stellen könntest, welche wäre es?",
+    "Vor welcher albernen Sache hattest du als Kind Angst?",
+    "Welches Emoji benutzt du eindeutig zu oft?",
+    "Welches völlig nutzlose Talent besitzt du?",
+    "Was war das Netteste, das ein Fremder je für dich getan hat?",
+    "Hast du schon mal viel zu lange so getan, als würdest du etwas verstehen?",
+    "Was ist dein ultimativer Mitternachtssnack?",
+    "In welcher fiktiven Welt würdest du am längsten überleben?",
+    "Welcher gute Rat hat bei dir wirklich geholfen?",
+];
+
+const DARES_TR: [&str; 42] = [
+    "Bir sonraki mesajını sadece emojilerle gönder.",
+    "Önümüzdeki 3 mesaj boyunca bir orta çağ şövalyesi gibi konuş.",
+    "Son yediğin şey için 2 cümlelik övgü dolu bir film eleştirisi yaz.",
+    "Bir sonraki cümlende her kelime aynı harfle başlasın.",
+    "Aklına gelen son tatlı meme veya görsel tarifini paylaş.",
+    "Bir üstteki kişiyi abartılı bir sunucu gibi tanıt.",
+    "Şu an aklına gelen en rastgele ilginç bilgiyi paylaş.",
+    "Şu anki ruh hâlin hakkında bir haiku yaz.",
+    "Bir sonraki mesaja yalnızca kafiyeli cevap ver.",
+    "En sevdiğin filmi en fazla 6 kelimeyle kötü bir şekilde anlat.",
+    "Bir motivasyon sözü yaz ama bir kelimeyi 'patates' ile değiştir.",
+    "En sevdiğin 3 atıştırmalığı en iyiden tartışmalıya sırala.",
+    "Bu sohbeti bir belgesel anlatıcısı gibi betimle.",
+    "15 saniyede mavi olan 5 şey say.",
+    "Kendine tek bir samimi cümleyle iltifat et.",
+    "Birinin önereceği zararsız ve yaratıcı ilk göreve 'evet' de.",
+    "Kullanıcı adını yazım hatalarını silmeden tersten yaz.",
+    "Uykulu bir rakun hakkında minik bir uyku masalı yaz.",
+    "Önümüzdeki iki cevapta korsan gibi konuş.",
+    "Saçma bir icadı yatırımcılara sunar gibi tanıt.",
+    "Bir sonraki mesajını gözlerin kapalı yaz (düzeltme yok!).",
+    "Gününü sadece hava durumu benzetmeleriyle anlat.",
+    "Yeni bir bayram uydur ve nasıl kutlanacağını açıkla.",
+    "Bu sohbetin havasına tam uyan bir şarkı söyle.",
+    "Yazabileceğin en dramatik şaşırma mesajını gönder.",
+    "Sıradaki kişiye kısa bir motivasyon konuşması yap.",
+    "En sevdiğin atasözünü aşırı kurumsal bir dile çevir.",
+    "Kendi hayatın için 3 kelimelik bir slogan bul.",
+    "1–10 arası bir sayı seç ve peynir hakkında o kadar kelime yaz.",
+    "Oscar kazanmış gibi 2 cümlelik bir teşekkür konuşması yap.",
+    "Berbat bir süper güç uydur ve kahramanca nasıl kullanacağını anlat.",
+    "Pizzada ananas hakkında cesur fikrini paylaş.",
+    "En sevdiğin hayvanı adını söylemeden tarif et.",
+    "Son içtiğin şey hakkında kısa bir haber başlığı yaz.",
+    "Önümüzdeki 3 mesajda her cümleyi 'iddia edilene göre' diye bitir.",
+    "İnsanı inletecek kadar kötü bir baba şakası yap.",
+    "En sevdiğin 3 oyun, kitap veya diziyi say.",
+    "Fantastik bir ülke için yarının sahte hava durumunu paylaş.",
+    "Ayakkabı bağlamayı çok gizli bir ajan görevi gibi anlat.",
+    "Kurgusal bir restoran adı ve imza yemeğini uydur.",
+    "Tost yapmayı bir yemek programı sunucusu gibi anlat.",
+    "Sohbetteki biri için kısa bir alkış zinciri başlat.",
+];
+
+const DARES_DE: [&str; 42] = [
+    "Schicke deine nächste Nachricht nur mit Emojis.",
+    "Sprich die nächsten 3 Nachrichten wie ein mittelalterlicher Ritter.",
+    "Schreibe eine begeisterte 2-Satz-Filmkritik über dein letztes Essen.",
+    "In deinem nächsten Satz muss jedes Wort mit demselben Buchstaben beginnen.",
+    "Beschreibe das letzte sympathische Meme, das dir im Kopf geblieben ist.",
+    "Stelle die Person über dir übertrieben wie ein Show-Ansager vor.",
+    "Teile den zufälligsten Fakt, den du gerade kennst.",
+    "Schreibe ein Haiku über deine aktuelle Stimmung.",
+    "Antworte auf die nächste Nachricht ausschließlich in Reimen.",
+    "Beschreibe deinen Lieblingsfilm schlecht in höchstens 6 Wörtern.",
+    "Schicke ein Motivationszitat und ersetze ein Wort durch 'Kartoffel'.",
+    "Ordne deine 3 Lieblingssnacks von überragend bis umstritten.",
+    "Erzähle diesen Chat wie ein Naturdoku-Sprecher.",
+    "Nenne 5 blaue Dinge in unter 15 Sekunden.",
+    "Mach dir selbst in einem ehrlichen Satz ein Kompliment.",
+    "Sag 'Ja' zur nächsten harmlosen kreativen Aufgabe, die jemand vorschlägt.",
+    "Schreibe deinen Benutzernamen rückwärts, ohne Tippfehler zu korrigieren.",
+    "Schreibe eine winzige Gutenachtgeschichte über einen müden Waschbären.",
+    "Schreibe die nächsten zwei Antworten im Piraten-Stil.",
+    "Präsentiere eine absurde Erfindung wie in einer Pitch-Show.",
+    "Tippe deine nächste Nachricht mit geschlossenen Augen (ohne Korrektur!).",
+    "Beschreibe deinen Tag nur mit Wettermetaphern.",
+    "Erfinde einen neuen Feiertag und erkläre, wie man ihn feiert.",
+    "Nenne einen Song, der genau zur Stimmung dieses Chats passt.",
+    "Schicke den dramatischsten Ausruf, der dir einfällt.",
+    "Gib der nächsten Person eine kurze Motivationsrede.",
+    "Übersetze dein Lieblingssprichwort in übertriebenes Büro-Deutsch.",
+    "Erfinde einen 3-Wort-Slogan für dein eigenes Leben.",
+    "Wähle eine Zahl von 1–10 und schreibe so viele Wörter über Käse.",
+    "Halte eine 2-Satz-Dankesrede, als hättest du gerade einen Oscar gewonnen.",
+    "Erfinde eine schlechte Superkraft und erkläre ihren heldenhaften Einsatz.",
+    "Teile deine klare Meinung zu Ananas auf Pizza.",
+    "Beschreibe dein Lieblingstier, ohne seinen Namen zu nennen.",
+    "Schreibe eine kurze Schlagzeile über das Letzte, was du getrunken hast.",
+    "Beende die nächsten 3 Nachrichten mit 'angeblich'.",
+    "Erzähle einen richtig schlechten Flachwitz.",
+    "Nenne deine 3 liebsten Spiele, Bücher oder Serien.",
+    "Schicke einen falschen Wetterbericht für ein Fantasieland.",
+    "Erkläre, wie man Schnürsenkel bindet, als wäre es streng geheim.",
+    "Erfinde ein fiktives Restaurant und sein Spezialgericht.",
+    "Kommentiere Toast, als wärst du ein TV-Koch.",
+    "Starte eine kleine Applaus-Kette für jemanden im Chat.",
+];
+
+const WYR_QUESTIONS_TR: [(&str, &str); 52] = [
+    ("Her zaman 10 dakika erken gelmek", "Her zaman 5 dakika geç kalmak"),
+    ("Uçabilme yeteneğine sahip olmak", "Işınlanabilme yeteneğine sahip olmak"),
+    ("Müzik olmadan yaşamak", "Film ve dizi olmadan yaşamak"),
+    ("Tarihin tüm sırlarını bilmek", "Geleceğin tüm teknolojisini bilmek"),
+    ("Sonsuza kadar sadece tatlı yemek", "Sonsuza kadar sadece tuzlu yemek"),
+    ("Hayat için geri sarma tuşu", "Hayat için duraklatma tuşu"),
+    ("Tüm insan dillerini akıcı konuşmak", "Tüm hayvanlarla konuşmak"),
+    ("Her zaman mükemmel Wi-Fi", "Her zaman dolu telefon şarjı"),
+    ("En derin okyanusu keşfetmek", "Uzayı keşfetmek"),
+    ("Rahat bir dağ kulübesinde yaşamak", "Şık bir deniz kenarı evinde yaşamak"),
+    ("Bir daha asla trafikte beklememek", "Bir daha asla kasa kuyruğunda beklememek"),
+    ("Sınırsız kitaba sahip olmak", "Sınırsız uçuş miline sahip olmak"),
+    ("Birinin şaka yaptığını hep anlamak", "Her zaman mükemmel cevabı bulmak"),
+    ("Kahve/çaydan sonsuza dek vazgeçmek", "Tatlılardan sonsuza dek vazgeçmek"),
+    ("Günde 10 dakika zihin okumak", "Günde 10 dakika görünmez olmak"),
+    ("Usta bir şef olmak", "Usta bir müzisyen olmak"),
+    ("Evcil bir ejderhaya sahip olmak", "Evcil bir anka kuşuna sahip olmak"),
+    ("100 yıl geçmişte yaşamak", "100 yıl gelecekte yaşamak"),
+    ("Sadece komedi izlemek", "Sadece bilim kurgu ve fantastik izlemek"),
+    ("4 saat uyuyup tamamen dinlenmek", "Hiç yemeğe ihtiyaç duymamak"),
+    ("Olimpiyat altın madalyası kazanmak", "Nobel Ödülü kazanmak"),
+    ("Her zaman sıcak çoraplar", "Her zaman serin yastık"),
+    ("Bir hafta tam sessizlikte kalmak", "Bir hafta ekransız yaşamak"),
+    ("Her filmin sonunu önceden bilmek", "Bir daha asla devam filmi izlememek"),
+    ("Fotoğrafik hafızaya sahip olmak", "Her beceriyi iki kat hızlı öğrenmek"),
+    ("Cebinde hep 200 TL bulmak", "Her yerde en iyi koltuğu kapmak"),
+    ("At boyutunda bir ördekle dövüşmek", "Ördek boyutunda 100 atla dövüşmek"),
+    ("Hava durumunu kontrol etmek", "Trafik ışıklarını kontrol etmek"),
+    ("Özel bir adaya sahip olmak", "Özel bir retro atari salonuna sahip olmak"),
+    ("Bir daha anahtarlarını kaybetmemek", "Bir daha ayak parmağını çarpmamak"),
+    ("Saçların hep dağınık olması", "Ayakkabıların hep hafif ıslak olması"),
+    ("Favori video oyununda yaşamak", "Favori kitabında yaşamak"),
+    ("Hep taze ekmek kokusu almak", "Hep yağmur sonrası toprak kokusu almak"),
+    ("Dakikada 200 kelime yazmak", "Film fragmanı sesiyle konuşmak"),
+    ("Her yıl kışı atlamak", "Her yıl yazı atlamak"),
+    ("Her salı tako yemek", "Her cuma pizza yemek"),
+    ("Küçük kişisel bir bulutun olması", "Gece ateş böceklerinin seni takip etmesi"),
+    ("Bir daha çamaşır yıkamamak", "Bir daha bulaşık yıkamamak"),
+    ("Çizim ve resimde ustalaşmak", "Kodlama ve robotikte ustalaşmak"),
+    ("İnternette ünlü olmak", "Sessizce zengin ve anonim olmak"),
+    ("Saat 6'da zahmetsizce uyanmak", "4 saat derin odaklanabilmek"),
+    ("Dünyadaki her ülkeyi ziyaret etmek", "Ay'a bir kez gitmek"),
+    ("Sonsuza dek sadece karanlık mod", "Sonsuza dek sadece aydınlık mod"),
+    ("Kayıp tüm çorapları bulmak", "Her zaman mükemmel çalma listesini bulmak"),
+    ("Gerçek bir ışın kılıcı", "Çalışan bir uçan kaykay"),
+    ("Müzede bir gece geçirmek", "Boş bir lunaparkta bir gece geçirmek"),
+    ("Su altında nefes alabilmek", "Bulutların üzerinde yürüyebilmek"),
+    ("Masa oyunlarında hep kazanmak", "Bilgi yarışmalarında hep kazanmak"),
+    ("Konuşan bir kediye sahip olmak", "Sadık bir golden retriever yoldaş"),
+    ("Odadaki en komik kişi olmak", "Odadaki en bilge kişi olmak"),
+    ("Çok satan bir roman yazmak", "Gişe rekoru kıran bir film yönetmek"),
+    ("Sonsuza dek ücretsiz yayın servisleri", "Sonsuza dek ücretsiz konser biletleri"),
+];
+
+const WYR_QUESTIONS_DE: [(&str, &str); 52] = [
+    ("Immer 10 Minuten zu früh sein", "Immer 5 Minuten zu spät sein"),
+    ("Fliegen können", "Sich teleportieren können"),
+    ("Ohne Musik leben", "Ohne Filme und Serien leben"),
+    ("Alle Geheimnisse der Geschichte kennen", "Alle Technologien der Zukunft kennen"),
+    ("Für immer nur Süßes essen", "Für immer nur Herzhaftes essen"),
+    ("Ein Zurückspul-Knopf fürs Leben", "Ein Pause-Knopf fürs Leben"),
+    ("Alle menschlichen Sprachen fließend sprechen", "Mit allen Tieren sprechen können"),
+    ("Immer perfektes WLAN haben", "Immer einen vollen Handyakku haben"),
+    ("Die tiefsten Ozeane erforschen", "Den Weltraum erforschen"),
+    ("In einer gemütlichen Berghütte leben", "In einem modernen Loft am Meer leben"),
+    ("Nie wieder im Stau stehen", "Nie wieder an der Kasse warten"),
+    ("Unbegrenzt Bücher haben", "Unbegrenzt Flugmeilen haben"),
+    ("Immer merken, wenn jemand scherzt", "Immer den perfekten Konter parat haben"),
+    ("Für immer auf Kaffee/Tee verzichten", "Für immer auf Desserts verzichten"),
+    ("10 Minuten am Tag Gedanken lesen", "10 Minuten am Tag unsichtbar sein"),
+    ("Ein Meisterkoch sein", "Ein Meistermusiker sein"),
+    ("Einen Drachen als Haustier haben", "Einen Phönix als Haustier haben"),
+    ("100 Jahre in der Vergangenheit leben", "100 Jahre in der Zukunft leben"),
+    ("Nur Komödien schauen", "Nur Sci-Fi & Fantasy schauen"),
+    ("Mit 4 Stunden Schlaf topfit sein", "Nie wieder Essen brauchen"),
+    ("Eine olympische Goldmedaille gewinnen", "Einen Nobelpreis gewinnen"),
+    ("Immer warme Socken haben", "Immer ein kühles Kissen haben"),
+    ("Eine Woche in völliger Stille", "Eine Woche komplett ohne Bildschirme"),
+    ("Jeden Film gespoilert bekommen", "Nie wieder Fortsetzungen sehen"),
+    ("Ein fotografisches Gedächtnis haben", "Jede Fähigkeit doppelt so schnell lernen"),
+    ("Immer 20 € in der Tasche finden", "Überall den besten Platz bekommen"),
+    ("Gegen eine pferdegroße Ente kämpfen", "Gegen 100 entengroße Pferde kämpfen"),
+    ("Das Wetter kontrollieren", "Ampeln kontrollieren"),
+    ("Eine Privatinsel besitzen", "Eine eigene Retro-Spielhalle besitzen"),
+    ("Nie wieder Schlüssel verlieren", "Nie wieder den Zeh stoßen"),
+    ("Immer zerzauste Haare haben", "Immer leicht feuchte Schuhe tragen"),
+    ("Im Lieblingsvideospiel leben", "Im Lieblingsbuch leben"),
+    ("Immer frisches Brot riechen", "Immer warmen Sommerregen riechen"),
+    ("Mit 200 Wörtern/Min. tippen", "Wie ein Kinotrailer-Sprecher reden"),
+    ("Jedes Jahr den Winter überspringen", "Jedes Jahr den Sommer überspringen"),
+    ("Jeden Dienstag Tacos essen", "Jeden Freitag Pizza essen"),
+    ("Eine winzige eigene Wolke haben", "Nachts von Glühwürmchen begleitet werden"),
+    ("Nie wieder Wäsche waschen", "Nie wieder Geschirr spülen"),
+    ("Zeichnen und Malen meistern", "Programmieren und Robotik meistern"),
+    ("Im Internet berühmt sein", "Leise reich und anonym sein"),
+    ("Mühelos um 6 Uhr aufwachen", "4 Stunden tief konzentriert arbeiten"),
+    ("Jedes Land der Erde besuchen", "Einmal auf den Mond reisen"),
+    ("Für immer nur Dark Mode", "Für immer nur Light Mode"),
+    ("Jede verlorene Socke finden", "Immer die perfekte Playlist finden"),
+    ("Ein echtes Lichtschwert besitzen", "Ein funktionierendes Hoverboard besitzen"),
+    ("Eine Nacht im Museum verbringen", "Eine Nacht im leeren Freizeitpark verbringen"),
+    ("Unter Wasser atmen können", "Auf Wolken gehen können"),
+    ("Bei Brettspielen immer gewinnen", "Bei Quizabenden immer gewinnen"),
+    ("Eine sprechende Katze haben", "Einen treuen Golden Retriever haben"),
+    ("Die lustigste Person im Raum sein", "Die weiseste Person im Raum sein"),
+    ("Einen Bestseller schreiben", "Einen Blockbuster drehen"),
+    ("Für immer kostenloses Streaming", "Für immer kostenlose Konzerttickets"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RpsChoice {
     Rock,
@@ -280,11 +570,11 @@ impl RpsChoice {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, locale: Locale) -> &'static str {
         match self {
-            Self::Rock => "Rock",
-            Self::Paper => "Paper",
-            Self::Scissors => "Scissors",
+            Self::Rock => pick(locale, "Rock", "Taş", "Stein"),
+            Self::Paper => pick(locale, "Paper", "Kağıt", "Papier"),
+            Self::Scissors => pick(locale, "Scissors", "Makas", "Schere"),
         }
     }
 
@@ -357,10 +647,27 @@ struct C4Session {
     updated_at: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TodKind {
+    Truth,
+    Dare,
+    Pass,
+}
+
+impl TodKind {
+    fn label(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Truth => pick(locale, "Truth", "Doğruluk", "Wahrheit"),
+            Self::Dare => pick(locale, "Dare", "Cesaret", "Pflicht"),
+            Self::Pass => pick(locale, "Pass", "Pas", "Passen"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct TodSession {
-    current_kind: &'static str,
-    current_prompt: String,
+    current_kind: TodKind,
+    prompt_idx: usize,
     updated_at: Instant,
 }
 
@@ -369,6 +676,20 @@ struct WyrSession {
     question_idx: usize,
     votes: HashMap<String, u8>,
     updated_at: Instant,
+}
+
+#[derive(Debug, Clone)]
+enum GuessFeedback {
+    Initial,
+    NewRound,
+    Forfeited { secret: i64 },
+    Won {
+        name: String,
+        secret: i64,
+        attempts: u32,
+    },
+    Higher { name: String, guess: i64 },
+    Lower { name: String, guess: i64 },
 }
 
 #[derive(Debug, Clone)]
@@ -383,7 +704,7 @@ struct GuessSession {
     low: i64,
     high: i64,
     attempts: u32,
-    last_feedback: String,
+    last_feedback: GuessFeedback,
     p1_hint_used: bool,
     p2_hint_used: bool,
     finished: bool,
@@ -655,6 +976,7 @@ fn c4_render_board(board: &[[u8; 7]; 6]) -> String {
 }
 
 fn extract_opponent(interaction: &Interaction) -> Result<Option<(String, String)>, String> {
+    let locale = Locale::from_interaction(interaction);
     let Some(cmd) = interaction.application_command_data() else {
         return Ok(None);
     };
@@ -663,13 +985,23 @@ fn extract_opponent(interaction: &Interaction) -> Result<Option<(String, String)
     };
     let (invoker_id, _, _) = helpers::invoker_info(interaction);
     if opp_id == invoker_id {
-        return Err("You cannot challenge yourself!".to_string());
+        return Err(pick(
+            locale,
+            "You cannot challenge yourself!",
+            "Kendine meydan okuyamazsın!",
+            "Du kannst dich nicht selbst herausfordern!",
+        )
+        .to_string());
     }
     if let Some(resolved) = cmd.get_resolved_user(opp_id) {
         if resolved.bot {
-            return Err(
-                "You cannot challenge a bot — omit `opponent` to play against me!".to_string(),
-            );
+            return Err(pick(
+                locale,
+                "You cannot challenge a bot — omit `opponent` to play against me!",
+                "Bir bota meydan okuyamazsın — bana karşı oynamak için `opponent` alanını boş bırak!",
+                "Du kannst keinen Bot herausfordern — lass `opponent` weg, um gegen mich zu spielen!",
+            )
+            .to_string());
         }
         let name = if !resolved.global_name.trim().is_empty() {
             resolved.global_name.trim().to_string()
@@ -778,7 +1110,8 @@ fn register_rps(
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::Rps(session.clone()));
-                    let data = render_rps(&session, &game_id);
+                    let locale = Locale::from_interaction(&interaction);
+                    let data = render_rps(&session, &game_id, locale);
                     send_resp(
                         client.as_ref(),
                         &interaction,
@@ -802,6 +1135,7 @@ fn register_rps(
             let game_id = parts.next().unwrap_or("");
             let action = parts.next().unwrap_or("");
             let (uid, _, _) = helpers::invoker_info(&interaction);
+            let locale = Locale::from_interaction(&interaction);
 
             enum RpsStep {
                 Expired,
@@ -836,7 +1170,7 @@ fn register_rps(
                                 s.p2_pick = None;
                                 s.finished = false;
                                 s.updated_at = Instant::now();
-                                RpsStep::Rematch(render_rps(s, game_id))
+                                RpsStep::Rematch(render_rps(s, game_id, locale))
                             }
                         } else if s.finished {
                             RpsStep::AlreadyFinished
@@ -854,7 +1188,7 @@ fn register_rps(
                                     None => GameOutcome::Draw,
                                 };
                                 RpsStep::Reveal {
-                                    data: render_rps(s, game_id),
+                                    data: render_rps(s, game_id, locale),
                                     outcomes: vec![(s.p1_id.clone(), outcome)],
                                 }
                             } else {
@@ -878,17 +1212,25 @@ fn register_rps(
                                                 outcomes.push((p2_id, o2));
                                             }
                                             RpsStep::Reveal {
-                                                data: render_rps(s, game_id),
+                                                data: render_rps(s, game_id, locale),
                                                 outcomes,
                                             }
                                         } else {
+                                            let lbl = choice.label(locale);
+                                            let emoji = choice.emoji();
                                             RpsStep::LockIn {
-                                                data: render_rps(s, game_id),
-                                                confirm: format!(
-                                                    "You locked in {} **{}**!",
-                                                    choice.emoji(),
-                                                    choice.label()
-                                                ),
+                                                data: render_rps(s, game_id, locale),
+                                                confirm: match locale {
+                                                    Locale::En => {
+                                                        format!("You locked in {emoji} **{lbl}**!")
+                                                    }
+                                                    Locale::Tr => {
+                                                        format!("{emoji} **{lbl}** seçimin kilitlendi!")
+                                                    }
+                                                    Locale::De => {
+                                                        format!("Du hast {emoji} **{lbl}** eingeloggt!")
+                                                    }
+                                                },
                                             }
                                         }
                                     }
@@ -908,17 +1250,25 @@ fn register_rps(
                                             outcomes.push((p2_id, o2));
                                         }
                                         RpsStep::Reveal {
-                                            data: render_rps(s, game_id),
+                                            data: render_rps(s, game_id, locale),
                                             outcomes,
                                         }
                                     } else {
+                                        let lbl = choice.label(locale);
+                                        let emoji = choice.emoji();
                                         RpsStep::LockIn {
-                                            data: render_rps(s, game_id),
-                                            confirm: format!(
-                                                "You locked in {} **{}**!",
-                                                choice.emoji(),
-                                                choice.label()
-                                            ),
+                                            data: render_rps(s, game_id, locale),
+                                            confirm: match locale {
+                                                Locale::En => {
+                                                    format!("You locked in {emoji} **{lbl}**!")
+                                                }
+                                                Locale::Tr => {
+                                                    format!("{emoji} **{lbl}** seçimin kilitlendi!")
+                                                }
+                                                Locale::De => {
+                                                    format!("Du hast {emoji} **{lbl}** eingeloggt!")
+                                                }
+                                            },
                                         }
                                     }
                                 }
@@ -933,13 +1283,28 @@ fn register_rps(
 
             match step {
                 RpsStep::Expired => {
-                    reply_ephemeral(client.as_ref(), &interaction, "This RPS game expired.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "This RPS game expired.",
+                            "Bu TKM oyununun süresi doldu.",
+                            "Dieses Schere-Stein-Papier-Spiel ist abgelaufen.",
+                        ),
+                    )
+                    .await;
                 }
                 RpsStep::NotParticipant => {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You are not a player in this match.",
+                        pick(
+                            locale,
+                            "You are not a player in this match.",
+                            "Bu maçta oyuncu değilsin.",
+                            "Du bist kein Spieler in diesem Match.",
+                        ),
                     )
                     .await;
                 }
@@ -947,19 +1312,38 @@ fn register_rps(
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This match is still in progress.",
+                        pick(
+                            locale,
+                            "This match is still in progress.",
+                            "Bu maç hâlâ devam ediyor.",
+                            "Dieses Match läuft noch.",
+                        ),
                     )
                     .await;
                 }
                 RpsStep::AlreadyFinished => {
-                    reply_ephemeral(client.as_ref(), &interaction, "This match is already over.")
-                        .await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "This match is already over.",
+                            "Bu maç zaten sona erdi.",
+                            "Dieses Match ist bereits vorbei.",
+                        ),
+                    )
+                    .await;
                 }
                 RpsStep::AlreadyLocked => {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You already locked in your choice!",
+                        pick(
+                            locale,
+                            "You already locked in your choice!",
+                            "Seçimini zaten kilitledin!",
+                            "Du hast deine Wahl bereits eingeloggt!",
+                        ),
                     )
                     .await;
                 }
@@ -1005,29 +1389,47 @@ fn register_rps(
     });
 }
 
-fn render_rps(s: &RpsSession, game_id: &str) -> InteractionResponseData {
+fn render_rps(s: &RpsSession, game_id: &str, locale: Locale) -> InteractionResponseData {
     if !s.finished {
         let desc = if s.p2_id.is_none() {
-            format!("**{}** vs **Bot**\n\nPick your move below!", s.p1_name)
+            match locale {
+                Locale::En => format!("**{}** vs **Bot**\n\nPick your move below!", s.p1_name),
+                Locale::Tr => {
+                    format!("**{}** vs **Bot**\n\nAşağıdan hamleni seç!", s.p1_name)
+                }
+                Locale::De => {
+                    format!("**{}** vs **Bot**\n\nWähle deinen Zug unten!", s.p1_name)
+                }
+            }
         } else {
-            let p1_status = if s.p1_pick.is_some() {
-                "Locked ✅"
-            } else {
-                "Waiting..."
-            };
-            let p2_status = if s.p2_pick.is_some() {
-                "Locked ✅"
-            } else {
-                "Waiting..."
-            };
-            format!(
-                "**{}** vs **{}**\n\n• **{}**: {p1_status}\n• **{}**: {p2_status}\n\nChoices stay secret until both players lock in!",
-                s.p1_name, s.p2_name, s.p1_name, s.p2_name
-            )
+            let locked = pick(locale, "Locked ✅", "Kilitlendi ✅", "Eingeloggt ✅");
+            let waiting = pick(locale, "Waiting...", "Bekleniyor...", "Wartet...");
+            let p1_status = if s.p1_pick.is_some() { locked } else { waiting };
+            let p2_status = if s.p2_pick.is_some() { locked } else { waiting };
+            match locale {
+                Locale::En => format!(
+                    "**{}** vs **{}**\n\n• **{}**: {p1_status}\n• **{}**: {p2_status}\n\nChoices stay secret until both players lock in!",
+                    s.p1_name, s.p2_name, s.p1_name, s.p2_name
+                ),
+                Locale::Tr => format!(
+                    "**{}** vs **{}**\n\n• **{}**: {p1_status}\n• **{}**: {p2_status}\n\nHer iki oyuncu kilitleyene kadar seçimler gizli kalır!",
+                    s.p1_name, s.p2_name, s.p1_name, s.p2_name
+                ),
+                Locale::De => format!(
+                    "**{}** vs **{}**\n\n• **{}**: {p1_status}\n• **{}**: {p2_status}\n\nDie Wahl bleibt geheim, bis beide Spieler eingeloggt haben!",
+                    s.p1_name, s.p2_name, s.p1_name, s.p2_name
+                ),
+            }
         };
         return InteractionResponseData {
             embeds: vec![Embed {
-                title: "✊✋✌️ Rock-Paper-Scissors".to_string(),
+                title: pick(
+                    locale,
+                    "✊✋✌️ Rock-Paper-Scissors",
+                    "✊✋✌️ Taş-Kağıt-Makas",
+                    "✊✋✌️ Schere-Stein-Papier",
+                )
+                .to_string(),
                 description: desc,
                 color: Some(COLOR_NEUTRAL),
                 ..Default::default()
@@ -1036,21 +1438,21 @@ fn render_rps(s: &RpsSession, game_id: &str) -> InteractionResponseData {
                 components: vec![
                     Component::Button {
                         custom_id: format!("{RPS_UI_PREFIX}{game_id}:rock"),
-                        label: "Rock".to_string(),
+                        label: RpsChoice::Rock.label(locale).to_string(),
                         style: ButtonStyle::Primary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{RPS_UI_PREFIX}{game_id}:paper"),
-                        label: "Paper".to_string(),
+                        label: RpsChoice::Paper.label(locale).to_string(),
                         style: ButtonStyle::Primary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{RPS_UI_PREFIX}{game_id}:scissors"),
-                        label: "Scissors".to_string(),
+                        label: RpsChoice::Scissors.label(locale).to_string(),
                         style: ButtonStyle::Primary,
                         disabled: false,
                         url: None,
@@ -1064,34 +1466,60 @@ fn render_rps(s: &RpsSession, game_id: &str) -> InteractionResponseData {
     let p1 = s.p1_pick.unwrap_or(RpsChoice::Rock);
     let p2 = s.p2_pick.unwrap_or(RpsChoice::Rock);
     let (result_line, color) = match p1.beats(p2) {
-        Some(true) => (format!("🏆 **{} wins!**", s.p1_name), COLOR_WIN),
+        Some(true) => (
+            match locale {
+                Locale::En => format!("🏆 **{} wins!**", s.p1_name),
+                Locale::Tr => format!("🏆 **{} kazandı!**", s.p1_name),
+                Locale::De => format!("🏆 **{} gewinnt!**", s.p1_name),
+            },
+            COLOR_WIN,
+        ),
         Some(false) => (
-            format!("🏆 **{} wins!**", s.p2_name),
+            match locale {
+                Locale::En => format!("🏆 **{} wins!**", s.p2_name),
+                Locale::Tr => format!("🏆 **{} kazandı!**", s.p2_name),
+                Locale::De => format!("🏆 **{} gewinnt!**", s.p2_name),
+            },
             if s.p2_id.is_none() {
                 COLOR_LOSS
             } else {
                 COLOR_WIN
             },
         ),
-        None => ("🤝 **It's a draw!**".to_string(), COLOR_ACTIVE),
+        None => (
+            pick(
+                locale,
+                "🤝 **It's a draw!**",
+                "🤝 **Berabere!**",
+                "🤝 **Unentschieden!**",
+            )
+            .to_string(),
+            COLOR_ACTIVE,
+        ),
     };
     let again_label = if s.p2_id.is_some() {
-        "Rematch"
+        pick(locale, "Rematch", "Rövanş", "Revanche")
     } else {
-        "Play Again"
+        pick(locale, "Play Again", "Tekrar Oyna", "Nochmal spielen")
     };
 
     InteractionResponseData {
         embeds: vec![Embed {
-            title: "✊✋✌️ Rock-Paper-Scissors — Reveal!".to_string(),
+            title: pick(
+                locale,
+                "✊✋✌️ Rock-Paper-Scissors — Reveal!",
+                "✊✋✌️ Taş-Kağıt-Makas — Sonuç!",
+                "✊✋✌️ Schere-Stein-Papier — Auflösung!",
+            )
+            .to_string(),
             description: format!(
                 "• **{}**: {} **{}**\n• **{}**: {} **{}**\n\n{result_line}",
                 s.p1_name,
                 p1.emoji(),
-                p1.label(),
+                p1.label(locale),
                 s.p2_name,
                 p2.emoji(),
-                p2.label(),
+                p2.label(locale),
             ),
             color: Some(color),
             ..Default::default()
@@ -1161,7 +1589,8 @@ fn register_ttt(
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::Ttt(session.clone()));
-                    let data = render_ttt(&session, &game_id);
+                    let locale = Locale::from_interaction(&interaction);
+                    let data = render_ttt(&session, &game_id, locale);
                     send_resp(
                         client.as_ref(),
                         &interaction,
@@ -1185,6 +1614,7 @@ fn register_ttt(
             let game_id = parts.next().unwrap_or("");
             let action = parts.next().unwrap_or("");
             let (uid, _, _) = helpers::invoker_info(&interaction);
+            let locale = Locale::from_interaction(&interaction);
 
             enum TttStep {
                 Expired,
@@ -1202,10 +1632,20 @@ fn register_ttt(
                         let is_p1 = uid == s.p1_id;
                         let is_p2 = s.p2_id.as_deref() == Some(uid.as_str());
                         if !is_p1 && !is_p2 {
-                            TttStep::Err("You are not a player in this game.")
+                            TttStep::Err(pick(
+                                locale,
+                                "You are not a player in this game.",
+                                "Bu oyunda oyuncu değilsin.",
+                                "Du bist kein Spieler in diesem Spiel.",
+                            ))
                         } else if action == "again" {
                             if !s.finished {
-                                TttStep::Err("This game is still in progress.")
+                                TttStep::Err(pick(
+                                    locale,
+                                    "This game is still in progress.",
+                                    "Bu oyun hâlâ devam ediyor.",
+                                    "Dieses Spiel läuft noch.",
+                                ))
                             } else {
                                 s.board = [None; 9];
                                 s.turn = 0;
@@ -1214,12 +1654,17 @@ fn register_ttt(
                                 s.finished = false;
                                 s.updated_at = Instant::now();
                                 TttStep::Update {
-                                    data: render_ttt(s, game_id),
+                                    data: render_ttt(s, game_id, locale),
                                     outcomes: vec![],
                                 }
                             }
                         } else if s.finished {
-                            TttStep::Err("This game is already finished.")
+                            TttStep::Err(pick(
+                                locale,
+                                "This game is already finished.",
+                                "Bu oyun zaten bitti.",
+                                "Dieses Spiel ist bereits beendet.",
+                            ))
                         } else if action == "resign" {
                             let loser = if is_p1 { 0 } else { 1 };
                             let winner = 1 - loser;
@@ -1228,12 +1673,17 @@ fn register_ttt(
                             s.updated_at = Instant::now();
                             let outcomes = ttt_outcomes(s);
                             TttStep::Update {
-                                data: render_ttt(s, game_id),
+                                data: render_ttt(s, game_id, locale),
                                 outcomes,
                             }
                         } else if let Ok(idx) = action.parse::<usize>() {
                             if idx >= 9 {
-                                TttStep::Err("Invalid board cell.")
+                                TttStep::Err(pick(
+                                    locale,
+                                    "Invalid board cell.",
+                                    "Geçersiz tahta hücresi.",
+                                    "Ungültiges Spielfeld.",
+                                ))
                             } else {
                                 let expected_uid = if s.turn == 0 {
                                     Some(s.p1_id.as_str())
@@ -1241,9 +1691,19 @@ fn register_ttt(
                                     s.p2_id.as_deref()
                                 };
                                 if expected_uid != Some(uid.as_str()) {
-                                    TttStep::Err("It's not your turn!")
+                                    TttStep::Err(pick(
+                                        locale,
+                                        "It's not your turn!",
+                                        "Sıra sende değil!",
+                                        "Du bist nicht am Zug!",
+                                    ))
                                 } else if s.board[idx].is_some() {
-                                    TttStep::Err("That cell is already taken.")
+                                    TttStep::Err(pick(
+                                        locale,
+                                        "That cell is already taken.",
+                                        "Bu hücre zaten dolu.",
+                                        "Dieses Feld ist bereits belegt.",
+                                    ))
                                 } else {
                                     s.board[idx] = Some(s.turn);
                                     s.updated_at = Instant::now();
@@ -1253,14 +1713,14 @@ fn register_ttt(
                                         s.finished = true;
                                         let outcomes = ttt_outcomes(s);
                                         TttStep::Update {
-                                            data: render_ttt(s, game_id),
+                                            data: render_ttt(s, game_id, locale),
                                             outcomes,
                                         }
                                     } else if s.board.iter().all(Option::is_some) {
                                         s.finished = true;
                                         let outcomes = ttt_outcomes(s);
                                         TttStep::Update {
-                                            data: render_ttt(s, game_id),
+                                            data: render_ttt(s, game_id, locale),
                                             outcomes,
                                         }
                                     } else {
@@ -1282,14 +1742,19 @@ fn register_ttt(
                                         let outcomes =
                                             if s.finished { ttt_outcomes(s) } else { vec![] };
                                         TttStep::Update {
-                                            data: render_ttt(s, game_id),
+                                            data: render_ttt(s, game_id, locale),
                                             outcomes,
                                         }
                                     }
                                 }
                             }
                         } else {
-                            TttStep::Err("Unknown action.")
+                            TttStep::Err(pick(
+                                locale,
+                                "Unknown action.",
+                                "Bilinmeyen işlem.",
+                                "Unbekannte Aktion.",
+                            ))
                         }
                     }
                     _ => TttStep::Expired,
@@ -1301,7 +1766,12 @@ fn register_ttt(
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This Tic-Tac-Toe game expired.",
+                        pick(
+                            locale,
+                            "This Tic-Tac-Toe game expired.",
+                            "Bu XOX oyununun süresi doldu.",
+                            "Dieses Tic-Tac-Toe-Spiel ist abgelaufen.",
+                        ),
                     )
                     .await;
                 }
@@ -1344,19 +1814,39 @@ fn ttt_outcomes(s: &TttSession) -> Vec<(String, GameOutcome)> {
     out
 }
 
-fn render_ttt(s: &TttSession, game_id: &str) -> InteractionResponseData {
+fn render_ttt(s: &TttSession, game_id: &str, locale: Locale) -> InteractionResponseData {
     let (status, color) = if s.finished {
         match s.winner {
-            Some(0) => (format!("🏆 **{} (X) wins!**", s.p1_name), COLOR_WIN),
+            Some(0) => (
+                match locale {
+                    Locale::En => format!("🏆 **{} (X) wins!**", s.p1_name),
+                    Locale::Tr => format!("🏆 **{} (X) kazandı!**", s.p1_name),
+                    Locale::De => format!("🏆 **{} (X) gewinnt!**", s.p1_name),
+                },
+                COLOR_WIN,
+            ),
             Some(1) => (
-                format!("🏆 **{} (O) wins!**", s.p2_name),
+                match locale {
+                    Locale::En => format!("🏆 **{} (O) wins!**", s.p2_name),
+                    Locale::Tr => format!("🏆 **{} (O) kazandı!**", s.p2_name),
+                    Locale::De => format!("🏆 **{} (O) gewinnt!**", s.p2_name),
+                },
                 if s.p2_id.is_none() {
                     COLOR_LOSS
                 } else {
                     COLOR_WIN
                 },
             ),
-            _ => ("🤝 **It's a draw!**".to_string(), COLOR_ACTIVE),
+            _ => (
+                pick(
+                    locale,
+                    "🤝 **It's a draw!**",
+                    "🤝 **Berabere!**",
+                    "🤝 **Unentschieden!**",
+                )
+                .to_string(),
+                COLOR_ACTIVE,
+            ),
         }
     } else {
         let turn_name = if s.turn == 0 {
@@ -1364,7 +1854,14 @@ fn render_ttt(s: &TttSession, game_id: &str) -> InteractionResponseData {
         } else {
             format!("{} (O)", s.p2_name)
         };
-        (format!("Turn: **{turn_name}**"), COLOR_NEUTRAL)
+        (
+            match locale {
+                Locale::En => format!("Turn: **{turn_name}**"),
+                Locale::Tr => format!("Sıra: **{turn_name}**"),
+                Locale::De => format!("Am Zug: **{turn_name}**"),
+            },
+            COLOR_NEUTRAL,
+        )
     };
 
     let mut rows = Vec::with_capacity(4);
@@ -1398,7 +1895,7 @@ fn render_ttt(s: &TttSession, game_id: &str) -> InteractionResponseData {
     if !s.finished {
         controls.push(Component::Button {
             custom_id: format!("{TTT_UI_PREFIX}{game_id}:resign"),
-            label: "Resign".to_string(),
+            label: pick(locale, "Resign", "Pes Et", "Aufgeben").to_string(),
             style: ButtonStyle::Danger,
             disabled: false,
             url: None,
@@ -1406,7 +1903,7 @@ fn render_ttt(s: &TttSession, game_id: &str) -> InteractionResponseData {
     } else {
         controls.push(Component::Button {
             custom_id: format!("{TTT_UI_PREFIX}{game_id}:again"),
-            label: "Play Again".to_string(),
+            label: pick(locale, "Play Again", "Tekrar Oyna", "Nochmal spielen").to_string(),
             style: ButtonStyle::Success,
             disabled: false,
             url: None,
@@ -1418,7 +1915,7 @@ fn render_ttt(s: &TttSession, game_id: &str) -> InteractionResponseData {
 
     InteractionResponseData {
         embeds: vec![Embed {
-            title: "⭕ Tic-Tac-Toe".to_string(),
+            title: pick(locale, "⭕ Tic-Tac-Toe", "⭕ XOX", "⭕ Tic-Tac-Toe").to_string(),
             description: format!("**{}** (X) vs **{}** (O)\n\n{status}", s.p1_name, s.p2_name),
             color: Some(color),
             ..Default::default()
@@ -1479,7 +1976,8 @@ fn register_c4(
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::C4(session.clone()));
-                    let data = render_c4(&session, &game_id);
+                    let locale = Locale::from_interaction(&interaction);
+                    let data = render_c4(&session, &game_id, locale);
                     send_resp(
                         client.as_ref(),
                         &interaction,
@@ -1503,6 +2001,7 @@ fn register_c4(
             let game_id = parts.next().unwrap_or("");
             let action = parts.next().unwrap_or("");
             let (uid, _, _) = helpers::invoker_info(&interaction);
+            let locale = Locale::from_interaction(&interaction);
 
             enum C4Step {
                 Expired,
@@ -1520,10 +2019,20 @@ fn register_c4(
                         let is_p1 = uid == s.p1_id;
                         let is_p2 = s.p2_id.as_deref() == Some(uid.as_str());
                         if !is_p1 && !is_p2 {
-                            C4Step::Err("You are not a player in this game.")
+                            C4Step::Err(pick(
+                                locale,
+                                "You are not a player in this game.",
+                                "Bu oyunda oyuncu değilsin.",
+                                "Du bist kein Spieler in diesem Spiel.",
+                            ))
                         } else if action == "again" {
                             if !s.finished {
-                                C4Step::Err("This game is still in progress.")
+                                C4Step::Err(pick(
+                                    locale,
+                                    "This game is still in progress.",
+                                    "Bu oyun hâlâ devam ediyor.",
+                                    "Dieses Spiel läuft noch.",
+                                ))
                             } else {
                                 s.board = [[0u8; 7]; 6];
                                 s.turn = 1;
@@ -1531,12 +2040,17 @@ fn register_c4(
                                 s.finished = false;
                                 s.updated_at = Instant::now();
                                 C4Step::Update {
-                                    data: render_c4(s, game_id),
+                                    data: render_c4(s, game_id, locale),
                                     outcomes: vec![],
                                 }
                             }
                         } else if s.finished {
-                            C4Step::Err("This game is already finished.")
+                            C4Step::Err(pick(
+                                locale,
+                                "This game is already finished.",
+                                "Bu oyun zaten bitti.",
+                                "Dieses Spiel ist bereits beendet.",
+                            ))
                         } else if action == "resign" {
                             let winner = if is_p1 { 2 } else { 1 };
                             s.winner = Some(winner);
@@ -1544,12 +2058,17 @@ fn register_c4(
                             s.updated_at = Instant::now();
                             let outcomes = c4_outcomes(s);
                             C4Step::Update {
-                                data: render_c4(s, game_id),
+                                data: render_c4(s, game_id, locale),
                                 outcomes,
                             }
                         } else if let Ok(col) = action.parse::<usize>() {
                             if col >= 7 {
-                                C4Step::Err("Invalid column.")
+                                C4Step::Err(pick(
+                                    locale,
+                                    "Invalid column.",
+                                    "Geçersiz sütun.",
+                                    "Ungültige Spalte.",
+                                ))
                             } else {
                                 let expected_uid = if s.turn == 1 {
                                     Some(s.p1_id.as_str())
@@ -1557,7 +2076,12 @@ fn register_c4(
                                     s.p2_id.as_deref()
                                 };
                                 if expected_uid != Some(uid.as_str()) {
-                                    C4Step::Err("It's not your turn!")
+                                    C4Step::Err(pick(
+                                        locale,
+                                        "It's not your turn!",
+                                        "Sıra sende değil!",
+                                        "Du bist nicht am Zug!",
+                                    ))
                                 } else if let Some(row) = c4_drop_row(&s.board, col) {
                                     s.board[row][col] = s.turn;
                                     s.updated_at = Instant::now();
@@ -1587,15 +2111,25 @@ fn register_c4(
                                     }
                                     let outcomes = if s.finished { c4_outcomes(s) } else { vec![] };
                                     C4Step::Update {
-                                        data: render_c4(s, game_id),
+                                        data: render_c4(s, game_id, locale),
                                         outcomes,
                                     }
                                 } else {
-                                    C4Step::Err("That column is full!")
+                                    C4Step::Err(pick(
+                                        locale,
+                                        "That column is full!",
+                                        "Bu sütun dolu!",
+                                        "Diese Spalte ist voll!",
+                                    ))
                                 }
                             }
                         } else {
-                            C4Step::Err("Invalid column.")
+                            C4Step::Err(pick(
+                                locale,
+                                "Invalid column.",
+                                "Geçersiz sütun.",
+                                "Ungültige Spalte.",
+                            ))
                         }
                     }
                     _ => C4Step::Expired,
@@ -1607,7 +2141,12 @@ fn register_c4(
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This Connect 4 game expired.",
+                        pick(
+                            locale,
+                            "This Connect 4 game expired.",
+                            "Bu Connect 4 oyununun süresi doldu.",
+                            "Dieses Vier-Gewinnt-Spiel ist abgelaufen.",
+                        ),
                     )
                     .await;
                 }
@@ -1650,19 +2189,39 @@ fn c4_outcomes(s: &C4Session) -> Vec<(String, GameOutcome)> {
     out
 }
 
-fn render_c4(s: &C4Session, game_id: &str) -> InteractionResponseData {
+fn render_c4(s: &C4Session, game_id: &str, locale: Locale) -> InteractionResponseData {
     let (status, color) = if s.finished {
         match s.winner {
-            Some(1) => (format!("🏆 **🔴 {} wins!**", s.p1_name), COLOR_WIN),
+            Some(1) => (
+                match locale {
+                    Locale::En => format!("🏆 **🔴 {} wins!**", s.p1_name),
+                    Locale::Tr => format!("🏆 **🔴 {} kazandı!**", s.p1_name),
+                    Locale::De => format!("🏆 **🔴 {} gewinnt!**", s.p1_name),
+                },
+                COLOR_WIN,
+            ),
             Some(2) => (
-                format!("🏆 **🟡 {} wins!**", s.p2_name),
+                match locale {
+                    Locale::En => format!("🏆 **🟡 {} wins!**", s.p2_name),
+                    Locale::Tr => format!("🏆 **🟡 {} kazandı!**", s.p2_name),
+                    Locale::De => format!("🏆 **🟡 {} gewinnt!**", s.p2_name),
+                },
                 if s.p2_id.is_none() {
                     COLOR_LOSS
                 } else {
                     COLOR_WIN
                 },
             ),
-            _ => ("🤝 **It's a draw!**".to_string(), COLOR_ACTIVE),
+            _ => (
+                pick(
+                    locale,
+                    "🤝 **It's a draw!**",
+                    "🤝 **Berabere!**",
+                    "🤝 **Unentschieden!**",
+                )
+                .to_string(),
+                COLOR_ACTIVE,
+            ),
         }
     } else {
         let turn_text = if s.turn == 1 {
@@ -1670,7 +2229,14 @@ fn render_c4(s: &C4Session, game_id: &str) -> InteractionResponseData {
         } else {
             format!("🟡 {}", s.p2_name)
         };
-        (format!("Turn: **{turn_text}**"), COLOR_NEUTRAL)
+        (
+            match locale {
+                Locale::En => format!("Turn: **{turn_text}**"),
+                Locale::Tr => format!("Sıra: **{turn_text}**"),
+                Locale::De => format!("Am Zug: **{turn_text}**"),
+            },
+            COLOR_NEUTRAL,
+        )
     };
 
     let board_text = c4_render_board(&s.board);
@@ -1684,7 +2250,7 @@ fn render_c4(s: &C4Session, game_id: &str) -> InteractionResponseData {
     let end_btn = if s.finished {
         Component::Button {
             custom_id: format!("{C4_UI_PREFIX}{game_id}:again"),
-            label: "Play Again".to_string(),
+            label: pick(locale, "Play Again", "Tekrar Oyna", "Nochmal spielen").to_string(),
             style: ButtonStyle::Success,
             disabled: false,
             url: None,
@@ -1692,7 +2258,7 @@ fn render_c4(s: &C4Session, game_id: &str) -> InteractionResponseData {
     } else {
         Component::Button {
             custom_id: format!("{C4_UI_PREFIX}{game_id}:resign"),
-            label: "Resign".to_string(),
+            label: pick(locale, "Resign", "Pes Et", "Aufgeben").to_string(),
             style: ButtonStyle::Danger,
             disabled: false,
             url: None,
@@ -1701,7 +2267,13 @@ fn render_c4(s: &C4Session, game_id: &str) -> InteractionResponseData {
 
     InteractionResponseData {
         embeds: vec![Embed {
-            title: "🔴🟡 Connect 4".to_string(),
+            title: pick(
+                locale,
+                "🔴🟡 Connect 4",
+                "🔴🟡 Connect 4",
+                "🔴🟡 Vier Gewinnt",
+            )
+            .to_string(),
             description: format!(
                 "**{}** (🔴) vs **{}** (🟡)\n{status}\n\n{board_text}",
                 s.p1_name, s.p2_name
@@ -1747,10 +2319,10 @@ fn register_tod(
             move |client, interaction| {
                 let svc = svc.clone();
                 Box::pin(async move {
-                    let (kind, prompt) = pick_tod("random");
+                    let (kind, prompt_idx) = pick_tod("random");
                     let session = TodSession {
                         current_kind: kind,
-                        current_prompt: prompt.to_string(),
+                        prompt_idx,
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::Tod(session.clone()));
@@ -1781,9 +2353,9 @@ fn register_tod(
             let updated = {
                 let mut store = svc.lock_store();
                 if let Some(GameSession::Tod(s)) = store.get_mut(game_id) {
-                    let (kind, prompt) = pick_tod(action);
+                    let (kind, prompt_idx) = pick_tod(action);
                     s.current_kind = kind;
-                    s.current_prompt = prompt.to_string();
+                    s.prompt_idx = prompt_idx;
                     s.updated_at = Instant::now();
                     Some(render_tod(s, game_id, &interaction))
                 } else {
@@ -1802,10 +2374,16 @@ fn register_tod(
                     .await;
                 }
                 None => {
+                    let locale = Locale::from_interaction(&interaction);
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This Truth or Dare session expired.",
+                        pick(
+                            locale,
+                            "This Truth or Dare session expired.",
+                            "Bu Doğruluk mu Cesaret mi oturumunun süresi doldu.",
+                            "Diese Wahrheit-oder-Pflicht-Runde ist abgelaufen.",
+                        ),
                     )
                     .await;
                 }
@@ -1814,42 +2392,73 @@ fn register_tod(
     });
 }
 
-fn pick_tod(action: &str) -> (&'static str, &'static str) {
+fn pick_tod(action: &str) -> (TodKind, usize) {
     let mut rng = rand::thread_rng();
     let kind = match action {
-        "truth" => "Truth",
-        "dare" => "Dare",
-        "pass" => "Pass",
+        "truth" => TodKind::Truth,
+        "dare" => TodKind::Dare,
+        "pass" => TodKind::Pass,
         _ => {
             if rng.gen_bool(0.5) {
-                "Truth"
+                TodKind::Truth
             } else {
-                "Dare"
+                TodKind::Dare
             }
         }
     };
-    let prompt = match kind {
-        "Truth" => TRUTHS[rng.gen_range(0..TRUTHS.len())],
-        "Dare" => DARES[rng.gen_range(0..DARES.len())],
-        _ => "Passed! Ready for the next Truth or Dare?",
+    let idx = match kind {
+        TodKind::Truth => rng.gen_range(0..TRUTHS.len()),
+        TodKind::Dare => rng.gen_range(0..DARES.len()),
+        TodKind::Pass => 0,
     };
-    (kind, prompt)
+    (kind, idx)
 }
 
 fn render_tod(s: &TodSession, game_id: &str, interaction: &Interaction) -> InteractionResponseData {
+    let locale = Locale::from_interaction(interaction);
     let (_, name, _) = helpers::invoker_info(interaction);
     let color = match s.current_kind {
-        "Truth" => COLOR_NEUTRAL,
-        "Dare" => COLOR_ACTIVE,
-        _ => COLOR_LOSS,
+        TodKind::Truth => COLOR_NEUTRAL,
+        TodKind::Dare => COLOR_ACTIVE,
+        TodKind::Pass => COLOR_LOSS,
+    };
+    let prompt = match s.current_kind {
+        TodKind::Truth => match locale {
+            Locale::En => TRUTHS[s.prompt_idx],
+            Locale::Tr => TRUTHS_TR[s.prompt_idx],
+            Locale::De => TRUTHS_DE[s.prompt_idx],
+        },
+        TodKind::Dare => match locale {
+            Locale::En => DARES[s.prompt_idx],
+            Locale::Tr => DARES_TR[s.prompt_idx],
+            Locale::De => DARES_DE[s.prompt_idx],
+        },
+        TodKind::Pass => pick(
+            locale,
+            "Passed! Ready for the next Truth or Dare?",
+            "Pas geçildi! Sıradaki Doğruluk mu Cesaret mi için hazır mısın?",
+            "Gepasst! Bereit für das nächste Wahrheit oder Pflicht?",
+        ),
+    };
+    let kind_label = s.current_kind.label(locale);
+    let title_prefix = pick(
+        locale,
+        "🎭 Truth or Dare",
+        "🎭 Doğruluk mu Cesaret mi",
+        "🎭 Wahrheit oder Pflicht",
+    );
+    let footer_text = match locale {
+        Locale::En => format!("Picked by {name}"),
+        Locale::Tr => format!("{name} tarafından seçildi"),
+        Locale::De => format!("Ausgewählt von {name}"),
     };
     InteractionResponseData {
         embeds: vec![Embed {
-            title: format!("🎭 Truth or Dare — {}", s.current_kind),
-            description: s.current_prompt.clone(),
+            title: format!("{title_prefix} — {kind_label}"),
+            description: prompt.to_string(),
             color: Some(color),
             footer: Some(EmbedFooter {
-                text: format!("Picked by {name}"),
+                text: footer_text,
                 icon_url: String::new(),
             }),
             ..Default::default()
@@ -1858,28 +2467,28 @@ fn render_tod(s: &TodSession, game_id: &str, interaction: &Interaction) -> Inter
             components: vec![
                 Component::Button {
                     custom_id: format!("{TOD_UI_PREFIX}{game_id}:truth"),
-                    label: "Truth".to_string(),
+                    label: pick(locale, "Truth", "Doğruluk", "Wahrheit").to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TOD_UI_PREFIX}{game_id}:dare"),
-                    label: "Dare".to_string(),
+                    label: pick(locale, "Dare", "Cesaret", "Pflicht").to_string(),
                     style: ButtonStyle::Danger,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TOD_UI_PREFIX}{game_id}:random"),
-                    label: "Random".to_string(),
+                    label: pick(locale, "Random", "Rastgele", "Zufall").to_string(),
                     style: ButtonStyle::Success,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{TOD_UI_PREFIX}{game_id}:pass"),
-                    label: "Pass".to_string(),
+                    label: pick(locale, "Pass", "Pas", "Passen").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
@@ -1923,7 +2532,8 @@ fn register_wyr(
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::Wyr(session.clone()));
-                    let data = render_wyr(&session, &game_id);
+                    let locale = Locale::from_interaction(&interaction);
+                    let data = render_wyr(&session, &game_id, locale);
                     send_resp(
                         client.as_ref(),
                         &interaction,
@@ -1947,6 +2557,7 @@ fn register_wyr(
             let game_id = parts.next().unwrap_or("");
             let action = parts.next().unwrap_or("");
             let (uid, _, _) = helpers::invoker_info(&interaction);
+            let locale = Locale::from_interaction(&interaction);
 
             let updated = {
                 let mut store = svc.lock_store();
@@ -1969,7 +2580,7 @@ fn register_wyr(
                         }
                         _ => {}
                     }
-                    Some(render_wyr(s, game_id))
+                    Some(render_wyr(s, game_id, locale))
                 } else {
                     None
                 }
@@ -1989,7 +2600,12 @@ fn register_wyr(
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "This Would You Rather poll expired.",
+                        pick(
+                            locale,
+                            "This Would You Rather poll expired.",
+                            "Bu Hangisini Tercih Edersin anketinin süresi doldu.",
+                            "Diese Würdest-du-eher-Umfrage ist abgelaufen.",
+                        ),
                     )
                     .await;
                 }
@@ -1998,16 +2614,32 @@ fn register_wyr(
     });
 }
 
-fn vote_word(n: usize) -> &'static str {
-    if n == 1 {
-        "vote"
-    } else {
-        "votes"
+fn vote_word(n: usize, locale: Locale) -> &'static str {
+    match locale {
+        Locale::En => {
+            if n == 1 {
+                "vote"
+            } else {
+                "votes"
+            }
+        }
+        Locale::Tr => "oy",
+        Locale::De => {
+            if n == 1 {
+                "Stimme"
+            } else {
+                "Stimmen"
+            }
+        }
     }
 }
 
-fn render_wyr(s: &WyrSession, game_id: &str) -> InteractionResponseData {
-    let (opt_a, opt_b) = WYR_QUESTIONS[s.question_idx];
+fn render_wyr(s: &WyrSession, game_id: &str, locale: Locale) -> InteractionResponseData {
+    let (opt_a, opt_b) = match locale {
+        Locale::En => WYR_QUESTIONS[s.question_idx],
+        Locale::Tr => WYR_QUESTIONS_TR[s.question_idx],
+        Locale::De => WYR_QUESTIONS_DE[s.question_idx],
+    };
     let votes_a = s.votes.values().filter(|&&v| v == 0).count();
     let votes_b = s.votes.values().filter(|&&v| v == 1).count();
     let total = votes_a + votes_b;
@@ -2020,18 +2652,30 @@ fn render_wyr(s: &WyrSession, game_id: &str) -> InteractionResponseData {
     let bar_a = helpers::progress_bar(pct_a, 10);
     let bar_b = helpers::progress_bar(pct_b, 10);
 
+    let footer_text = match locale {
+        Locale::En => format!("Total: {total} {}", vote_word(total, locale)),
+        Locale::Tr => format!("Toplam: {total} {}", vote_word(total, locale)),
+        Locale::De => format!("Gesamt: {total} {}", vote_word(total, locale)),
+    };
+
     InteractionResponseData {
         embeds: vec![Embed {
-            title: "🤔 Would You Rather...".to_string(),
+            title: pick(
+                locale,
+                "🤔 Would You Rather...",
+                "🤔 Hangisini Tercih Edersin...",
+                "🤔 Würdest du eher...",
+            )
+            .to_string(),
             description: format!(
                 "**🅰️ {opt_a}**\n`{bar_a}` **{pct_a}%** ({votes_a} {})\n\n\
                  **🅱️ {opt_b}**\n`{bar_b}` **{pct_b}%** ({votes_b} {})",
-                vote_word(votes_a),
-                vote_word(votes_b),
+                vote_word(votes_a, locale),
+                vote_word(votes_b, locale),
             ),
             color: Some(COLOR_NEUTRAL),
             footer: Some(EmbedFooter {
-                text: format!("Total: {total} {}", vote_word(total)),
+                text: footer_text,
                 icon_url: String::new(),
             }),
             ..Default::default()
@@ -2040,21 +2684,21 @@ fn render_wyr(s: &WyrSession, game_id: &str) -> InteractionResponseData {
             components: vec![
                 Component::Button {
                     custom_id: format!("{WYR_UI_PREFIX}{game_id}:a"),
-                    label: "Option A".to_string(),
+                    label: pick(locale, "Option A", "Seçenek A", "Option A").to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{WYR_UI_PREFIX}{game_id}:b"),
-                    label: "Option B".to_string(),
+                    label: pick(locale, "Option B", "Seçenek B", "Option B").to_string(),
                     style: ButtonStyle::Danger,
                     disabled: false,
                     url: None,
                 },
                 Component::Button {
                     custom_id: format!("{WYR_UI_PREFIX}{game_id}:new"),
-                    label: "New Question".to_string(),
+                    label: pick(locale, "New Question", "Yeni Soru", "Neue Frage").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
@@ -2132,14 +2776,15 @@ fn register_guess(
                         low: 1,
                         high: max,
                         attempts: 0,
-                        last_feedback: "Submit your first guess!".to_string(),
+                        last_feedback: GuessFeedback::Initial,
                         p1_hint_used: false,
                         p2_hint_used: false,
                         finished: false,
                         updated_at: Instant::now(),
                     };
                     let game_id = svc.lock_store().insert(GameSession::Guess(session.clone()));
-                    let data = render_guess(&session, &game_id);
+                    let locale = Locale::from_interaction(&interaction);
+                    let data = render_guess(&session, &game_id, locale);
                     send_resp(
                         client.as_ref(),
                         &interaction,
@@ -2165,6 +2810,7 @@ fn register_guess(
                 let game_id = parts.next().unwrap_or("");
                 let action = parts.next().unwrap_or("");
                 let (uid, _, _) = helpers::invoker_info(&interaction);
+                let locale = Locale::from_interaction(&interaction);
 
                 enum GuessBtnStep {
                     Expired,
@@ -2184,10 +2830,20 @@ fn register_guess(
                             let is_p1 = uid == s.p1_id;
                             let is_p2 = s.p2_id.as_deref() == Some(uid.as_str());
                             if !is_p1 && !is_p2 {
-                                GuessBtnStep::Err("You are not a player in this game.")
+                                GuessBtnStep::Err(pick(
+                                    locale,
+                                    "You are not a player in this game.",
+                                    "Bu oyunda oyuncu değilsin.",
+                                    "Du bist kein Spieler in diesem Spiel.",
+                                ))
                             } else if action == "again" {
                                 if !s.finished {
-                                    GuessBtnStep::Err("This game is still in progress.")
+                                    GuessBtnStep::Err(pick(
+                                        locale,
+                                        "This game is still in progress.",
+                                        "Bu oyun hâlâ devam ediyor.",
+                                        "Dieses Spiel läuft noch.",
+                                    ))
                                 } else {
                                     s.secret = rand::thread_rng().gen_range(1..=s.max);
                                     s.low = 1;
@@ -2197,15 +2853,20 @@ fn register_guess(
                                     s.p1_hint_used = false;
                                     s.p2_hint_used = false;
                                     s.finished = false;
-                                    s.last_feedback = "New round started! Submit your first guess!".to_string();
+                                    s.last_feedback = GuessFeedback::NewRound;
                                     s.updated_at = Instant::now();
                                     GuessBtnStep::Update {
-                                        data: render_guess(s, game_id),
+                                        data: render_guess(s, game_id, locale),
                                         outcomes: vec![],
                                     }
                                 }
                             } else if s.finished {
-                                GuessBtnStep::Err("This game is already finished.")
+                                GuessBtnStep::Err(pick(
+                                    locale,
+                                    "This game is already finished.",
+                                    "Bu oyun zaten bitti.",
+                                    "Dieses Spiel ist bereits beendet.",
+                                ))
                             } else if action == "open" {
                                 let expected = if s.turn == 0 {
                                     Some(s.p1_id.as_str())
@@ -2213,7 +2874,12 @@ fn register_guess(
                                     s.p2_id.as_deref()
                                 };
                                 if s.p2_id.is_some() && expected != Some(uid.as_str()) {
-                                    GuessBtnStep::Err("It's not your turn!")
+                                    GuessBtnStep::Err(pick(
+                                        locale,
+                                        "It's not your turn!",
+                                        "Sıra sende değil!",
+                                        "Du bist nicht am Zug!",
+                                    ))
                                 } else {
                                     GuessBtnStep::OpenModal {
                                         custom_id: format!("{GUESS_MODAL_PREFIX}{game_id}"),
@@ -2227,31 +2893,98 @@ fn register_guess(
                                     &mut s.p2_hint_used
                                 };
                                 if *used {
-                                    GuessBtnStep::Err("You already used your hint!")
+                                    GuessBtnStep::Err(pick(
+                                        locale,
+                                        "You already used your hint!",
+                                        "İpucunu zaten kullandın!",
+                                        "Du hast deinen Hinweis bereits verwendet!",
+                                    ))
                                 } else {
                                     *used = true;
                                     s.updated_at = Instant::now();
-                                    let parity = if s.secret % 2 == 0 { "even" } else { "odd" };
+                                    let parity = if s.secret % 2 == 0 {
+                                        pick(locale, "even", "çift", "gerade")
+                                    } else {
+                                        pick(locale, "odd", "tek", "ungerade")
+                                    };
                                     let quarter = (s.max / 4).max(1);
                                     let band = if s.secret <= quarter {
-                                        format!("first quarter (1–{quarter})")
+                                        match locale {
+                                            Locale::En => format!("first quarter (1–{quarter})"),
+                                            Locale::Tr => format!("birinci çeyrek (1–{quarter})"),
+                                            Locale::De => format!("ersten Viertel (1–{quarter})"),
+                                        }
                                     } else if s.secret <= quarter * 2 {
-                                        format!("second quarter ({}–{})", quarter + 1, quarter * 2)
+                                        match locale {
+                                            Locale::En => format!(
+                                                "second quarter ({}–{})",
+                                                quarter + 1,
+                                                quarter * 2
+                                            ),
+                                            Locale::Tr => format!(
+                                                "ikinci çeyrek ({}–{})",
+                                                quarter + 1,
+                                                quarter * 2
+                                            ),
+                                            Locale::De => format!(
+                                                "zweiten Viertel ({}–{})",
+                                                quarter + 1,
+                                                quarter * 2
+                                            ),
+                                        }
                                     } else if s.secret <= quarter * 3 {
-                                        format!("third quarter ({}–{})", quarter * 2 + 1, quarter * 3)
+                                        match locale {
+                                            Locale::En => format!(
+                                                "third quarter ({}–{})",
+                                                quarter * 2 + 1,
+                                                quarter * 3
+                                            ),
+                                            Locale::Tr => format!(
+                                                "üçüncü çeyrek ({}–{})",
+                                                quarter * 2 + 1,
+                                                quarter * 3
+                                            ),
+                                            Locale::De => format!(
+                                                "dritten Viertel ({}–{})",
+                                                quarter * 2 + 1,
+                                                quarter * 3
+                                            ),
+                                        }
                                     } else {
-                                        format!("fourth quarter ({}–{})", quarter * 3 + 1, s.max)
+                                        match locale {
+                                            Locale::En => format!(
+                                                "fourth quarter ({}–{})",
+                                                quarter * 3 + 1,
+                                                s.max
+                                            ),
+                                            Locale::Tr => format!(
+                                                "dördüncü çeyrek ({}–{})",
+                                                quarter * 3 + 1,
+                                                s.max
+                                            ),
+                                            Locale::De => format!(
+                                                "vierten Viertel ({}–{})",
+                                                quarter * 3 + 1,
+                                                s.max
+                                            ),
+                                        }
                                     };
-                                    GuessBtnStep::Hint(format!(
-                                        "💡 **Hint:** The secret number is **{parity}** and in the **{band}**."
-                                    ))
+                                    let hint_msg = match locale {
+                                        Locale::En => format!(
+                                            "💡 **Hint:** The secret number is **{parity}** and in the **{band}**."
+                                        ),
+                                        Locale::Tr => format!(
+                                            "💡 **İpucu:** Gizli sayı **{parity}** ve **{band}** aralığında."
+                                        ),
+                                        Locale::De => format!(
+                                            "💡 **Hinweis:** Die geheime Zahl ist **{parity}** und liegt im **{band}**."
+                                        ),
+                                    };
+                                    GuessBtnStep::Hint(hint_msg)
                                 }
                             } else if action == "giveup" {
                                 s.finished = true;
-                                s.last_feedback = format!(
-                                    "🏳️ Game forfeited! The secret number was **{}**.",
-                                    s.secret
-                                );
+                                s.last_feedback = GuessFeedback::Forfeited { secret: s.secret };
                                 s.updated_at = Instant::now();
                                 let mut outcomes = Vec::new();
                                 if is_p1 {
@@ -2264,11 +2997,16 @@ fn register_guess(
                                     outcomes.push((s.p1_id.clone(), GameOutcome::Win));
                                 }
                                 GuessBtnStep::Update {
-                                    data: render_guess(s, game_id),
+                                    data: render_guess(s, game_id, locale),
                                     outcomes,
                                 }
                             } else {
-                                GuessBtnStep::Err("Unknown action.")
+                                GuessBtnStep::Err(pick(
+                                    locale,
+                                    "Unknown action.",
+                                    "Bilinmeyen işlem.",
+                                    "Unbekannte Aktion.",
+                                ))
                             }
                         }
                         _ => GuessBtnStep::Expired,
@@ -2277,7 +3015,17 @@ fn register_guess(
 
                 match step {
                     GuessBtnStep::Expired => {
-                        reply_ephemeral(client.as_ref(), &interaction, "This Guess game expired.").await;
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "This Guess game expired.",
+                                "Bu sayı tahmin oyununun süresi doldu.",
+                                "Dieses Zahlenratespiel ist abgelaufen.",
+                            ),
+                        )
+                        .await;
                     }
                     GuessBtnStep::Err(msg) => {
                         reply_ephemeral(client.as_ref(), &interaction, msg).await;
@@ -2286,15 +3034,31 @@ fn register_guess(
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
                     GuessBtnStep::OpenModal { custom_id, max } => {
+                        let modal_title = match locale {
+                            Locale::En => format!("Guess a Number (1–{max})"),
+                            Locale::Tr => format!("Bir Sayı Tahmin Et (1–{max})"),
+                            Locale::De => format!("Zahl erraten (1–{max})"),
+                        };
+                        let input_label = match locale {
+                            Locale::En => format!("Your guess (1–{max})"),
+                            Locale::Tr => format!("Tahminin (1–{max})"),
+                            Locale::De => format!("Dein Tipp (1–{max})"),
+                        };
                         let data = InteractionResponseData {
                             custom_id,
-                            title: format!("Guess a Number (1–{max})"),
+                            title: modal_title,
                             components: vec![ActionRow {
                                 components: vec![Component::TextInput {
                                     custom_id: "number".to_string(),
-                                    label: format!("Your guess (1–{max})"),
+                                    label: input_label,
                                     style: TextInputStyle::Short,
-                                    placeholder: "Enter a whole number...".to_string(),
+                                    placeholder: pick(
+                                        locale,
+                                        "Enter a whole number...",
+                                        "Bir tam sayı gir...",
+                                        "Gib eine ganze Zahl ein...",
+                                    )
+                                    .to_string(),
                                     value: String::new(),
                                     required: true,
                                     min_length: Some(1),
@@ -2344,12 +3108,18 @@ fn register_guess(
                 .custom_id
                 .strip_prefix(GUESS_MODAL_PREFIX)
                 .unwrap_or("");
+            let locale = Locale::from_interaction(&interaction);
             let raw_val = modal.get_value("number").unwrap_or("").trim();
             let Ok(guess) = raw_val.parse::<i64>() else {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Please enter a valid whole number.",
+                    pick(
+                        locale,
+                        "Please enter a valid whole number.",
+                        "Lütfen geçerli bir tam sayı girin.",
+                        "Bitte gib eine gültige ganze Zahl ein.",
+                    ),
                 )
                 .await;
                 return;
@@ -2372,11 +3142,37 @@ fn register_guess(
                         let is_p1 = uid == s.p1_id;
                         let is_p2 = s.p2_id.as_deref() == Some(uid.as_str());
                         if !is_p1 && !is_p2 {
-                            ModalStep::Err("You are not a player in this game.".to_string())
+                            ModalStep::Err(
+                                pick(
+                                    locale,
+                                    "You are not a player in this game.",
+                                    "Bu oyunda oyuncu değilsin.",
+                                    "Du bist kein Spieler in diesem Spiel.",
+                                )
+                                .to_string(),
+                            )
                         } else if s.finished {
-                            ModalStep::Err("This game is already finished.".to_string())
+                            ModalStep::Err(
+                                pick(
+                                    locale,
+                                    "This game is already finished.",
+                                    "Bu oyun zaten bitti.",
+                                    "Dieses Spiel ist bereits beendet.",
+                                )
+                                .to_string(),
+                            )
                         } else if guess < 1 || guess > s.max {
-                            ModalStep::Err(format!("Please guess a number between 1 and {}.", s.max))
+                            ModalStep::Err(match locale {
+                                Locale::En => {
+                                    format!("Please guess a number between 1 and {}.", s.max)
+                                }
+                                Locale::Tr => {
+                                    format!("Lütfen 1 ile {} arasında bir sayı tahmin et.", s.max)
+                                }
+                                Locale::De => {
+                                    format!("Bitte rate eine Zahl zwischen 1 und {}.", s.max)
+                                }
+                            })
                         } else {
                             let expected = if s.turn == 0 {
                                 Some(s.p1_id.as_str())
@@ -2384,42 +3180,53 @@ fn register_guess(
                                 s.p2_id.as_deref()
                             };
                             if s.p2_id.is_some() && expected != Some(uid.as_str()) {
-                                ModalStep::Err("It's not your turn!".to_string())
+                                ModalStep::Err(
+                                    pick(
+                                        locale,
+                                        "It's not your turn!",
+                                        "Sıra sende değil!",
+                                        "Du bist nicht am Zug!",
+                                    )
+                                    .to_string(),
+                                )
                             } else {
                                 s.attempts += 1;
                                 s.updated_at = Instant::now();
                                 if guess == s.secret {
                                     s.finished = true;
-                                    s.last_feedback = format!(
-                                        "🎉 **{name}** guessed it! The secret number was **{}** in **{}** attempt(s)!",
-                                        s.secret, s.attempts
-                                    );
+                                    s.last_feedback = GuessFeedback::Won {
+                                        name: name.clone(),
+                                        secret: s.secret,
+                                        attempts: s.attempts,
+                                    };
                                     let mut outcomes = vec![(uid.clone(), GameOutcome::Win)];
                                     if let Some(ref p2) = s.p2_id {
                                         let loser = if is_p1 { p2.clone() } else { s.p1_id.clone() };
                                         outcomes.push((loser, GameOutcome::Loss));
                                     }
                                     ModalStep::Update {
-                                        data: render_guess(s, game_id),
+                                        data: render_guess(s, game_id, locale),
                                         outcomes,
                                     }
                                 } else {
                                     if guess < s.secret {
                                         s.low = s.low.max(guess + 1);
-                                        s.last_feedback = format!(
-                                            "⬆️ **{name}** guessed **{guess}** — go **Higher**!"
-                                        );
+                                        s.last_feedback = GuessFeedback::Higher {
+                                            name: name.clone(),
+                                            guess,
+                                        };
                                     } else {
                                         s.high = s.high.min(guess - 1);
-                                        s.last_feedback = format!(
-                                            "⬇️ **{name}** guessed **{guess}** — go **Lower**!"
-                                        );
+                                        s.last_feedback = GuessFeedback::Lower {
+                                            name: name.clone(),
+                                            guess,
+                                        };
                                     }
                                     if s.p2_id.is_some() {
                                         s.turn = 1 - s.turn;
                                     }
                                     ModalStep::Update {
-                                        data: render_guess(s, game_id),
+                                        data: render_guess(s, game_id, locale),
                                         outcomes: vec![],
                                     }
                                 }
@@ -2432,7 +3239,17 @@ fn register_guess(
 
             match step {
                 ModalStep::Expired => {
-                    reply_ephemeral(client.as_ref(), &interaction, "This Guess game expired.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "This Guess game expired.",
+                            "Bu sayı tahmin oyununun süresi doldu.",
+                            "Dieses Zahlenratespiel ist abgelaufen.",
+                        ),
+                    )
+                    .await;
                 }
                 ModalStep::Err(msg) => {
                     reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -2460,22 +3277,30 @@ fn register_guess(
     });
 }
 
-fn render_guess(s: &GuessSession, game_id: &str) -> InteractionResponseData {
+fn render_guess(s: &GuessSession, game_id: &str, locale: Locale) -> InteractionResponseData {
     let header = if s.p2_id.is_some() {
         format!("**{}** vs **{}**", s.p1_name, s.p2_name)
     } else {
-        format!("Solo game for **{}**", s.p1_name)
+        match locale {
+            Locale::En => format!("Solo game for **{}**", s.p1_name),
+            Locale::Tr => format!("**{}** için tek kişilik oyun", s.p1_name),
+            Locale::De => format!("Solospiel für **{}**", s.p1_name),
+        }
     };
     let turn_line = if s.finished {
         String::new()
     } else if s.p2_id.is_some() {
         let tn = if s.turn == 0 { &s.p1_name } else { &s.p2_name };
-        format!("\nTurn: **{tn}**")
+        match locale {
+            Locale::En => format!("\nTurn: **{tn}**"),
+            Locale::Tr => format!("\nSıra: **{tn}**"),
+            Locale::De => format!("\nAm Zug: **{tn}**"),
+        }
     } else {
         String::new()
     };
     let color = if s.finished {
-        if s.last_feedback.contains("forfeited") {
+        if matches!(s.last_feedback, GuessFeedback::Forfeited { .. }) {
             COLOR_LOSS
         } else {
             COLOR_WIN
@@ -2484,10 +3309,57 @@ fn render_guess(s: &GuessSession, game_id: &str) -> InteractionResponseData {
         COLOR_NEUTRAL
     };
 
+    let feedback_text = match &s.last_feedback {
+        GuessFeedback::Initial => pick(
+            locale,
+            "Submit your first guess!",
+            "İlk tahminini gönder!",
+            "Gib deinen ersten Tipp ab!",
+        )
+        .to_string(),
+        GuessFeedback::NewRound => pick(
+            locale,
+            "New round started! Submit your first guess!",
+            "Yeni tur başladı! İlk tahminini gönder!",
+            "Neue Runde gestartet! Gib deinen ersten Tipp ab!",
+        )
+        .to_string(),
+        GuessFeedback::Forfeited { secret } => match locale {
+            Locale::En => format!("🏳️ Game forfeited! The secret number was **{secret}**."),
+            Locale::Tr => format!("🏳️ Oyun bırakıldı! Gizli sayı **{secret}** idi."),
+            Locale::De => format!("🏳️ Spiel aufgegeben! Die geheime Zahl war **{secret}**."),
+        },
+        GuessFeedback::Won {
+            name,
+            secret,
+            attempts,
+        } => match locale {
+            Locale::En => format!(
+                "🎉 **{name}** guessed it! The secret number was **{secret}** in **{attempts}** attempt(s)!"
+            ),
+            Locale::Tr => format!(
+                "🎉 **{name}** bildi! Gizli sayı **{secret}** idi (**{attempts}** denemede)!"
+            ),
+            Locale::De => format!(
+                "🎉 **{name}** hat es erraten! Die geheime Zahl war **{secret}** in **{attempts}** Versuch(en)!"
+            ),
+        },
+        GuessFeedback::Higher { name, guess } => match locale {
+            Locale::En => format!("⬆️ **{name}** guessed **{guess}** — go **Higher**!"),
+            Locale::Tr => format!("⬆️ **{name}** **{guess}** tahmin etti — **Daha Yüksek**!"),
+            Locale::De => format!("⬆️ **{name}** tippte **{guess}** — **Höher**!"),
+        },
+        GuessFeedback::Lower { name, guess } => match locale {
+            Locale::En => format!("⬇️ **{name}** guessed **{guess}** — go **Lower**!"),
+            Locale::Tr => format!("⬇️ **{name}** **{guess}** tahmin etti — **Daha Düşük**!"),
+            Locale::De => format!("⬇️ **{name}** tippte **{guess}** — **Niedriger**!"),
+        },
+    };
+
     let controls = if s.finished {
         vec![Component::Button {
             custom_id: format!("{GUESS_UI_PREFIX}{game_id}:again"),
-            label: "Play Again".to_string(),
+            label: pick(locale, "Play Again", "Tekrar Oyna", "Nochmal spielen").to_string(),
             style: ButtonStyle::Success,
             disabled: false,
             url: None,
@@ -2496,21 +3368,21 @@ fn render_guess(s: &GuessSession, game_id: &str) -> InteractionResponseData {
         vec![
             Component::Button {
                 custom_id: format!("{GUESS_UI_PREFIX}{game_id}:open"),
-                label: "Make a Guess".to_string(),
+                label: pick(locale, "Make a Guess", "Tahmin Yap", "Raten").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,
             },
             Component::Button {
                 custom_id: format!("{GUESS_UI_PREFIX}{game_id}:hint"),
-                label: "Hint".to_string(),
+                label: pick(locale, "Hint", "İpucu", "Hinweis").to_string(),
                 style: ButtonStyle::Secondary,
                 disabled: false,
                 url: None,
             },
             Component::Button {
                 custom_id: format!("{GUESS_UI_PREFIX}{game_id}:giveup"),
-                label: "Give Up".to_string(),
+                label: pick(locale, "Give Up", "Pes Et", "Aufgeben").to_string(),
                 style: ButtonStyle::Danger,
                 disabled: false,
                 url: None,
@@ -2518,13 +3390,21 @@ fn render_guess(s: &GuessSession, game_id: &str) -> InteractionResponseData {
         ]
     };
 
+    let title = match locale {
+        Locale::En => format!("🔢 Guess the Number (1–{})", s.max),
+        Locale::Tr => format!("🔢 Sayıyı Tahmin Et (1–{})", s.max),
+        Locale::De => format!("🔢 Zahl erraten (1–{})", s.max),
+    };
+    let stats_line = match locale {
+        Locale::En => format!("Range: **{}–{}** | Attempts: **{}**", s.low, s.high, s.attempts),
+        Locale::Tr => format!("Aralık: **{}–{}** | Deneme: **{}**", s.low, s.high, s.attempts),
+        Locale::De => format!("Bereich: **{}–{}** | Versuche: **{}**", s.low, s.high, s.attempts),
+    };
+
     InteractionResponseData {
         embeds: vec![Embed {
-            title: format!("🔢 Guess the Number (1–{})", s.max),
-            description: format!(
-                "{header}{turn_line}\nRange: **{}–{}** | Attempts: **{}**\n\n{}",
-                s.low, s.high, s.attempts, s.last_feedback
-            ),
+            title,
+            description: format!("{header}{turn_line}\n{stats_line}\n\n{feedback_text}"),
             color: Some(color),
             ..Default::default()
         }],

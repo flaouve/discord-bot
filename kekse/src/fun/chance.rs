@@ -329,13 +329,24 @@ fn roulette_emoji(n: u8) -> &'static str {
     }
 }
 
-fn roulette_color_name(n: u8) -> &'static str {
+fn roulette_color_name(n: u8, locale: Locale) -> &'static str {
     if n == 0 {
-        "Green"
+        pick(locale, "Green", "Yeşil", "Grün")
     } else if is_red_number(n) {
-        "Red"
+        pick(locale, "Red", "Kırmızı", "Rot")
     } else {
-        "Black"
+        pick(locale, "Black", "Siyah", "Schwarz")
+    }
+}
+
+fn roulette_bet_label(bet: &str, locale: Locale) -> &'static str {
+    match bet {
+        "red" => pick(locale, "Red", "Kırmızı", "Rot"),
+        "black" => pick(locale, "Black", "Siyah", "Schwarz"),
+        "odd" => pick(locale, "Odd", "Tek", "Ungerade"),
+        "even" => pick(locale, "Even", "Çift", "Gerade"),
+        "green" => pick(locale, "Green", "Yeşil", "Grün"),
+        _ => pick(locale, "Unknown", "Bilinmiyor", "Unbekannt"),
     }
 }
 
@@ -1132,11 +1143,17 @@ async fn handle_roulette(
     wager: i64,
     resp_kind: InteractionResponseType,
 ) {
+    let locale = Locale::from_interaction(interaction);
     if !matches!(bet, "red" | "black" | "odd" | "even" | "green") {
         reply_ephemeral(
             client,
             interaction,
-            "Invalid bet. Choose `red`, `black`, `odd`, `even`, or `green`.",
+            pick(
+                locale,
+                "Invalid bet. Choose `red`, `black`, `odd`, `even`, or `green`.",
+                "Geçersiz bahis. `red`, `black`, `odd`, `even` veya `green` seçin.",
+                "Ungültiger Einsatz. Wähle `red`, `black`, `odd`, `even` oder `green`.",
+            ),
         )
         .await;
         return;
@@ -1147,21 +1164,37 @@ async fn handle_roulette(
         Ok(s) => s,
         Err(err) => {
             error!(error = %err, user_id = %user_id, "failed to load roulette stats");
-            reply_ephemeral(client, interaction, "Failed to load your roulette balance.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to load your roulette balance.",
+                    "Rulet bakiyen yüklenemedi.",
+                    "Dein Roulette-Kontostand konnte nicht geladen werden.",
+                ),
+            )
+            .await;
             return;
         }
     };
 
     if current.points > 0 && wager > current.points {
-        reply_ephemeral(
-            client,
-            interaction,
-            &format!(
+        let msg = match locale {
+            Locale::En => format!(
                 "You only have **{}** points! Lower your wager (10–{}).",
                 current.points, current.points
             ),
-        )
-        .await;
+            Locale::Tr => format!(
+                "Yalnızca **{}** puanın var! Bahsini düşür (10–{}).",
+                current.points, current.points
+            ),
+            Locale::De => format!(
+                "Du hast nur **{}** Punkte! Verringere deinen Einsatz (10–{}).",
+                current.points, current.points
+            ),
+        };
+        reply_ephemeral(client, interaction, &msg).await;
         return;
     }
 
@@ -1187,59 +1220,118 @@ async fn handle_roulette(
             reply_ephemeral(
                 client,
                 interaction,
-                "Insufficient balance for that wager. Please try a smaller bet.",
+                pick(
+                    locale,
+                    "Insufficient balance for that wager. Please try a smaller bet.",
+                    "Bu bahis için bakiye yetersiz. Daha düşük bir bahis dene.",
+                    "Nicht genügend Guthaben für diesen Einsatz. Bitte wähle einen kleineren Betrag.",
+                ),
             )
             .await;
             return;
         }
         Err(err) => {
             error!(error = %err, user_id = %user_id, "failed to update roulette result");
-            reply_ephemeral(client, interaction, "Failed to save your roulette spin.").await;
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to save your roulette spin.",
+                    "Rulet çevirmen kaydedilemedi.",
+                    "Dein Roulette-Dreh konnte nicht gespeichert werden.",
+                ),
+            )
+            .await;
             return;
         }
     };
 
     let outcome_line = if won {
-        format!("🎉 **You won +{delta} points!**")
+        match locale {
+            Locale::En => format!("🎉 **You won +{delta} points!**"),
+            Locale::Tr => format!("🎉 **+{delta} puan kazandın!**"),
+            Locale::De => format!("🎉 **Du hast +{delta} Punkte gewonnen!**"),
+        }
     } else {
-        format!("💸 **You lost {wager} points.**")
+        match locale {
+            Locale::En => format!("💸 **You lost {wager} points.**"),
+            Locale::Tr => format!("💸 **{wager} puan kaybettin.**"),
+            Locale::De => format!("💸 **Du hast {wager} Punkte verloren.**"),
+        }
     };
     let stimulus_note = if update.stimulus_granted {
-        "\n🎁 *Bankrupt rescue! You received **+50** stimulus points to keep playing.*"
+        pick(
+            locale,
+            "\n🎁 *Bankrupt rescue! You received **+50** stimulus points to keep playing.*",
+            "\n🎁 *İflas kurtarması! Oynamaya devam etmen için **+50** destek puanı verildi.*",
+            "\n🎁 *Insolvenz-Rettung! Du hast **+50** Bonuspunkte zum Weiterspielen erhalten.*",
+        )
     } else {
         ""
     };
     let color = if won { COLOR_WIN } else { COLOR_LOSS };
     let emoji = roulette_emoji(rolled);
-    let color_name = roulette_color_name(rolled);
-    let bet_display = format!("{}{}", bet[..1].to_ascii_uppercase(), &bet[1..]);
+    let color_name = roulette_color_name(rolled, locale);
+    let bet_display = roulette_bet_label(bet, locale);
+
+    let description = match locale {
+        Locale::En => format!(
+            "**{name}** bet **{wager}** on **{bet_display}**.\n\
+             Wheel landed on: {emoji} **{rolled} ({color_name})**\n\n\
+             {outcome_line}{stimulus_note}"
+        ),
+        Locale::Tr => format!(
+            "**{name}** **{bet_display}** üzerine **{wager}** bahis yaptı.\n\
+             Çark durdu: {emoji} **{rolled} ({color_name})**\n\n\
+             {outcome_line}{stimulus_note}"
+        ),
+        Locale::De => format!(
+            "**{name}** setzte **{wager}** auf **{bet_display}**.\n\
+             Rad blieb stehen auf: {emoji} **{rolled} ({color_name})**\n\n\
+             {outcome_line}{stimulus_note}"
+        ),
+    };
+    let record_val = match locale {
+        Locale::En => format!("{}W / {}L", update.stats.wins, update.stats.losses),
+        Locale::Tr => format!("{}G / {}M", update.stats.wins, update.stats.losses),
+        Locale::De => format!("{}S / {}N", update.stats.wins, update.stats.losses),
+    };
+    let streak_val = match locale {
+        Locale::En => format!(
+            "{} (best {})",
+            update.stats.streak, update.stats.best_streak
+        ),
+        Locale::Tr => format!(
+            "{} (en iyi {})",
+            update.stats.streak, update.stats.best_streak
+        ),
+        Locale::De => format!(
+            "{} (Rekord {})",
+            update.stats.streak, update.stats.best_streak
+        ),
+    };
+    let pts_suffix = pick(locale, "pts", "puan", "Pkt.");
 
     let data = InteractionResponseData {
         embeds: vec![Embed {
-            title: "🎰 Roulette".to_string(),
-            description: format!(
-                "**{name}** bet **{wager}** on **{bet_display}**.\n\
-                 Wheel landed on: {emoji} **{rolled} ({color_name})**\n\n\
-                 {outcome_line}{stimulus_note}"
-            ),
+            title: pick(locale, "🎰 Roulette", "🎰 Rulet", "🎰 Roulette").to_string(),
+            description,
             color: Some(color),
             fields: vec![
                 EmbedField {
-                    name: "Balance".to_string(),
-                    value: format!("**{}** pts", update.stats.points),
+                    name: pick(locale, "Balance", "Bakiye", "Kontostand").to_string(),
+                    value: format!("**{}** {pts_suffix}", update.stats.points),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Record".to_string(),
-                    value: format!("{}W / {}L", update.stats.wins, update.stats.losses),
+                    name: pick(locale, "Record", "Kayıt", "Bilanz").to_string(),
+                    value: record_val,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Streak".to_string(),
-                    value: format!(
-                        "{} (best {})",
-                        update.stats.streak, update.stats.best_streak
-                    ),
+                    name: pick(locale, "Streak", "Seri", "Serie").to_string(),
+                    value: streak_val,
                     inline: true,
                 },
             ],
@@ -1248,7 +1340,7 @@ async fn handle_roulette(
         components: vec![ActionRow {
             components: vec![Component::Button {
                 custom_id: format!("{ROULETTE_UI_PREFIX}{bet}:{wager}"),
-                label: "Spin Again".to_string(),
+                label: pick(locale, "Spin Again", "Tekrar Çevir", "Nochmal drehen").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,

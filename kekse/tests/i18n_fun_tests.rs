@@ -12,8 +12,13 @@ use kekse_bot::bot::types::{
     Component, Interaction, InteractionData, InteractionType, Member, MessageComponentData,
     ModalInputValue, ModalSubmitData, Permissions, ResolvedUser, User, EPHEMERAL_FLAG,
 };
+use kekse_bot::fun::chance::{register_chance, ChanceService, ROULETTE_UI_PREFIX};
 use kekse_bot::fun::confess::{
     register_confess, ConfessService, CONFESS_MODAL_PREFIX, CONFESS_MOD_PREFIX, CONFESS_PUB_PREFIX,
+};
+use kekse_bot::fun::games::{
+    register_games, GamesService, C4_UI_PREFIX, GUESS_MODAL_PREFIX, GUESS_UI_PREFIX,
+    RPS_UI_PREFIX, TOD_UI_PREFIX, TTT_UI_PREFIX, WYR_UI_PREFIX,
 };
 use kekse_bot::fun::gif::GifProvider;
 use kekse_bot::fun::interactive::{
@@ -977,4 +982,517 @@ async fn media_embeds_jail_button_and_quote_context_localized() {
         )
         .await;
     assert_eq!(last_response_data(&client).embeds[0].title, "Zitat");
+}
+
+fn setup_chance_games() -> (Arc<Router>, Arc<FunRepo>, Arc<FakeClient>) {
+    let db = open_memory_db();
+    let repo = Arc::new(FunRepo::new(db));
+    let router = Arc::new(Router::new());
+    let chance = Arc::new(ChanceService::new(repo.clone(), 0x5865F2));
+    register_chance(&router, chance);
+    let games = Arc::new(GamesService::new(repo.clone(), 0x5865F2));
+    register_games(&router, games);
+    let client = Arc::new(FakeClient::new(BOT_ID));
+    (router, repo, client)
+}
+
+fn btn_custom_id_prefix(data: &kekse_bot::bot::types::InteractionResponseData) -> String {
+    match &data.components[0].components[0] {
+        Component::Button { custom_id, .. } => {
+            let mut parts = custom_id.split(':');
+            format!("{}:{}", parts.next().unwrap(), parts.next().unwrap())
+        }
+        _ => panic!("expected button"),
+    }
+}
+
+#[tokio::test]
+async fn roulette_localized_en_tr_de() {
+    let (router, _repo, client) = setup_chance_games();
+
+    let roul_opts = |bet: &str, wager: i64| {
+        vec![
+            CommandOption {
+                name: "bet".to_string(),
+                value: CommandOptionValue::String(bet.to_string()),
+            },
+            CommandOption {
+                name: "wager".to_string(),
+                value: CommandOptionValue::Integer(wager),
+            },
+        ]
+    };
+
+    // EN (fallback)
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+        )
+        .await;
+    let en = last_response_data(&client);
+    assert_eq!(en.embeds[0].title, "🎰 Roulette");
+    assert!(en.embeds[0].fields.iter().any(|f| f.name == "Balance"));
+    assert!(en.embeds[0].fields.iter().any(|f| f.name == "Record"));
+    assert!(en.embeds[0].fields.iter().any(|f| f.name == "Streak"));
+    assert_eq!(button_labels(&en), vec!["Spin Again"]);
+
+    // TR
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+        )
+        .await;
+    let tr = last_response_data(&client);
+    assert_eq!(tr.embeds[0].title, "🎰 Rulet");
+    assert!(tr.embeds[0].fields.iter().any(|f| f.name == "Bakiye"));
+    assert!(tr.embeds[0].fields.iter().any(|f| f.name == "Kayıt"));
+    assert!(tr.embeds[0].fields.iter().any(|f| f.name == "Seri"));
+    assert_eq!(button_labels(&tr), vec!["Tekrar Çevir"]);
+
+    // DE-AT
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+        )
+        .await;
+    let de = last_response_data(&client);
+    assert_eq!(de.embeds[0].title, "🎰 Roulette");
+    assert!(de.embeds[0].fields.iter().any(|f| f.name == "Kontostand"));
+    assert!(de.embeds[0].fields.iter().any(|f| f.name == "Bilanz"));
+    assert!(de.embeds[0].fields.iter().any(|f| f.name == "Serie"));
+    assert_eq!(button_labels(&de), vec!["Nochmal drehen"]);
+
+    // Invalid bet errors
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("purple", 10), HashMap::new()),
+        )
+        .await;
+    let tr_bad = last_response_data(&client);
+    assert_eq!(tr_bad.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(tr_bad.content.contains("Geçersiz bahis"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-CH", ALICE_ID, "roulette", roul_opts("purple", 10), HashMap::new()),
+        )
+        .await;
+    let de_bad = last_response_data(&client);
+    assert_eq!(de_bad.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(de_bad.content.contains("Ungültiger Einsatz"));
+
+    // Wager > balance errors
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("black", 500), HashMap::new()),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("puanın var"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-DE", ALICE_ID, "roulette", roul_opts("black", 500), HashMap::new()),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("Punkte"));
+
+    // Cross-locale button spin
+    let cid = format!("{ROULETTE_UI_PREFIX}red:10");
+    router
+        .handle_interaction(client.clone(), guild_btn("tr", ALICE_ID, 0, &cid))
+        .await;
+    assert_eq!(button_labels(&last_response_data(&client)), vec!["Tekrar Çevir"]);
+}
+
+#[tokio::test]
+async fn rps_localized_en_tr_de() {
+    let (router, _repo, client) = setup_chance_games();
+
+    // EN (fallback)
+    router
+        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "rps", vec![], HashMap::new()))
+        .await;
+    let en = last_response_data(&client);
+    assert_eq!(en.embeds[0].title, "✊✋✌️ Rock-Paper-Scissors");
+    assert_eq!(button_labels(&en), vec!["Rock", "Paper", "Scissors"]);
+
+    // TR
+    router
+        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "rps", vec![], HashMap::new()))
+        .await;
+    let tr = last_response_data(&client);
+    assert_eq!(tr.embeds[0].title, "✊✋✌️ Taş-Kağıt-Makas");
+    assert_eq!(button_labels(&tr), vec!["Taş", "Kağıt", "Makas"]);
+
+    // DE-AT
+    router
+        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "rps", vec![], HashMap::new()))
+        .await;
+    let de = last_response_data(&client);
+    assert_eq!(de.embeds[0].title, "✊✋✌️ Schere-Stein-Papier");
+    assert_eq!(button_labels(&de), vec!["Stein", "Papier", "Schere"]);
+
+    // Cross-locale click: Bob clicks Alice's DE game in TR -> expired/not participant in TR
+    let de_prefix = btn_custom_id_prefix(&de);
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", BOB_ID, 0, &format!("{de_prefix}:rock")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("oyuncu değilsin"));
+
+    // Alice plays vs bot in TR -> reveal in TR
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{de_prefix}:rock")),
+        )
+        .await;
+    let reveal_tr = last_response_data(&client);
+    assert!(reveal_tr.embeds[0].title.contains("Sonuç"));
+    assert_eq!(button_labels(&reveal_tr), vec!["Tekrar Oyna"]);
+
+    // Self-challenge error in DE-CH
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd(
+                "de-CH",
+                ALICE_ID,
+                "rps",
+                vec![CommandOption {
+                    name: "opponent".to_string(),
+                    value: CommandOptionValue::User(ALICE_ID.to_string()),
+                }],
+                HashMap::new(),
+            ),
+        )
+        .await;
+    assert!(last_response_data(&client)
+        .content
+        .contains("nicht selbst herausfordern"));
+
+    // Expired error in TR & DE
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{RPS_UI_PREFIX}missing:rock")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("süresi doldu"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-DE", ALICE_ID, 0, &format!("{RPS_UI_PREFIX}missing:rock")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("abgelaufen"));
+}
+
+#[tokio::test]
+async fn tictactoe_and_connect4_localized_en_tr_de() {
+    let (router, _repo, client) = setup_chance_games();
+
+    // TTT EN / TR / DE
+    router
+        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .await;
+    let en_ttt = last_response_data(&client);
+    assert_eq!(en_ttt.embeds[0].title, "⭕ Tic-Tac-Toe");
+    assert!(button_labels(&en_ttt).contains(&"Resign".to_string()));
+
+    router
+        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .await;
+    let tr_ttt = last_response_data(&client);
+    assert_eq!(tr_ttt.embeds[0].title, "⭕ XOX");
+    assert!(tr_ttt.embeds[0].description.contains("Sıra:"));
+    assert!(button_labels(&tr_ttt).contains(&"Pes Et".to_string()));
+
+    router
+        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .await;
+    let de_ttt = last_response_data(&client);
+    assert_eq!(de_ttt.embeds[0].title, "⭕ Tic-Tac-Toe");
+    assert!(de_ttt.embeds[0].description.contains("Am Zug:"));
+    assert!(button_labels(&de_ttt).contains(&"Aufgeben".to_string()));
+
+    // Resign in TR -> Play Again button in TR
+    let ttt_prefix = btn_custom_id_prefix(&de_ttt);
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{ttt_prefix}:resign")),
+        )
+        .await;
+    let ttt_end = last_response_data(&client);
+    assert!(button_labels(&ttt_end).contains(&"Tekrar Oyna".to_string()));
+
+    // Expired TTT in DE
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-CH", ALICE_ID, 0, &format!("{TTT_UI_PREFIX}missing:0")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("abgelaufen"));
+
+    // Connect 4 EN / TR / DE
+    router
+        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .await;
+    let en_c4 = last_response_data(&client);
+    assert_eq!(en_c4.embeds[0].title, "🔴🟡 Connect 4");
+    assert!(button_labels(&en_c4).contains(&"Resign".to_string()));
+
+    router
+        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .await;
+    let tr_c4 = last_response_data(&client);
+    assert_eq!(tr_c4.embeds[0].title, "🔴🟡 Connect 4");
+    assert!(tr_c4.embeds[0].description.contains("Sıra:"));
+    assert!(button_labels(&tr_c4).contains(&"Pes Et".to_string()));
+
+    router
+        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .await;
+    let de_c4 = last_response_data(&client);
+    assert_eq!(de_c4.embeds[0].title, "🔴🟡 Vier Gewinnt");
+    assert!(de_c4.embeds[0].description.contains("Am Zug:"));
+    assert!(button_labels(&de_c4).contains(&"Aufgeben".to_string()));
+
+    // Expired C4 in TR
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{C4_UI_PREFIX}missing:0")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("süresi doldu"));
+}
+
+#[tokio::test]
+async fn truthordare_and_wouldyourather_localized_en_tr_de() {
+    let (router, _repo, client) = setup_chance_games();
+
+    // Truth or Dare EN / TR / DE
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "truthordare", vec![], HashMap::new()),
+        )
+        .await;
+    let en_tod = last_response_data(&client);
+    assert!(en_tod.embeds[0].title.starts_with("🎭 Truth or Dare — "));
+    assert_eq!(
+        button_labels(&en_tod),
+        vec!["Truth", "Dare", "Random", "Pass"]
+    );
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "truthordare", vec![], HashMap::new()),
+        )
+        .await;
+    let tr_tod = last_response_data(&client);
+    assert!(tr_tod.embeds[0].title.starts_with("🎭 Doğruluk mu Cesaret mi — "));
+    assert_eq!(
+        button_labels(&tr_tod),
+        vec!["Doğruluk", "Cesaret", "Rastgele", "Pas"]
+    );
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "truthordare", vec![], HashMap::new()),
+        )
+        .await;
+    let de_tod = last_response_data(&client);
+    assert!(de_tod.embeds[0]
+        .title
+        .starts_with("🎭 Wahrheit oder Pflicht — "));
+    assert_eq!(
+        button_labels(&de_tod),
+        vec!["Wahrheit", "Pflicht", "Zufall", "Passen"]
+    );
+
+    // Expired TOD in TR
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{TOD_UI_PREFIX}missing:truth")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("süresi doldu"));
+
+    // Would You Rather EN / TR / DE
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "wouldyourather", vec![], HashMap::new()),
+        )
+        .await;
+    let en_wyr = last_response_data(&client);
+    assert_eq!(en_wyr.embeds[0].title, "🤔 Would You Rather...");
+    assert_eq!(
+        button_labels(&en_wyr),
+        vec!["Option A", "Option B", "New Question"]
+    );
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "wouldyourather", vec![], HashMap::new()),
+        )
+        .await;
+    let tr_wyr = last_response_data(&client);
+    assert_eq!(tr_wyr.embeds[0].title, "🤔 Hangisini Tercih Edersin...");
+    assert_eq!(
+        button_labels(&tr_wyr),
+        vec!["Seçenek A", "Seçenek B", "Yeni Soru"]
+    );
+
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-CH", ALICE_ID, "wouldyourather", vec![], HashMap::new()),
+        )
+        .await;
+    let de_wyr = last_response_data(&client);
+    assert_eq!(de_wyr.embeds[0].title, "🤔 Würdest du eher...");
+    assert_eq!(
+        button_labels(&de_wyr),
+        vec!["Option A", "Option B", "Neue Frage"]
+    );
+
+    // Expired WYR in DE
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-DE", ALICE_ID, 0, &format!("{WYR_UI_PREFIX}missing:a")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("abgelaufen"));
+}
+
+#[tokio::test]
+async fn guess_localized_en_tr_de() {
+    let (router, _repo, client) = setup_chance_games();
+
+    // EN (fallback)
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "guess", vec![], HashMap::new()),
+        )
+        .await;
+    let en_g = last_response_data(&client);
+    assert_eq!(en_g.embeds[0].title, "🔢 Guess the Number (1–100)");
+    assert_eq!(
+        button_labels(&en_g),
+        vec!["Make a Guess", "Hint", "Give Up"]
+    );
+
+    // TR
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "guess", vec![], HashMap::new()),
+        )
+        .await;
+    let tr_g = last_response_data(&client);
+    assert_eq!(tr_g.embeds[0].title, "🔢 Sayıyı Tahmin Et (1–100)");
+    assert_eq!(button_labels(&tr_g), vec!["Tahmin Yap", "İpucu", "Pes Et"]);
+
+    // DE-AT
+    router
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "guess", vec![], HashMap::new()),
+        )
+        .await;
+    let de_g = last_response_data(&client);
+    assert_eq!(de_g.embeds[0].title, "🔢 Zahl erraten (1–100)");
+    assert_eq!(button_labels(&de_g), vec!["Raten", "Hinweis", "Aufgeben"]);
+
+    // Open modal in TR & DE-AT and check title <= 45 chars
+    let g_prefix = btn_custom_id_prefix(&de_g);
+    let game_id = g_prefix.split(':').nth(1).unwrap().to_string();
+
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{g_prefix}:open")),
+        )
+        .await;
+    let tr_modal = last_response_data(&client);
+    assert_eq!(tr_modal.title, "Bir Sayı Tahmin Et (1–100)");
+    assert!(tr_modal.title.chars().count() <= 45);
+
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-AT", ALICE_ID, 0, &format!("{g_prefix}:open")),
+        )
+        .await;
+    let de_modal = last_response_data(&client);
+    assert_eq!(de_modal.title, "Zahl erraten (1–100)");
+    assert!(de_modal.title.chars().count() <= 45);
+
+    // Invalid number in modal submit TR & DE
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_modal(
+                "tr",
+                ALICE_ID,
+                &format!("{GUESS_MODAL_PREFIX}{game_id}"),
+                "number",
+                "abc",
+            ),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("tam sayı"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_modal(
+                "de-CH",
+                ALICE_ID,
+                &format!("{GUESS_MODAL_PREFIX}{game_id}"),
+                "number",
+                "abc",
+            ),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("ganze Zahl"));
+
+    // Hint in TR
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", ALICE_ID, 0, &format!("{g_prefix}:hint")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("İpucu"));
+
+    // Expired guess in DE
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-DE", ALICE_ID, 0, &format!("{GUESS_UI_PREFIX}missing:open")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("abgelaufen"));
 }
