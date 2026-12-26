@@ -780,7 +780,29 @@ fn localize_moderation_text(locale: Locale, text: &str) -> String {
         "warnings repository is not configured" => {
             return "Uyarı deposu yapılandırılmamış.".to_string();
         }
+        "rule_number is required and must be >= 1" => {
+            return "rule_number gereklidir ve en az 1 olmalıdır.".to_string();
+        }
+        "rules repository is not configured" => {
+            return "Kurallar deposu yapılandırılmamış.".to_string();
+        }
         _ => {}
+    }
+
+    if let Some(rest) = text.strip_prefix("rule #") {
+        if let Some(num) = rest.strip_suffix(
+            " does not exist; use /rules view to see available rules or /rules-manage to create one",
+        ) {
+            return format!(
+                "#{num} numaralı kural bulunamadı; mevcut kuralları görmek için /rules view veya oluşturmak için /rules-manage kullanın."
+            );
+        }
+    }
+    if let Some(rest) = text.strip_prefix("failed to verify rule #") {
+        if let Some((num, err)) = rest.split_once(": ") {
+            return format!("#{num} numaralı kural doğrulanamadı: {err}");
+        }
+        return format!("Kural doğrulanamadı: {rest}");
     }
 
     if let Some(max) = text.strip_prefix("number must be between 1 and ") {
@@ -883,7 +905,29 @@ fn localize_moderation_text_de(text: &str) -> String {
         "warnings repository is not configured" => {
             return "Der Verwarnungsspeicher ist nicht konfiguriert.".to_string();
         }
+        "rule_number is required and must be >= 1" => {
+            return "rule_number ist erforderlich und muss mindestens 1 sein.".to_string();
+        }
+        "rules repository is not configured" => {
+            return "Der Regelspeicher ist nicht konfiguriert.".to_string();
+        }
         _ => {}
+    }
+
+    if let Some(rest) = text.strip_prefix("rule #") {
+        if let Some(num) = rest.strip_suffix(
+            " does not exist; use /rules view to see available rules or /rules-manage to create one",
+        ) {
+            return format!(
+                "Regel #{num} existiert nicht; nutze /rules view für vorhandene Regeln oder /rules-manage zum Erstellen."
+            );
+        }
+    }
+    if let Some(rest) = text.strip_prefix("failed to verify rule #") {
+        if let Some((num, err)) = rest.split_once(": ") {
+            return format!("Regel #{num} konnte nicht geprüft werden: {err}");
+        }
+        return format!("Regel konnte nicht geprüft werden: {rest}");
     }
 
     if let Some(max) = text.strip_prefix("number must be between 1 and ") {

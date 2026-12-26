@@ -1125,3 +1125,33 @@ async fn router_help_rules_and_coin_respond_in_german() {
         );
     }
 }
+
+#[tokio::test]
+async fn all_description_localizations_fit_discord_100_char_limit() {
+    let app = kekse_bot::build_app(open_memory_db(), "Kekse");
+    for cmd in app.router.commands() {
+        for (loc, desc) in &cmd.description_localizations {
+            assert!(
+                desc.chars().count() <= 100,
+                "command /{} locale {loc} description exceeds 100 chars: {}",
+                cmd.name,
+                desc.chars().count()
+            );
+        }
+        fn check_opts(cmd_name: &str, opts: &[kekse_bot::bot::CommandOptionDef]) {
+            for opt in opts {
+                for (loc, desc) in &opt.description_localizations {
+                    assert!(
+                        desc.chars().count() <= 100,
+                        "command /{} option {} locale {loc} description exceeds 100 chars: {}",
+                        cmd_name,
+                        opt.name,
+                        desc.chars().count()
+                    );
+                }
+                check_opts(cmd_name, &opt.options);
+            }
+        }
+        check_opts(&cmd.name, &cmd.options);
+    }
+}
