@@ -1261,12 +1261,13 @@ impl SetupService {
                 )
                 .to_string(),
                 value: format!(
-                    "{}: `{}` | {}: **{}/{}** ON\n{}: {}",
+                    "{}: `{}` | {}: **{}/{}** {}\n{}: {}",
                     pick(locale, "Routing", "Yönlendirme", "Weiterleitung"),
                     lcfg.routing_mode,
                     pick(locale, "Categories", "Kategoriler", "Kategorien"),
                     enabled_cats,
                     cats.len(),
+                    pick(locale, "ON", "AÇIK", "AN"),
                     pick(locale, "Primary Channel", "Birincil Kanal", "Primärkanal"),
                     log_ch
                 ),
@@ -1345,8 +1346,9 @@ impl SetupService {
                 )
                 .to_string(),
                 value: format!(
-                    "{}: **{enabled_modules}/6** ON | {}: **{bypass_count}**\n{}: {lockdown_str}",
+                    "{}: **{enabled_modules}/6** {} | {}: **{bypass_count}**\n{}: {lockdown_str}",
                     pick(locale, "Modules", "Modüller", "Module"),
+                    pick(locale, "ON", "AÇIK", "AN"),
                     pick(locale, "Bypass", "İstisnalar", "Ausnahmen"),
                     pick(locale, "Status", "Durum", "Status")
                 ),

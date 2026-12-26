@@ -185,7 +185,12 @@ impl SetupService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Failed to load logging settings.",
+                            pick(
+                                locale,
+                                "Failed to load logging settings.",
+                                "Kayıt ayarları yüklenemedi.",
+                                "Protokolleinstellungen konnten nicht geladen werden.",
+                            ),
                         )
                         .await;
                         return;
@@ -200,7 +205,12 @@ impl SetupService {
                                 reply_ephemeral(
                                     client.as_ref(),
                                     &interaction,
-                                    "Failed to update event log channel.",
+                                    pick(
+                                        locale,
+                                        "Failed to update event log channel.",
+                                        "Olay kayıt kanalı güncellenemedi.",
+                                        "Ereignis-Protokollkanal konnte nicht aktualisiert werden.",
+                                    ),
                                 )
                                 .await;
                                 return;
@@ -215,7 +225,12 @@ impl SetupService {
                                 reply_ephemeral(
                                     client.as_ref(),
                                     &interaction,
-                                    "Failed to update category log channel.",
+                                    pick(
+                                        locale,
+                                        "Failed to update category log channel.",
+                                        "Kategori kayıt kanalı güncellenemedi.",
+                                        "Kategorie-Protokollkanal konnte nicht aktualisiert werden.",
+                                    ),
                                 )
                                 .await;
                                 return;
@@ -230,7 +245,12 @@ impl SetupService {
                                 reply_ephemeral(
                                     client.as_ref(),
                                     &interaction,
-                                    "Failed to update single log channel.",
+                                    pick(
+                                        locale,
+                                        "Failed to update single log channel.",
+                                        "Tekil kayıt kanalı güncellenemedi.",
+                                        "Einzelner Protokollkanal konnte nicht aktualisiert werden.",
+                                    ),
                                 )
                                 .await;
                                 return;
@@ -244,7 +264,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -258,7 +283,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to toggle category logging.",
+                        pick(
+                            locale,
+                            "Failed to toggle category logging.",
+                            "Kategori kaydı değiştirilemedi.",
+                            "Kategorie-Protokollierung konnte nicht umgeschaltet werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -269,7 +299,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -283,7 +318,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to toggle event logging.",
+                        pick(
+                            locale,
+                            "Failed to toggle event logging.",
+                            "Olay kaydı değiştirilemedi.",
+                            "Ereignis-Protokollierung konnte nicht umgeschaltet werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -294,7 +334,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -312,7 +357,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to switch routing mode.",
+                        pick(
+                            locale,
+                            "Failed to switch routing mode.",
+                            "Yönlendirme modu değiştirilemedi.",
+                            "Routing-Modus konnte nicht gewechselt werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -323,7 +373,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -340,7 +395,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to toggle category format.",
+                        pick(
+                            locale,
+                            "Failed to toggle category format.",
+                            "Kategori biçimi değiştirilemedi.",
+                            "Kategorie-Format konnte nicht umgeschaltet werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -351,7 +411,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -364,7 +429,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to toggle global format.",
+                        pick(
+                            locale,
+                            "Failed to toggle global format.",
+                            "Genel biçim değiştirilemedi.",
+                            "Globales Format konnte nicht umgeschaltet werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -375,7 +445,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -389,7 +464,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to toggle event format.",
+                        pick(
+                            locale,
+                            "Failed to toggle event format.",
+                            "Olay biçimi değiştirilemedi.",
+                            "Ereignis-Format konnte nicht umgeschaltet werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -400,7 +480,12 @@ impl SetupService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Failed to load logging settings.",
+                        pick(
+                            locale,
+                            "Failed to load logging settings.",
+                            "Kayıt ayarları yüklenemedi.",
+                            "Protokolleinstellungen konnten nicht geladen werden.",
+                        ),
                     )
                     .await;
                     return;
@@ -415,7 +500,12 @@ impl SetupService {
                             reply_ephemeral(
                                 client.as_ref(),
                                 &interaction,
-                                "Failed to clear event log channel.",
+                                pick(
+                                    locale,
+                                    "Failed to clear event log channel.",
+                                    "Olay kayıt kanalı temizlenemedi.",
+                                    "Ereignis-Protokollkanal konnte nicht geleert werden.",
+                                ),
                             )
                             .await;
                             return;
@@ -430,7 +520,12 @@ impl SetupService {
                             reply_ephemeral(
                                 client.as_ref(),
                                 &interaction,
-                                "Failed to clear category log channel.",
+                                pick(
+                                    locale,
+                                    "Failed to clear category log channel.",
+                                    "Kategori kayıt kanalı temizlenemedi.",
+                                    "Kategorie-Protokollkanal konnte nicht geleert werden.",
+                                ),
                             )
                             .await;
                             return;
@@ -445,7 +540,12 @@ impl SetupService {
                             reply_ephemeral(
                                 client.as_ref(),
                                 &interaction,
-                                "Failed to clear single log channel.",
+                                pick(
+                                    locale,
+                                    "Failed to clear single log channel.",
+                                    "Tekil kayıt kanalı temizlenemedi.",
+                                    "Einzelner Protokollkanal konnte nicht geleert werden.",
+                                ),
                             )
                             .await;
                             return;
