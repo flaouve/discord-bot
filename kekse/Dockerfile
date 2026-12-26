@@ -19,7 +19,9 @@ RUN mkdir -p src && \
 
 # Build the real static musl binary
 COPY src ./src
-RUN TARGET="$(rustc -vV | sed -n 's/host: //p')" && \
+RUN touch src/lib.rs src/main.rs && \
+    TARGET="$(rustc -vV | sed -n 's/host: //p')" && \
+    rm -rf "target/${TARGET}/release/.fingerprint/kekse"* && \
     RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked --target "$TARGET" && \
     cp "target/${TARGET}/release/kekse-bot" /kekse-bot && \
     strip /kekse-bot && \
