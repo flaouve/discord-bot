@@ -15,7 +15,7 @@ use crate::bot::{
     Router,
 };
 use crate::config::SecurityConfig;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::moderation::resolve_rule_reason_with_repo;
 use crate::store::{RestrictedKind, RestrictedMember, RuleRepo, SecurityRepo};
 
@@ -174,18 +174,35 @@ impl QuarantineService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MODERATE_MEMBERS) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Moderate Members permission to use this command.",
+                pick(
+                    locale,
+                    "You need Moderate Members permission to use this command.",
+                    "Bu komutu kullanmak için Üyeleri Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Mitglieder moderieren, um diesen Befehl zu verwenden.",
+                ),
             )
             .await;
             return;
         }
         let deferred = defer_ephemeral(&client, &interaction).await;
         let Some(data) = interaction.application_command_data() else {
-            reply_or_edit(&client, &interaction, deferred, "Invalid command payload.").await;
+            reply_or_edit(
+                &client,
+                &interaction,
+                deferred,
+                pick(
+                    locale,
+                    "Invalid command payload.",
+                    "Geçersiz komut verisi.",
+                    "Ungültige Befehlsdaten.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -193,6 +210,12 @@ impl QuarantineService {
         let target_id = data.get_user_id("user").unwrap_or_default().to_string();
         let raw_reason = data.get_string("reason").unwrap_or_default().to_string();
         let rule_number = data.get_int("rule_number");
+        let default_reason = pick(
+            locale,
+            "No reason provided",
+            "Sebep belirtilmedi",
+            "Kein Grund angegeben",
+        );
 
         let reason = if kind == RestrictedKind::Jail {
             if let Some(rn) = rule_number {
@@ -211,12 +234,12 @@ impl QuarantineService {
                     }
                 }
             } else if raw_reason.trim().is_empty() {
-                "No reason provided".to_string()
+                default_reason.to_string()
             } else {
                 raw_reason.trim().to_string()
             }
         } else if raw_reason.trim().is_empty() {
-            "No reason provided".to_string()
+            default_reason.to_string()
         } else {
             raw_reason.trim().to_string()
         };
@@ -230,6 +253,7 @@ impl QuarantineService {
                 &reason,
                 kind,
                 true,
+                locale,
             )
             .await;
 
@@ -249,30 +273,53 @@ impl QuarantineService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MODERATE_MEMBERS) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Moderate Members permission to use this command.",
+                pick(
+                    locale,
+                    "You need Moderate Members permission to use this command.",
+                    "Bu komutu kullanmak için Üyeleri Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Mitglieder moderieren, um diesen Befehl zu verwenden.",
+                ),
             )
             .await;
             return;
         }
         let deferred = defer_ephemeral(&client, &interaction).await;
         let Some(data) = interaction.application_command_data() else {
-            reply_or_edit(&client, &interaction, deferred, "Invalid command payload.").await;
+            reply_or_edit(
+                &client,
+                &interaction,
+                deferred,
+                pick(
+                    locale,
+                    "Invalid command payload.",
+                    "Geçersiz komut verisi.",
+                    "Ungültige Befehlsdaten.",
+                ),
+            )
+            .await;
             return;
         };
 
         let actor_id = invoker_id(&interaction);
         let target_id = data.get_user_id("user").unwrap_or_default().to_string();
+        let default_reason = pick(
+            locale,
+            "No reason provided",
+            "Sebep belirtilmedi",
+            "Kein Grund angegeben",
+        );
         let reason = data
             .get_string("reason")
-            .unwrap_or("No reason provided")
+            .unwrap_or(default_reason)
             .trim()
             .to_string();
         let reason = if reason.is_empty() {
-            "No reason provided".to_string()
+            default_reason.to_string()
         } else {
             reason
         };
@@ -285,6 +332,7 @@ impl QuarantineService {
                 &actor_id,
                 &reason,
                 kind,
+                locale,
             )
             .await;
 
@@ -305,17 +353,30 @@ impl QuarantineService {
         reason: &str,
         kind: RestrictedKind,
         is_manual: bool,
+        locale: Locale,
     ) -> Result<String, String> {
         if guild_id.is_empty() || user_id.is_empty() {
-            return Err("Guild and target user are required.".to_string());
+            return Err(pick(
+                locale,
+                "Guild and target user are required.",
+                "Sunucu ve hedef kullanıcı gereklidir.",
+                "Server und Zielbenutzer sind erforderlich.",
+            )
+            .to_string());
         }
         let bot_id = client.bot_user_id();
         if (!bot_id.is_empty() && user_id == bot_id) || (is_manual && user_id == actor_id) {
-            return Err("You cannot target yourself or the bot.".to_string());
+            return Err(pick(
+                locale,
+                "You cannot target yourself or the bot.",
+                "Kendinizi veya botu hedef alamazsınız.",
+                "Du kannst dich nicht selbst oder den Bot auswählen.",
+            )
+            .to_string());
         }
         if let Ok(owner_id) = client.guild_owner_id(guild_id).await {
             if !owner_id.is_empty() && user_id == owner_id {
-                let err = "Cannot restrict the server owner.".to_string();
+                let err_en = "Cannot restrict the server owner.";
                 if !is_manual {
                     log_enforcement_error(
                         self.audit.as_ref(),
@@ -324,11 +385,17 @@ impl QuarantineService {
                         "bot_hierarchy_error",
                         kind_label(kind),
                         user_id,
-                        &err,
+                        err_en,
                     )
                     .await;
                 }
-                return Err(err);
+                return Err(pick(
+                    locale,
+                    err_en,
+                    "Sunucu sahibi kısıtlanamaz.",
+                    "Der Serverinhaber kann nicht eingeschränkt werden.",
+                )
+                .to_string());
             }
         }
 
@@ -362,8 +429,7 @@ impl QuarantineService {
             .map_err(|e| format!("Failed to inspect target member hierarchy: {e}"))?;
 
         if target_is_admin {
-            let err = "Target holds Administrator permission, which bypasses channel overwrites."
-                .to_string();
+            let err_en = "Target holds Administrator permission, which bypasses channel overwrites.";
             if !is_manual {
                 log_enforcement_error(
                     self.audit.as_ref(),
@@ -372,11 +438,17 @@ impl QuarantineService {
                     "bot_hierarchy_error",
                     kind_label(kind),
                     user_id,
-                    &err,
+                    err_en,
                 )
                 .await;
             }
-            return Err(err);
+            return Err(pick(
+                locale,
+                err_en,
+                "Hedef üye, kanal izinlerini aşan Yönetici iznine sahip.",
+                "Das Zielmitglied besitzt Administratorrechte, die Kanalüberschreibungen umgehen.",
+            )
+            .to_string());
         }
 
         if is_manual && !actor_id.is_empty() {
@@ -387,9 +459,13 @@ impl QuarantineService {
                     .await
                     .map_err(|e| format!("Failed to verify your role hierarchy: {e}"))?;
                 if actor_pos <= target_pos {
-                    return Err(
-                        "You cannot restrict a member with an equal or higher role.".to_string()
-                    );
+                    return Err(pick(
+                        locale,
+                        "You cannot restrict a member with an equal or higher role.",
+                        "Eşit veya daha yüksek role sahip bir üyeyi kısıtlayamazsınız.",
+                        "Du kannst kein Mitglied mit einer gleichwertigen oder höheren Rolle einschränken.",
+                    )
+                    .to_string());
                 }
             }
         }
@@ -626,12 +702,23 @@ impl QuarantineService {
         )
         .await;
 
-        Ok(format!(
-            "{} applied to <@{user_id}>. Reason: {reason}",
-            kind_label(kind)
-        ))
+        Ok(match locale {
+            Locale::En => format!(
+                "{} applied to <@{user_id}>. Reason: {reason}",
+                kind_label(kind)
+            ),
+            Locale::Tr => format!(
+                "<@{user_id}> kullanıcısına {} uygulandı. Sebep: {reason}",
+                kind_label_loc(kind, locale)
+            ),
+            Locale::De => format!(
+                "{} wurde auf <@{user_id}> angewendet. Grund: {reason}",
+                kind_label_loc(kind, locale)
+            ),
+        })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn release_restriction(
         &self,
         client: Arc<dyn DiscordClient>,
@@ -640,9 +727,16 @@ impl QuarantineService {
         actor_id: &str,
         reason: &str,
         kind: RestrictedKind,
+        locale: Locale,
     ) -> Result<String, String> {
         if guild_id.is_empty() || user_id.is_empty() {
-            return Err("Guild and target user are required.".to_string());
+            return Err(pick(
+                locale,
+                "Guild and target user are required.",
+                "Sunucu ve hedef kullanıcı gereklidir.",
+                "Server und Zielbenutzer sind erforderlich.",
+            )
+            .to_string());
         }
         check_bot_guild_permissions(
             client.as_ref(),
@@ -683,10 +777,21 @@ impl QuarantineService {
         };
 
         if existing.is_none() && !has_role {
-            return Err(format!(
-                "<@{user_id}> is not currently in {}.",
-                kind.as_str()
-            ));
+            return Err(match (locale, kind) {
+                (Locale::En, _) => format!("<@{user_id}> is not currently in {}.", kind.as_str()),
+                (Locale::Tr, RestrictedKind::Quarantine) => {
+                    format!("<@{user_id}> şu anda karantinada değil.")
+                }
+                (Locale::Tr, RestrictedKind::Jail) => {
+                    format!("<@{user_id}> şu anda hapiste değil.")
+                }
+                (Locale::De, RestrictedKind::Quarantine) => {
+                    format!("<@{user_id}> befindet sich derzeit nicht in Quarantäne.")
+                }
+                (Locale::De, RestrictedKind::Jail) => {
+                    format!("<@{user_id}> befindet sich derzeit nicht im Gefängnis.")
+                }
+            });
         }
 
         if !role_id.is_empty() && has_role {
@@ -1021,10 +1126,24 @@ impl QuarantineService {
         )
         .await;
 
-        Ok(format!(
-            "Released <@{user_id}> from {}. Reason: {reason}",
-            kind.as_str()
-        ))
+        Ok(match (locale, kind) {
+            (Locale::En, _) => format!(
+                "Released <@{user_id}> from {}. Reason: {reason}",
+                kind.as_str()
+            ),
+            (Locale::Tr, RestrictedKind::Quarantine) => {
+                format!("<@{user_id}> karantinadan çıkarıldı. Sebep: {reason}")
+            }
+            (Locale::Tr, RestrictedKind::Jail) => {
+                format!("<@{user_id}> hapisten çıkarıldı. Sebep: {reason}")
+            }
+            (Locale::De, RestrictedKind::Quarantine) => {
+                format!("<@{user_id}> wurde aus der Quarantäne entlassen. Grund: {reason}")
+            }
+            (Locale::De, RestrictedKind::Jail) => {
+                format!("<@{user_id}> wurde aus dem Gefängnis entlassen. Grund: {reason}")
+            }
+        })
     }
 
     async fn ensure_restriction_role(
@@ -1411,6 +1530,7 @@ impl QuarantineEnforcer for QuarantineService {
             reason,
             RestrictedKind::Quarantine,
             false,
+            Locale::En,
         )
         .await
     }
@@ -1431,6 +1551,7 @@ impl QuarantineEnforcer for QuarantineService {
             reason,
             RestrictedKind::Jail,
             false,
+            Locale::En,
         )
         .await
     }
@@ -1440,6 +1561,13 @@ fn kind_label(kind: RestrictedKind) -> &'static str {
     match kind {
         RestrictedKind::Quarantine => "Quarantine",
         RestrictedKind::Jail => "Jail",
+    }
+}
+
+fn kind_label_loc(kind: RestrictedKind, locale: Locale) -> &'static str {
+    match kind {
+        RestrictedKind::Quarantine => pick(locale, "Quarantine", "Karantina", "Quarantäne"),
+        RestrictedKind::Jail => pick(locale, "Jail", "Hapis", "Gefängnis"),
     }
 }
 

@@ -13,7 +13,7 @@ use crate::bot::{
     Interaction, InteractionContextType, ModAuditEntry, ModAuditLogger, Permissions,
     QuarantineEnforcer, Router, DEFAULT_EMBED_COLOR,
 };
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::moderation::{
     format_duration, parse_duration, resolve_rule_reason_with_repo,
     validate_moderation_target_with_options, ModerationService,
@@ -121,17 +121,33 @@ impl EscalationService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MANAGE_GUILD) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Manage Server or Administrator permission to manage escalation.",
+                pick(
+                    locale,
+                    "You need Manage Server or Administrator permission to manage escalation.",
+                    "Kademeli cezayı yönetmek için Sunucuyu Yönet veya Yönetici iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Server verwalten oder Administrator, um die Eskalation zu verwalten.",
+                ),
             )
             .await;
             return;
         }
         let Some(data) = interaction.application_command_data() else {
-            reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Invalid command payload.",
+                    "Geçersiz komut verisi.",
+                    "Ungültige Befehlsdaten.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -150,13 +166,19 @@ impl EscalationService {
 
         let guild_id = &interaction.guild_id;
         let msg = match sub {
-            "set-rule" => self.cmd_set_rule(guild_id, opts).await,
-            "add-tier" => self.cmd_add_tier(guild_id, opts).await,
-            "remove-tier" => self.cmd_remove_tier(guild_id, opts).await,
-            "config" => self.cmd_config(guild_id, opts).await,
-            "status" => self.cmd_status(guild_id, opts).await,
-            "reset" => self.cmd_reset(guild_id, opts).await,
-            _ => Err("Unknown /escalation subcommand.".to_string()),
+            "set-rule" => self.cmd_set_rule(guild_id, opts, locale).await,
+            "add-tier" => self.cmd_add_tier(guild_id, opts, locale).await,
+            "remove-tier" => self.cmd_remove_tier(guild_id, opts, locale).await,
+            "config" => self.cmd_config(guild_id, opts, locale).await,
+            "status" => self.cmd_status(guild_id, opts, locale).await,
+            "reset" => self.cmd_reset(guild_id, opts, locale).await,
+            _ => Err(pick(
+                locale,
+                "Unknown /escalation subcommand.",
+                "Bilinmeyen /escalation alt komutu.",
+                "Unbekannter /escalation-Unterbefehl.",
+            )
+            .to_string()),
         };
 
         let text = match msg {
@@ -174,18 +196,35 @@ impl EscalationService {
         if interaction.guild_id.is_empty() {
             return;
         }
+        let locale = Locale::from_interaction(&interaction);
         if !has_permission(interaction.member.as_ref(), Permissions::MODERATE_MEMBERS) {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "You need Moderate Members permission to issue infractions.",
+                pick(
+                    locale,
+                    "You need Moderate Members permission to issue infractions.",
+                    "İhlal kaydı oluşturmak için Üyeleri Yönet iznine ihtiyacınız var.",
+                    "Du benötigst die Berechtigung Mitglieder moderieren, um Verstöße zu erfassen.",
+                ),
             )
             .await;
             return;
         }
         let deferred = defer_ephemeral(&client, &interaction).await;
         let Some(data) = interaction.application_command_data() else {
-            reply_or_edit(&client, &interaction, deferred, "Invalid command payload.").await;
+            reply_or_edit(
+                &client,
+                &interaction,
+                deferred,
+                pick(
+                    locale,
+                    "Invalid command payload.",
+                    "Geçersiz komut verisi.",
+                    "Ungültige Befehlsdaten.",
+                ),
+            )
+            .await;
             return;
         };
 
@@ -216,13 +255,12 @@ impl EscalationService {
         let settings = match self.security.get_settings(&interaction.guild_id).await {
             Ok(s) => s,
             Err(err) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!("Failed to load security settings: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Failed to load security settings: {err}"),
+                    Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
+                    Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}"),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
             }
         };
@@ -231,7 +269,12 @@ impl EscalationService {
                 &client,
                 &interaction,
                 deferred,
-                "Escalation is currently disabled. Enable it with `/escalation config enabled:true`.",
+                pick(
+                    locale,
+                    "Escalation is currently disabled. Enable it with `/escalation config enabled:true`.",
+                    "Kademeli ceza şu anda devre dışı. `/escalation config enabled:true` ile etkinleştirin.",
+                    "Die Eskalation ist derzeit deaktiviert. Aktiviere sie mit `/escalation config enabled:true`.",
+                ),
             )
             .await;
             return;
@@ -245,6 +288,7 @@ impl EscalationService {
                 &actor_id,
                 rule_number,
                 &reason,
+                locale,
             )
             .await
         {
@@ -253,32 +297,52 @@ impl EscalationService {
                     &client,
                     &interaction,
                     deferred,
-                    "Escalation is currently disabled.",
+                    pick(
+                        locale,
+                        "Escalation is currently disabled.",
+                        "Kademeli ceza şu anda devre dışı.",
+                        "Die Eskalation ist derzeit deaktiviert.",
+                    ),
                 )
                 .await;
             }
             Ok(ViolationOutcome::NoPointsConfigured) => {
-                reply_or_edit(
-                    &client,
-                    &interaction,
-                    deferred,
-                    &format!(
+                let msg = match locale {
+                    Locale::En => format!(
                         "Rule #{rule_number} has no escalation points configured. Use `/escalation set-rule` first."
                     ),
-                )
-                .await;
+                    Locale::Tr => format!(
+                        "Kural #{rule_number} için kademeli ceza puanı yapılandırılmamış. Önce `/escalation set-rule` kullanın."
+                    ),
+                    Locale::De => format!(
+                        "Für Regel #{rule_number} sind keine Eskalationspunkte konfiguriert. Verwende zuerst `/escalation set-rule`."
+                    ),
+                };
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             Ok(ViolationOutcome::PointsAdded {
                 added,
                 new_points,
                 tier_summary,
             }) => {
-                let text = match tier_summary {
-                    Some(summary) => format!(
+                let text = match (locale, tier_summary) {
+                    (Locale::En, Some(summary)) => format!(
                         "Recorded +{added} escalation points for <@{target_id}> (total: {new_points}).\n{summary}"
                     ),
-                    None => format!(
+                    (Locale::En, None) => format!(
                         "Recorded +{added} escalation points for <@{target_id}> (total: {new_points}). No tier threshold triggered."
+                    ),
+                    (Locale::Tr, Some(summary)) => format!(
+                        "<@{target_id}> için +{added} kademeli ceza puanı kaydedildi (toplam: {new_points}).\n{summary}"
+                    ),
+                    (Locale::Tr, None) => format!(
+                        "<@{target_id}> için +{added} kademeli ceza puanı kaydedildi (toplam: {new_points}). Herhangi bir seviye eşiği tetiklenmedi."
+                    ),
+                    (Locale::De, Some(summary)) => format!(
+                        "+{added} Eskalationspunkte für <@{target_id}> erfasst (gesamt: {new_points}).\n{summary}"
+                    ),
+                    (Locale::De, None) => format!(
+                        "+{added} Eskalationspunkte für <@{target_id}> erfasst (gesamt: {new_points}). Keine Stufenschwelle erreicht."
                     ),
                 };
                 reply_or_edit(&client, &interaction, deferred, &text).await;
@@ -289,35 +353,97 @@ impl EscalationService {
         }
     }
 
-    async fn cmd_set_rule(&self, guild_id: &str, opts: &[CommandOption]) -> Result<String, String> {
-        let rule_number = sub_int(opts, "rule_number")
-            .ok_or_else(|| "rule_number is required and must be >= 1.".to_string())?;
-        let points = sub_int(opts, "points")
-            .ok_or_else(|| "points is required and must be >= 0.".to_string())?;
+    async fn cmd_set_rule(
+        &self,
+        guild_id: &str,
+        opts: &[CommandOption],
+        locale: Locale,
+    ) -> Result<String, String> {
+        let rule_number = sub_int(opts, "rule_number").ok_or_else(|| {
+            pick(
+                locale,
+                "rule_number is required and must be >= 1.",
+                "rule_number gereklidir ve >= 1 olmalıdır.",
+                "rule_number ist erforderlich und muss >= 1 sein.",
+            )
+            .to_string()
+        })?;
+        let points = sub_int(opts, "points").ok_or_else(|| {
+            pick(
+                locale,
+                "points is required and must be >= 0.",
+                "points gereklidir ve >= 0 olmalıdır.",
+                "points ist erforderlich und muss >= 0 sein.",
+            )
+            .to_string()
+        })?;
 
         if rule_number < 1 {
-            return Err("rule_number must be >= 1.".to_string());
+            return Err(pick(
+                locale,
+                "rule_number must be >= 1.",
+                "rule_number >= 1 olmalıdır.",
+                "rule_number muss >= 1 sein.",
+            )
+            .to_string());
         }
         if points < 0 {
-            return Err("points must be >= 0.".to_string());
+            return Err(pick(
+                locale,
+                "points must be >= 0.",
+                "points >= 0 olmalıdır.",
+                "points muss >= 0 sein.",
+            )
+            .to_string());
         }
 
-        self.validate_rule_exists(guild_id, rule_number).await?;
+        self.validate_rule_exists(guild_id, rule_number, locale)
+            .await?;
         self.escalation
             .set_rule_points(guild_id, rule_number, points)
             .await
-            .map_err(|e| format!("Failed to save rule escalation points: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to save rule escalation points: {e}"),
+                Locale::Tr => format!("Kural kademeli ceza puanları kaydedilemedi: {e}"),
+                Locale::De => format!("Regel-Eskalationspunkte konnten nicht gespeichert werden: {e}"),
+            })?;
 
-        Ok(format!(
-            "Rule **#{rule_number}** now awards **{points}** escalation points."
-        ))
+        Ok(match locale {
+            Locale::En => format!(
+                "Rule **#{rule_number}** now awards **{points}** escalation points."
+            ),
+            Locale::Tr => format!(
+                "Kural **#{rule_number}** artık **{points}** kademeli ceza puanı veriyor."
+            ),
+            Locale::De => format!(
+                "Regel **#{rule_number}** vergibt nun **{points}** Eskalationspunkte."
+            ),
+        })
     }
 
-    async fn cmd_add_tier(&self, guild_id: &str, opts: &[CommandOption]) -> Result<String, String> {
-        let threshold_points = sub_int(opts, "threshold_points")
-            .ok_or_else(|| "threshold_points is required and must be >= 1.".to_string())?;
+    async fn cmd_add_tier(
+        &self,
+        guild_id: &str,
+        opts: &[CommandOption],
+        locale: Locale,
+    ) -> Result<String, String> {
+        let threshold_points = sub_int(opts, "threshold_points").ok_or_else(|| {
+            pick(
+                locale,
+                "threshold_points is required and must be >= 1.",
+                "threshold_points gereklidir ve >= 1 olmalıdır.",
+                "threshold_points ist erforderlich und muss >= 1 sein.",
+            )
+            .to_string()
+        })?;
         if threshold_points < 1 {
-            return Err("threshold_points must be >= 1.".to_string());
+            return Err(pick(
+                locale,
+                "threshold_points must be >= 1.",
+                "threshold_points >= 1 olmalıdır.",
+                "threshold_points muss >= 1 sein.",
+            )
+            .to_string());
         }
         let action = sub_string(opts, "action")
             .unwrap_or_default()
@@ -331,39 +457,75 @@ impl EscalationService {
             "warn" | "jail" => {}
             "timeout" => {
                 if duration_raw.is_empty() {
-                    return Err(
-                        "duration is required for timeout tier (e.g. 10m, 2h, 1d).".to_string()
-                    );
+                    return Err(pick(
+                        locale,
+                        "duration is required for timeout tier (e.g. 10m, 2h, 1d).",
+                        "timeout seviyesi için duration gereklidir (örn. 10m, 2h, 1d).",
+                        "duration ist für eine Timeout-Stufe erforderlich (z.B. 10m, 2h, 1d).",
+                    )
+                    .to_string());
                 }
-                let dur = parse_duration(duration_raw)
-                    .map_err(|e| format!("Invalid timeout duration: {e}"))?;
+                let dur = parse_duration(duration_raw).map_err(|e| match locale {
+                    Locale::En => format!("Invalid timeout duration: {e}"),
+                    Locale::Tr => format!("Geçersiz zamanaşımı süresi: {e}"),
+                    Locale::De => format!("Ungültige Timeout-Dauer: {e}"),
+                })?;
                 let secs = dur.num_seconds();
                 if secs <= 0 || secs > MAX_TIMEOUT_SECS {
-                    return Err("Timeout duration must be between 1s and 28d.".to_string());
+                    return Err(pick(
+                        locale,
+                        "Timeout duration must be between 1s and 28d.",
+                        "Zamanaşımı süresi 1s ile 28d arasında olmalıdır.",
+                        "Die Timeout-Dauer muss zwischen 1s und 28d liegen.",
+                    )
+                    .to_string());
                 }
                 duration_secs = secs;
             }
             "rule_ban" => {
-                let rn = rule_number
-                    .ok_or_else(|| "rule_number is required for action `rule_ban`.".to_string())?;
+                let rn = rule_number.ok_or_else(|| {
+                    pick(
+                        locale,
+                        "rule_number is required for action `rule_ban`.",
+                        "`rule_ban` işlemi için rule_number gereklidir.",
+                        "rule_number ist für die Aktion `rule_ban` erforderlich.",
+                    )
+                    .to_string()
+                })?;
                 if rn < 1 {
-                    return Err("rule_number must be >= 1.".to_string());
+                    return Err(pick(
+                        locale,
+                        "rule_number must be >= 1.",
+                        "rule_number >= 1 olmalıdır.",
+                        "rule_number muss >= 1 sein.",
+                    )
+                    .to_string());
                 }
-                self.validate_rule_exists(guild_id, rn).await?;
+                self.validate_rule_exists(guild_id, rn, locale).await?;
             }
             _ => {
-                return Err(
-                    "Invalid action. Expected one of: warn, timeout, jail, rule_ban.".to_string(),
-                );
+                return Err(pick(
+                    locale,
+                    "Invalid action. Expected one of: warn, timeout, jail, rule_ban.",
+                    "Geçersiz işlem. Beklenenler: warn, timeout, jail, rule_ban.",
+                    "Ungültige Aktion. Erwartet: warn, timeout, jail, rule_ban.",
+                )
+                .to_string());
             }
         }
 
         if action != "rule_ban" {
             if let Some(rn) = rule_number {
                 if rn < 1 {
-                    return Err("rule_number must be >= 1.".to_string());
+                    return Err(pick(
+                        locale,
+                        "rule_number must be >= 1.",
+                        "rule_number >= 1 olmalıdır.",
+                        "rule_number muss >= 1 sein.",
+                    )
+                    .to_string());
                 }
-                self.validate_rule_exists(guild_id, rn).await?;
+                self.validate_rule_exists(guild_id, rn, locale).await?;
             }
         }
 
@@ -376,65 +538,130 @@ impl EscalationService {
                 rule_number,
             )
             .await
-            .map_err(|e| format!("Failed to save escalation tier: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to save escalation tier: {e}"),
+                Locale::Tr => format!("Kademeli ceza seviyesi kaydedilemedi: {e}"),
+                Locale::De => format!("Eskalationsstufe konnte nicht gespeichert werden: {e}"),
+            })?;
 
         let extra = match action.as_str() {
             "timeout" => format!(
                 " ({})",
                 format_duration(ChronoDuration::seconds(duration_secs))
             ),
-            "rule_ban" => format!(" (Rule #{})", rule_number.unwrap_or(0)),
+            "rule_ban" => format!(
+                " ({} #{})",
+                pick(locale, "Rule", "Kural", "Regel"),
+                rule_number.unwrap_or(0)
+            ),
             _ => String::new(),
         };
-        Ok(format!(
-            "Saved escalation tier at **{threshold_points}** points -> `{action}`{extra}."
-        ))
+        Ok(match locale {
+            Locale::En => format!(
+                "Saved escalation tier at **{threshold_points}** points -> `{action}`{extra}."
+            ),
+            Locale::Tr => format!(
+                "**{threshold_points}** puanda kademeli ceza seviyesi kaydedildi -> `{action}`{extra}."
+            ),
+            Locale::De => format!(
+                "Eskalationsstufe bei **{threshold_points}** Punkten gespeichert -> `{action}`{extra}."
+            ),
+        })
     }
 
     async fn cmd_remove_tier(
         &self,
         guild_id: &str,
         opts: &[CommandOption],
+        locale: Locale,
     ) -> Result<String, String> {
-        let threshold_points = sub_int(opts, "threshold_points")
-            .ok_or_else(|| "threshold_points is required.".to_string())?;
+        let threshold_points = sub_int(opts, "threshold_points").ok_or_else(|| {
+            pick(
+                locale,
+                "threshold_points is required.",
+                "threshold_points gereklidir.",
+                "threshold_points ist erforderlich.",
+            )
+            .to_string()
+        })?;
         let removed = self
             .escalation
             .remove_tier(guild_id, threshold_points)
             .await
-            .map_err(|e| format!("Failed to remove escalation tier: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to remove escalation tier: {e}"),
+                Locale::Tr => format!("Kademeli ceza seviyesi kaldırılamadı: {e}"),
+                Locale::De => format!("Eskalationsstufe konnte nicht entfernt werden: {e}"),
+            })?;
         if removed {
-            Ok(format!(
-                "Removed escalation tier at **{threshold_points}** points."
-            ))
+            Ok(match locale {
+                Locale::En => format!(
+                    "Removed escalation tier at **{threshold_points}** points."
+                ),
+                Locale::Tr => format!(
+                    "**{threshold_points}** puandaki kademeli ceza seviyesi kaldırıldı."
+                ),
+                Locale::De => format!(
+                    "Eskalationsstufe bei **{threshold_points}** Punkten entfernt."
+                ),
+            })
         } else {
-            Err(format!(
-                "No escalation tier exists at **{threshold_points}** points."
-            ))
+            Err(match locale {
+                Locale::En => format!(
+                    "No escalation tier exists at **{threshold_points}** points."
+                ),
+                Locale::Tr => format!(
+                    "**{threshold_points}** puanda kademeli ceza seviyesi bulunmuyor."
+                ),
+                Locale::De => format!(
+                    "Keine Eskalationsstufe bei **{threshold_points}** Punkten vorhanden."
+                ),
+            })
         }
     }
 
-    async fn cmd_config(&self, guild_id: &str, opts: &[CommandOption]) -> Result<String, String> {
+    async fn cmd_config(
+        &self,
+        guild_id: &str,
+        opts: &[CommandOption],
+        locale: Locale,
+    ) -> Result<String, String> {
         let mut settings = self
             .security
             .get_settings(guild_id)
             .await
-            .map_err(|e| format!("Failed to load security settings: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to load security settings: {e}"),
+                Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {e}"),
+                Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {e}"),
+            })?;
 
         if let Some(enabled) = sub_bool(opts, "enabled") {
             settings.escalation_enabled = enabled;
         }
         if let Some(decay) = sub_int(opts, "decay_per_day") {
             if decay < 0 {
-                return Err("decay_per_day must be >= 0.".to_string());
+                return Err(pick(
+                    locale,
+                    "decay_per_day must be >= 0.",
+                    "decay_per_day >= 0 olmalıdır.",
+                    "decay_per_day muss >= 0 sein.",
+                )
+                .to_string());
             }
             settings.escalation_decay_per_day = decay;
         }
         if let Some(rn) = sub_int(opts, "default_rule_number") {
             if rn < 1 {
-                return Err("default_rule_number must be >= 1.".to_string());
+                return Err(pick(
+                    locale,
+                    "default_rule_number must be >= 1.",
+                    "default_rule_number >= 1 olmalıdır.",
+                    "default_rule_number muss >= 1 sein.",
+                )
+                .to_string());
             }
-            self.validate_rule_exists(guild_id, rn).await?;
+            self.validate_rule_exists(guild_id, rn, locale).await?;
             settings.default_filter_rule_number = Some(rn);
         }
 
@@ -445,22 +672,43 @@ impl EscalationService {
         self.security
             .upsert_settings(settings)
             .await
-            .map_err(|e| format!("Failed to save escalation config: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to save escalation config: {e}"),
+                Locale::Tr => format!("Kademeli ceza yapılandırması kaydedilemedi: {e}"),
+                Locale::De => format!("Eskalationskonfiguration konnte nicht gespeichert werden: {e}"),
+            })?;
 
-        Ok(format!(
-            "Escalation config updated: enabled=`{enabled}`, decay_per_day=`{decay}`, default_filter_rule=`{}`.",
-            default_rule
-                .map(|r| format!("#{r}"))
-                .unwrap_or_else(|| "none".to_string())
-        ))
+        let rule_str = default_rule
+            .map(|r| format!("#{r}"))
+            .unwrap_or_else(|| pick(locale, "none", "yok", "keine").to_string());
+        Ok(match locale {
+            Locale::En => format!(
+                "Escalation config updated: enabled=`{enabled}`, decay_per_day=`{decay}`, default_filter_rule=`{rule_str}`."
+            ),
+            Locale::Tr => format!(
+                "Kademeli ceza yapılandırması güncellendi: etkin=`{enabled}`, günlük_düşüş=`{decay}`, varsayılan_filtre_kuralı=`{rule_str}`."
+            ),
+            Locale::De => format!(
+                "Eskalationskonfiguration aktualisiert: aktiv=`{enabled}`, abbau_pro_tag=`{decay}`, standard_filterregel=`{rule_str}`."
+            ),
+        })
     }
 
-    async fn cmd_status(&self, guild_id: &str, opts: &[CommandOption]) -> Result<String, String> {
+    async fn cmd_status(
+        &self,
+        guild_id: &str,
+        opts: &[CommandOption],
+        locale: Locale,
+    ) -> Result<String, String> {
         let settings = self
             .security
             .get_settings(guild_id)
             .await
-            .map_err(|e| format!("Failed to load security settings: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to load security settings: {e}"),
+                Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {e}"),
+                Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {e}"),
+            })?;
         let now_ms = (self.clock)();
 
         if let Some(user_id) = sub_user_id(opts, "user") {
@@ -473,57 +721,140 @@ impl EscalationService {
                     now_ms,
                 )
                 .await
-                .map_err(|e| format!("Failed to load user escalation points: {e}"))?;
+                .map_err(|e| match locale {
+                    Locale::En => format!("Failed to load user escalation points: {e}"),
+                    Locale::Tr => format!("Kullanıcı kademeli ceza puanları yüklenemedi: {e}"),
+                    Locale::De => format!("Benutzer-Eskalationspunkte konnten nicht geladen werden: {e}"),
+                })?;
             let tiers = self
                 .escalation
                 .list_tiers(guild_id)
                 .await
-                .map_err(|e| format!("Failed to load escalation tiers: {e}"))?;
+                .map_err(|e| match locale {
+                    Locale::En => format!("Failed to load escalation tiers: {e}"),
+                    Locale::Tr => format!("Kademeli ceza seviyeleri yüklenemedi: {e}"),
+                    Locale::De => format!("Eskalationsstufen konnten nicht geladen werden: {e}"),
+                })?;
             let next_tier = tiers.iter().find(|t| t.threshold_points > points);
-            let next_str = match next_tier {
-                Some(t) => format!("Next tier: `{}` at {} pts", t.action, t.threshold_points),
-                None if !tiers.is_empty() => "At or above maximum tier.".to_string(),
-                None => "No tiers configured.".to_string(),
+            let next_str = match (locale, next_tier) {
+                (Locale::En, Some(t)) => {
+                    format!("Next tier: `{}` at {} pts", t.action, t.threshold_points)
+                }
+                (Locale::En, None) if !tiers.is_empty() => "At or above maximum tier.".to_string(),
+                (Locale::En, None) => "No tiers configured.".to_string(),
+                (Locale::Tr, Some(t)) => {
+                    format!(
+                        "Sonraki seviye: `{}` ({} puan)",
+                        t.action, t.threshold_points
+                    )
+                }
+                (Locale::Tr, None) if !tiers.is_empty() => {
+                    "Maksimum seviyede veya üzerinde.".to_string()
+                }
+                (Locale::Tr, None) => "Yapılandırılmış seviye yok.".to_string(),
+                (Locale::De, Some(t)) => {
+                    format!(
+                        "Nächste Stufe: `{}` bei {} Pkt.",
+                        t.action, t.threshold_points
+                    )
+                }
+                (Locale::De, None) if !tiers.is_empty() => {
+                    "Auf oder über der höchsten Stufe.".to_string()
+                }
+                (Locale::De, None) => "Keine Stufen konfiguriert.".to_string(),
             };
-            return Ok(format!(
-                "Escalation status for <@{user_id}>: **{points}** decayed points (decay: {}/day). {next_str}",
-                settings.escalation_decay_per_day
-            ));
+            return Ok(match locale {
+                Locale::En => format!(
+                    "Escalation status for <@{user_id}>: **{points}** decayed points (decay: {}/day). {next_str}",
+                    settings.escalation_decay_per_day
+                ),
+                Locale::Tr => format!(
+                    "<@{user_id}> kademeli ceza durumu: **{points}** güncel puan (düşüş: {}/gün). {next_str}",
+                    settings.escalation_decay_per_day
+                ),
+                Locale::De => format!(
+                    "Eskalationsstatus für <@{user_id}>: **{points}** verfallene Punkte (Abbau: {}/Tag). {next_str}",
+                    settings.escalation_decay_per_day
+                ),
+            });
         }
 
         let rules_pts = self
             .escalation
             .list_rule_points(guild_id)
             .await
-            .map_err(|e| format!("Failed to load rule points: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to load rule points: {e}"),
+                Locale::Tr => format!("Kural puanları yüklenemedi: {e}"),
+                Locale::De => format!("Regelpunkte konnten nicht geladen werden: {e}"),
+            })?;
         let tiers = self
             .escalation
             .list_tiers(guild_id)
             .await
-            .map_err(|e| format!("Failed to load escalation tiers: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to load escalation tiers: {e}"),
+                Locale::Tr => format!("Kademeli ceza seviyeleri yüklenemedi: {e}"),
+                Locale::De => format!("Eskalationsstufen konnten nicht geladen werden: {e}"),
+            })?;
 
-        let mut out = format!(
-            "**Escalation Configuration**\nEnabled: `{}` | Decay: `{}` pts/day | Default Filter Rule: `{}`\n",
-            settings.escalation_enabled,
-            settings.escalation_decay_per_day,
-            settings
-                .default_filter_rule_number
-                .map(|r| format!("#{r}"))
-                .unwrap_or_else(|| "none".to_string())
-        );
+        let default_rule_str = settings
+            .default_filter_rule_number
+            .map(|r| format!("#{r}"))
+            .unwrap_or_else(|| pick(locale, "none", "yok", "keine").to_string());
+        let mut out = match locale {
+            Locale::En => format!(
+                "**Escalation Configuration**\nEnabled: `{}` | Decay: `{}` pts/day | Default Filter Rule: `{default_rule_str}`\n",
+                settings.escalation_enabled, settings.escalation_decay_per_day
+            ),
+            Locale::Tr => format!(
+                "**Kademeli Ceza Yapılandırması**\nEtkin: `{}` | Düşüş: `{}` puan/gün | Varsayılan Filtre Kuralı: `{default_rule_str}`\n",
+                settings.escalation_enabled, settings.escalation_decay_per_day
+            ),
+            Locale::De => format!(
+                "**Eskalationskonfiguration**\nAktiv: `{}` | Abbau: `{}` Pkt./Tag | Standard-Filterregel: `{default_rule_str}`\n",
+                settings.escalation_enabled, settings.escalation_decay_per_day
+            ),
+        };
 
-        out.push_str("\n**Rule Points:**\n");
+        out.push_str(pick(
+            locale,
+            "\n**Rule Points:**\n",
+            "\n**Kural Puanları:**\n",
+            "\n**Regelpunkte:**\n",
+        ));
         if rules_pts.is_empty() {
-            out.push_str("- (none configured)\n");
+            out.push_str(pick(
+                locale,
+                "- (none configured)\n",
+                "- (yapılandırılmadı)\n",
+                "- (keine konfiguriert)\n",
+            ));
         } else {
             for rp in &rules_pts {
-                out.push_str(&format!("- Rule #{}: {} pts\n", rp.rule_number, rp.points));
+                out.push_str(&format!(
+                    "- {} #{}: {} {}\n",
+                    pick(locale, "Rule", "Kural", "Regel"),
+                    rp.rule_number,
+                    rp.points,
+                    pick(locale, "pts", "puan", "Pkt.")
+                ));
             }
         }
 
-        out.push_str("\n**Tiers:**\n");
+        out.push_str(pick(
+            locale,
+            "\n**Tiers:**\n",
+            "\n**Seviyeler:**\n",
+            "\n**Stufen:**\n",
+        ));
         if tiers.is_empty() {
-            out.push_str("- (none configured)\n");
+            out.push_str(pick(
+                locale,
+                "- (none configured)\n",
+                "- (yapılandırılmadı)\n",
+                "- (keine konfiguriert)\n",
+            ));
         } else {
             for t in &tiers {
                 let extra = match t.action.as_str() {
@@ -531,12 +862,19 @@ impl EscalationService {
                         " ({})",
                         format_duration(ChronoDuration::seconds(t.duration_secs))
                     ),
-                    "rule_ban" => format!(" (Rule #{})", t.rule_number.unwrap_or(0)),
+                    "rule_ban" => format!(
+                        " ({} #{})",
+                        pick(locale, "Rule", "Kural", "Regel"),
+                        t.rule_number.unwrap_or(0)
+                    ),
                     _ => String::new(),
                 };
                 out.push_str(&format!(
-                    "- {} pts -> `{}`{}\n",
-                    t.threshold_points, t.action, extra
+                    "- {} {} -> `{}`{}\n",
+                    t.threshold_points,
+                    pick(locale, "pts", "puan", "Pkt."),
+                    t.action,
+                    extra
                 ));
             }
         }
@@ -544,33 +882,69 @@ impl EscalationService {
         Ok(truncate_runes(out.trim(), 2000))
     }
 
-    async fn cmd_reset(&self, guild_id: &str, opts: &[CommandOption]) -> Result<String, String> {
-        let user_id =
-            sub_user_id(opts, "user").ok_or_else(|| "Target user is required.".to_string())?;
+    async fn cmd_reset(
+        &self,
+        guild_id: &str,
+        opts: &[CommandOption],
+        locale: Locale,
+    ) -> Result<String, String> {
+        let user_id = sub_user_id(opts, "user").ok_or_else(|| {
+            pick(
+                locale,
+                "Target user is required.",
+                "Hedef kullanıcı gereklidir.",
+                "Zielbenutzer ist erforderlich.",
+            )
+            .to_string()
+        })?;
         let now_ms = (self.clock)();
         self.escalation
             .set_user_points(guild_id, user_id, 0, now_ms)
             .await
-            .map_err(|e| format!("Failed to reset user points: {e}"))?;
-        Ok(format!(
-            "Reset escalation points for <@{user_id}> to **0**."
-        ))
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to reset user points: {e}"),
+                Locale::Tr => format!("Kullanıcı puanları sıfırlanamadı: {e}"),
+                Locale::De => format!("Benutzerpunkte konnten nicht zurückgesetzt werden: {e}"),
+            })?;
+        Ok(match locale {
+            Locale::En => format!("Reset escalation points for <@{user_id}> to **0**."),
+            Locale::Tr => {
+                format!("<@{user_id}> kademeli ceza puanları **0** olarak sıfırlandı.")
+            }
+            Locale::De => {
+                format!("Eskalationspunkte für <@{user_id}> auf **0** zurückgesetzt.")
+            }
+        })
     }
 
     pub(super) async fn validate_rule_exists(
         &self,
         guild_id: &str,
         rule_number: i64,
+        locale: Locale,
     ) -> Result<(), String> {
         match self.rules.get(guild_id, rule_number).await {
             Ok(_) => Ok(()),
-            Err(StoreError::RuleNotFound) => Err(format!(
-                "Rule #{rule_number} does not exist; use `/rules view` or `/rules-manage` first."
-            )),
-            Err(err) => Err(format!("Failed to validate rule #{rule_number}: {err}")),
+            Err(StoreError::RuleNotFound) => Err(match locale {
+                Locale::En => format!(
+                    "Rule #{rule_number} does not exist; use `/rules view` or `/rules-manage` first."
+                ),
+                Locale::Tr => format!(
+                    "Kural #{rule_number} mevcut değil; önce `/rules view` veya `/rules-manage` kullanın."
+                ),
+                Locale::De => format!(
+                    "Regel #{rule_number} existiert nicht; verwende zuerst `/rules view` oder `/rules-manage`."
+                ),
+            }),
+            Err(err) => Err(match locale {
+                Locale::En => format!("Failed to validate rule #{rule_number}: {err}"),
+                Locale::Tr => format!("Kural #{rule_number} doğrulanamadı: {err}"),
+                Locale::De => format!("Regel #{rule_number} konnte nicht überprüft werden: {err}"),
+            }),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn process_violation(
         &self,
         client: Arc<dyn DiscordClient>,
@@ -579,20 +953,32 @@ impl EscalationService {
         actor_id: &str,
         rule_number: i64,
         reason: &str,
+        locale: Locale,
     ) -> Result<ViolationOutcome, String> {
         if guild_id.is_empty() || user_id.is_empty() {
-            return Err("Guild and user ID are required.".to_string());
+            return Err(pick(
+                locale,
+                "Guild and user ID are required.",
+                "Sunucu ve kullanıcı kimliği gereklidir.",
+                "Server- und Benutzer-ID sind erforderlich.",
+            )
+            .to_string());
         }
         let settings = self
             .security
             .get_settings(guild_id)
             .await
-            .map_err(|e| format!("Failed to load security settings: {e}"))?;
+            .map_err(|e| match locale {
+                Locale::En => format!("Failed to load security settings: {e}"),
+                Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {e}"),
+                Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {e}"),
+            })?;
         if !settings.escalation_enabled {
             return Ok(ViolationOutcome::Disabled);
         }
 
-        self.validate_rule_exists(guild_id, rule_number).await?;
+        self.validate_rule_exists(guild_id, rule_number, locale)
+            .await?;
 
         let points = self
             .escalation
@@ -821,7 +1207,7 @@ impl EscalationTrigger for EscalationService {
         reason: &str,
     ) -> Result<Option<String>, String> {
         match self
-            .process_violation(client, guild_id, user_id, actor_id, rule_number, reason)
+            .process_violation(client, guild_id, user_id, actor_id, rule_number, reason, Locale::En)
             .await?
         {
             ViolationOutcome::Disabled | ViolationOutcome::NoPointsConfigured => Ok(None),
