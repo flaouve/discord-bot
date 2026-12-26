@@ -1438,10 +1438,15 @@ impl TemplateService {
         };
 
         let tpl_name = custom_template_display_name(tpl);
+        let code_label = pick(locale, "Code", "Kod", "Code");
         let desc_prefix = if tpl.description.trim().is_empty() {
-            format!("Code: `custom:{}`", tpl.code)
+            format!("{code_label}: `custom:{}`", tpl.code)
         } else {
-            format!("{}\nCode: `custom:{}`", tpl.description.trim(), tpl.code)
+            format!(
+                "{}\n{code_label}: `custom:{}`",
+                tpl.description.trim(),
+                tpl.code
+            )
         };
 
         let mut embed = Embed {

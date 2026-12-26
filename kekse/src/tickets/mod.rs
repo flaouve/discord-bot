@@ -1198,7 +1198,13 @@ impl TicketService {
                 }
                 return Err(match err {
                     StoreError::Validation(msg) => msg,
-                    other => format!("Failed to record ticket in database: {other}"),
+                    other => match locale {
+                        Locale::En => format!("Failed to record ticket in database: {other}"),
+                        Locale::Tr => format!("Destek bileti veritabanına kaydedilemedi: {other}"),
+                        Locale::De => {
+                            format!("Ticket konnte nicht in der Datenbank gespeichert werden: {other}")
+                        }
+                    },
                 });
             }
         };
@@ -1806,13 +1812,32 @@ impl TicketService {
                 .await
             {
                 warn!(guild_id = %interaction.guild_id, channel_id = %ch_id, error = %err, "failed to upload ticket transcript");
-                format!("Transcript upload to <#{ch_id}> failed ({err}); kept in DB.")
+                match locale {
+                    Locale::En => {
+                        format!("Transcript upload to <#{ch_id}> failed ({err}); kept in DB.")
+                    }
+                    Locale::Tr => format!(
+                        "Transkript <#{ch_id}> kanalına yüklenemedi ({err}); veritabanında saklandı."
+                    ),
+                    Locale::De => format!(
+                        "Transkript-Upload nach <#{ch_id}> fehlgeschlagen ({err}); in der Datenbank gespeichert."
+                    ),
+                }
             } else {
-                format!("Transcript sent to <#{ch_id}>.")
+                match locale {
+                    Locale::En => format!("Transcript sent to <#{ch_id}>."),
+                    Locale::Tr => format!("Transkript <#{ch_id}> kanalına gönderildi."),
+                    Locale::De => format!("Transkript an <#{ch_id}> gesendet."),
+                }
             }
         } else {
-            "Warning: no transcript log channel configured; transcript saved to DB only."
-                .to_string()
+            pick(
+                locale,
+                "Warning: no transcript log channel configured; transcript saved to DB only.",
+                "Uyarı: transkript kayıt kanalı yapılandırılmadı; transkript yalnızca veritabanına kaydedildi.",
+                "Warnung: Kein Transkript-Logkanal konfiguriert; Transkript wurde nur in der Datenbank gespeichert.",
+            )
+            .to_string()
         };
 
         // Reply before deleting the ticket channel so interaction response still succeeds.
