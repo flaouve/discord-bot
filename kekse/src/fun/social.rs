@@ -12,7 +12,7 @@ use crate::bot::types::{
     EPHEMERAL_FLAG,
 };
 use crate::fun::helpers;
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::fun_repo::{FamilyInfo, GameStats, MarriageRecord, UserInteractionSummary};
 use crate::store::FunRepo;
 
@@ -167,6 +167,7 @@ impl SocialService {
     }
 
     async fn handle_marriage(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.application_command_data() else {
             return;
         };
@@ -174,7 +175,12 @@ impl SocialService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Please choose a `/marriage` subcommand.",
+                pick(
+                    locale,
+                    "Please choose a `/marriage` subcommand.",
+                    "Lütfen bir `/marriage` alt komutu seçin.",
+                    "Bitte wähle einen `/marriage`-Unterbefehl.",
+                ),
             )
             .await;
             return;
@@ -182,7 +188,17 @@ impl SocialService {
 
         let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
         if invoker_id.is_empty() {
-            reply_ephemeral(client.as_ref(), &interaction, "Could not identify user.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Could not identify user.",
+                    "Kullanıcı belirlenemedi.",
+                    "Benutzer konnte nicht identifiziert werden.",
+                ),
+            )
+            .await;
             return;
         }
 
@@ -190,14 +206,29 @@ impl SocialService {
             "propose" => {
                 let Some(target_id) = ApplicationCommandData::get_sub_user_id(sub_opts, "user")
                 else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Please pick a user.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Please pick a user.",
+                            "Lütfen bir kullanıcı seçin.",
+                            "Bitte wähle einen Benutzer.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 if target_id == invoker_id {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You can't propose to yourself!",
+                        pick(
+                            locale,
+                            "You can't propose to yourself!",
+                            "Kendine evlilik teklif edemezsin!",
+                            "Du kannst dir nicht selbst einen Antrag machen!",
+                        ),
                     )
                     .await;
                     return;
@@ -208,7 +239,12 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Bots can't get married — try proposing to a human!",
+                        pick(
+                            locale,
+                            "Bots can't get married — try proposing to a human!",
+                            "Botlar evlenemez — bir insana teklif etmeyi dene!",
+                            "Bots können nicht heiraten — versuche es bei einem Menschen!",
+                        ),
                     )
                     .await;
                     return;
@@ -217,6 +253,7 @@ impl SocialService {
                     .map(str::trim)
                     .filter(|r| !r.is_empty())
                     .unwrap_or(DEFAULT_RING);
+                let ring_display = localize_ring(ring, locale);
 
                 match self
                     .fun_repo
@@ -225,10 +262,24 @@ impl SocialService {
                 {
                     Ok(proposal) => {
                         let embed = Embed {
-                            title: "Marriage Proposal".to_string(),
-                            description: format!(
-                                "<@{invoker_id}> is proposing to <@{target_id}> with a **{ring}**!\n\nWill you accept?"
-                            ),
+                            title: pick(
+                                locale,
+                                "Marriage Proposal",
+                                "Evlilik Teklifi",
+                                "Heiratsantrag",
+                            )
+                            .to_string(),
+                            description: match locale {
+                                Locale::En => format!(
+                                    "<@{invoker_id}> is proposing to <@{target_id}> with a **{ring}**!\n\nWill you accept?"
+                                ),
+                                Locale::Tr => format!(
+                                    "<@{invoker_id}>, <@{target_id}> kullanıcısına **{ring_display}** ile evlilik teklif ediyor!\n\nKabul ediyor musun?"
+                                ),
+                                Locale::De => format!(
+                                    "<@{invoker_id}> macht <@{target_id}> mit einem **{ring_display}** einen Heiratsantrag!\n\nNimmst du an?"
+                                ),
+                            },
                             color: Some(MARRIAGE_COLOR),
                             thumbnail: if invoker_avatar.is_empty() {
                                 None
@@ -238,7 +289,11 @@ impl SocialService {
                                 })
                             },
                             footer: Some(EmbedFooter {
-                                text: format!("Proposed by {invoker_name}"),
+                                text: match locale {
+                                    Locale::En => format!("Proposed by {invoker_name}"),
+                                    Locale::Tr => format!("Teklif eden: {invoker_name}"),
+                                    Locale::De => format!("Antrag von {invoker_name}"),
+                                },
                                 ..Default::default()
                             }),
                             ..Default::default()
@@ -247,14 +302,16 @@ impl SocialService {
                             components: vec![
                                 Component::Button {
                                     custom_id: format!("{MARRY_UI_PREFIX}acc:{}", proposal.id),
-                                    label: "Accept".to_string(),
+                                    label: pick(locale, "Accept", "Kabul Et", "Annehmen")
+                                        .to_string(),
                                     style: ButtonStyle::Success,
                                     disabled: false,
                                     url: None,
                                 },
                                 Component::Button {
                                     custom_id: format!("{MARRY_UI_PREFIX}dec:{}", proposal.id),
-                                    label: "Decline".to_string(),
+                                    label: pick(locale, "Decline", "Reddet", "Ablehnen")
+                                        .to_string(),
                                     style: ButtonStyle::Danger,
                                     disabled: false,
                                     url: None,
@@ -279,7 +336,7 @@ impl SocialService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            &friendly_marriage_error(&err.to_string()),
+                            &friendly_marriage_error(&err.to_string(), locale),
                         )
                         .await;
                     }
@@ -295,18 +352,44 @@ impl SocialService {
                         let partner = record.partner_of(target_id);
                         let (days, hours) = duration_days_hours(record.married_at_ms);
                         let embed = Embed {
-                            title: "Marriage Status".to_string(),
-                            description: format!("<@{target_id}> is married to <@{partner}>!"),
+                            title: pick(
+                                locale,
+                                "Marriage Status",
+                                "Evlilik Durumu",
+                                "Ehestatus",
+                            )
+                            .to_string(),
+                            description: match locale {
+                                Locale::En => {
+                                    format!("<@{target_id}> is married to <@{partner}>!")
+                                }
+                                Locale::Tr => {
+                                    format!("<@{target_id}>, <@{partner}> ile evli!")
+                                }
+                                Locale::De => {
+                                    format!("<@{target_id}> ist mit <@{partner}> verheiratet!")
+                                }
+                            },
                             color: Some(MARRIAGE_COLOR),
                             fields: vec![
                                 EmbedField {
-                                    name: "Ring".to_string(),
-                                    value: record.ring,
+                                    name: pick(locale, "Ring", "Yüzük", "Ring").to_string(),
+                                    value: localize_ring(&record.ring, locale).to_string(),
                                     inline: true,
                                 },
                                 EmbedField {
-                                    name: "Together For".to_string(),
-                                    value: format!("{days} days, {hours} hours"),
+                                    name: pick(
+                                        locale,
+                                        "Together For",
+                                        "Birlikte Geçen Süre",
+                                        "Zusammen seit",
+                                    )
+                                    .to_string(),
+                                    value: match locale {
+                                        Locale::En => format!("{days} days, {hours} hours"),
+                                        Locale::Tr => format!("{days} gün, {hours} saat"),
+                                        Locale::De => format!("{days} Tagen, {hours} Stunden"),
+                                    },
                                     inline: true,
                                 },
                             ],
@@ -317,8 +400,18 @@ impl SocialService {
                     }
                     Ok(None) => {
                         let embed = Embed {
-                            title: "Marriage Status".to_string(),
-                            description: format!("<@{target_id}> — Currently single"),
+                            title: pick(
+                                locale,
+                                "Marriage Status",
+                                "Evlilik Durumu",
+                                "Ehestatus",
+                            )
+                            .to_string(),
+                            description: match locale {
+                                Locale::En => format!("<@{target_id}> — Currently single"),
+                                Locale::Tr => format!("<@{target_id}> — Şu anda bekâr"),
+                                Locale::De => format!("<@{target_id}> — Derzeit ledig"),
+                            },
                             color: Some(self.default_embed_color),
                             thumbnail: target_avatar.map(|url| EmbedThumbnail { url }),
                             ..Default::default()
@@ -330,7 +423,12 @@ impl SocialService {
                         reply_ephemeral(
                             client.as_ref(),
                             &interaction,
-                            "Could not load marriage status right now.",
+                            pick(
+                                locale,
+                                "Could not load marriage status right now.",
+                                "Evlilik durumu şu anda yüklenemedi.",
+                                "Der Ehestatus konnte gerade nicht geladen werden.",
+                            ),
                         )
                         .await;
                     }
@@ -340,10 +438,24 @@ impl SocialService {
                 Ok(Some(record)) => {
                     let partner = record.partner_of(&invoker_id);
                     let embed = Embed {
-                        title: "Confirm Divorce".to_string(),
-                        description: format!(
-                            "Are you sure you want to divorce <@{partner}>? This will end your marriage immediately."
-                        ),
+                        title: pick(
+                            locale,
+                            "Confirm Divorce",
+                            "Boşanmayı Onayla",
+                            "Scheidung bestätigen",
+                        )
+                        .to_string(),
+                        description: match locale {
+                            Locale::En => format!(
+                                "Are you sure you want to divorce <@{partner}>? This will end your marriage immediately."
+                            ),
+                            Locale::Tr => format!(
+                                "<@{partner}> ile boşanmak istediğine emin misin? Bu işlem evliliğini hemen sonlandırır."
+                            ),
+                            Locale::De => format!(
+                                "Bist du sicher, dass du dich von <@{partner}> scheiden lassen möchtest? Dadurch endet eure Ehe sofort."
+                            ),
+                        },
                         color: Some(0xED4245),
                         ..Default::default()
                     };
@@ -351,14 +463,26 @@ impl SocialService {
                         components: vec![
                             Component::Button {
                                 custom_id: format!("{MARRY_UI_PREFIX}div_yes:{invoker_id}"),
-                                label: "Confirm Divorce".to_string(),
+                                label: pick(
+                                    locale,
+                                    "Confirm Divorce",
+                                    "Boşanmayı Onayla",
+                                    "Scheidung bestätigen",
+                                )
+                                .to_string(),
                                 style: ButtonStyle::Danger,
                                 disabled: false,
                                 url: None,
                             },
                             Component::Button {
                                 custom_id: format!("{MARRY_UI_PREFIX}div_no:{invoker_id}"),
-                                label: "Cancel Divorce".to_string(),
+                                label: pick(
+                                    locale,
+                                    "Cancel Divorce",
+                                    "Boşanmayı İptal Et",
+                                    "Scheidung abbrechen",
+                                )
+                                .to_string(),
                                 style: ButtonStyle::Secondary,
                                 disabled: false,
                                 url: None,
@@ -384,7 +508,12 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "You are not currently married.",
+                        pick(
+                            locale,
+                            "You are not currently married.",
+                            "Şu anda evli değilsin.",
+                            "Du bist derzeit nicht verheiratet.",
+                        ),
                     )
                     .await;
                 }
@@ -393,7 +522,12 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Could not check your marriage status right now.",
+                        pick(
+                            locale,
+                            "Could not check your marriage status right now.",
+                            "Evlilik durumun şu anda kontrol edilemedi.",
+                            "Dein Ehestatus konnte gerade nicht überprüft werden.",
+                        ),
                     )
                     .await;
                 }
@@ -402,7 +536,12 @@ impl SocialService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Unknown `/marriage` subcommand.",
+                    pick(
+                        locale,
+                        "Unknown `/marriage` subcommand.",
+                        "Bilinmeyen `/marriage` alt komutu.",
+                        "Unbekannter `/marriage`-Unterbefehl.",
+                    ),
                 )
                 .await;
             }
@@ -414,6 +553,7 @@ impl SocialService {
         client: Arc<dyn DiscordClient>,
         interaction: Interaction,
     ) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.message_component_data() else {
             return;
         };
@@ -422,13 +562,33 @@ impl SocialService {
         };
         let (clicker_id, _, _) = helpers::invoker_info(&interaction);
         if clicker_id.is_empty() {
-            reply_ephemeral(client.as_ref(), &interaction, "Could not identify user.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Could not identify user.",
+                    "Kullanıcı belirlenemedi.",
+                    "Benutzer konnte nicht identifiziert werden.",
+                ),
+            )
+            .await;
             return;
         }
 
         if let Some(id_str) = rest.strip_prefix("acc:") {
             let Ok(proposal_id) = id_str.parse::<i64>() else {
-                reply_ephemeral(client.as_ref(), &interaction, "Invalid proposal ID.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Invalid proposal ID.",
+                        "Geçersiz teklif kimliği.",
+                        "Ungültige Antrags-ID.",
+                    ),
+                )
+                .await;
                 return;
             };
             match self
@@ -437,16 +597,28 @@ impl SocialService {
                 .await
             {
                 Ok(record) => {
+                    let ring_display = localize_ring(&record.ring, locale);
                     let embed = Embed {
-                        title: "Just Married!".to_string(),
-                        description: format!(
-                            "<@{}> and <@{}> are now married with a **{}**!",
-                            record.user_a, record.user_b, record.ring
-                        ),
+                        title: pick(locale, "Just Married!", "Yeni Evli!", "Frisch verheiratet!")
+                            .to_string(),
+                        description: match locale {
+                            Locale::En => format!(
+                                "<@{}> and <@{}> are now married with a **{}**!",
+                                record.user_a, record.user_b, record.ring
+                            ),
+                            Locale::Tr => format!(
+                                "<@{}> ve <@{}> artık **{ring_display}** ile evli!",
+                                record.user_a, record.user_b
+                            ),
+                            Locale::De => format!(
+                                "<@{}> und <@{}> sind jetzt mit einem **{ring_display}** verheiratet!",
+                                record.user_a, record.user_b
+                            ),
+                        },
                         color: Some(MARRIAGE_COLOR),
                         ..Default::default()
                     };
-                    let components = disabled_proposal_buttons(proposal_id);
+                    let components = disabled_proposal_buttons(proposal_id, locale);
                     respond(
                         client.as_ref(),
                         &interaction,
@@ -465,7 +637,7 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        &friendly_marriage_error(&err.to_string()),
+                        &friendly_marriage_error(&err.to_string(), locale),
                     )
                     .await;
                 }
@@ -475,7 +647,17 @@ impl SocialService {
 
         if let Some(id_str) = rest.strip_prefix("dec:") {
             let Ok(proposal_id) = id_str.parse::<i64>() else {
-                reply_ephemeral(client.as_ref(), &interaction, "Invalid proposal ID.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Invalid proposal ID.",
+                        "Geçersiz teklif kimliği.",
+                        "Ungültige Antrags-ID.",
+                    ),
+                )
+                .await;
                 return;
             };
             match self
@@ -485,15 +667,31 @@ impl SocialService {
             {
                 Ok(proposal) => {
                     let embed = Embed {
-                        title: "Proposal Declined".to_string(),
-                        description: format!(
-                            "The marriage proposal between <@{}> and <@{}> was declined.",
-                            proposal.proposer_id, proposal.target_id
-                        ),
+                        title: pick(
+                            locale,
+                            "Proposal Declined",
+                            "Teklif Reddedildi",
+                            "Antrag abgelehnt",
+                        )
+                        .to_string(),
+                        description: match locale {
+                            Locale::En => format!(
+                                "The marriage proposal between <@{}> and <@{}> was declined.",
+                                proposal.proposer_id, proposal.target_id
+                            ),
+                            Locale::Tr => format!(
+                                "<@{}> ile <@{}> arasındaki evlilik teklifi reddedildi.",
+                                proposal.proposer_id, proposal.target_id
+                            ),
+                            Locale::De => format!(
+                                "Der Heiratsantrag zwischen <@{}> und <@{}> wurde abgelehnt.",
+                                proposal.proposer_id, proposal.target_id
+                            ),
+                        },
                         color: Some(0x95A5A6),
                         ..Default::default()
                     };
-                    let components = disabled_proposal_buttons(proposal_id);
+                    let components = disabled_proposal_buttons(proposal_id, locale);
                     respond(
                         client.as_ref(),
                         &interaction,
@@ -512,7 +710,7 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        &friendly_marriage_error(&err.to_string()),
+                        &friendly_marriage_error(&err.to_string(), locale),
                     )
                     .await;
                 }
@@ -525,20 +723,39 @@ impl SocialService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Only the user who started this divorce can confirm it.",
+                    pick(
+                        locale,
+                        "Only the user who started this divorce can confirm it.",
+                        "Bu boşanmayı yalnızca başlatan kullanıcı onaylayabilir.",
+                        "Nur der Benutzer, der diese Scheidung gestartet hat, kann sie bestätigen.",
+                    ),
                 )
                 .await;
                 return;
             }
-            let components = disabled_divorce_buttons(owner_id);
+            let components = disabled_divorce_buttons(owner_id, locale);
             match self.fun_repo.divorce(&clicker_id).await {
                 Ok(Some(record)) => {
                     let partner = record.partner_of(&clicker_id);
                     let embed = Embed {
-                        title: "Divorce Finalized".to_string(),
-                        description: format!(
-                            "<@{clicker_id}> and <@{partner}> are no longer married."
-                        ),
+                        title: pick(
+                            locale,
+                            "Divorce Finalized",
+                            "Boşanma Tamamlandı",
+                            "Scheidung abgeschlossen",
+                        )
+                        .to_string(),
+                        description: match locale {
+                            Locale::En => format!(
+                                "<@{clicker_id}> and <@{partner}> are no longer married."
+                            ),
+                            Locale::Tr => {
+                                format!("<@{clicker_id}> ve <@{partner}> artık evli değil.")
+                            }
+                            Locale::De => format!(
+                                "<@{clicker_id}> und <@{partner}> sind nicht mehr verheiratet."
+                            ),
+                        },
                         color: Some(0x95A5A6),
                         ..Default::default()
                     };
@@ -558,8 +775,15 @@ impl SocialService {
                 }
                 Ok(None) => {
                     let embed = Embed {
-                        title: "Marriage Status".to_string(),
-                        description: "You are not currently married.".to_string(),
+                        title: pick(locale, "Marriage Status", "Evlilik Durumu", "Ehestatus")
+                            .to_string(),
+                        description: pick(
+                            locale,
+                            "You are not currently married.",
+                            "Şu anda evli değilsin.",
+                            "Du bist derzeit nicht verheiratet.",
+                        )
+                        .to_string(),
                         color: Some(self.default_embed_color),
                         ..Default::default()
                     };
@@ -582,7 +806,12 @@ impl SocialService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        "Could not process divorce right now.",
+                        pick(
+                            locale,
+                            "Could not process divorce right now.",
+                            "Boşanma işlemi şu anda gerçekleştirilemedi.",
+                            "Die Scheidung konnte gerade nicht verarbeitet werden.",
+                        ),
                     )
                     .await;
                 }
@@ -595,14 +824,31 @@ impl SocialService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Only the user who started this divorce can cancel it.",
+                    pick(
+                        locale,
+                        "Only the user who started this divorce can cancel it.",
+                        "Bu boşanmayı yalnızca başlatan kullanıcı iptal edebilir.",
+                        "Nur der Benutzer, der diese Scheidung gestartet hat, kann sie abbrechen.",
+                    ),
                 )
                 .await;
                 return;
             }
             let embed = Embed {
-                title: "Divorce Cancelled".to_string(),
-                description: "Your marriage remains intact.".to_string(),
+                title: pick(
+                    locale,
+                    "Divorce Cancelled",
+                    "Boşanma İptal Edildi",
+                    "Scheidung abgebrochen",
+                )
+                .to_string(),
+                description: pick(
+                    locale,
+                    "Your marriage remains intact.",
+                    "Evliliğin devam ediyor.",
+                    "Deine Ehe bleibt bestehen.",
+                )
+                .to_string(),
                 color: Some(MARRIAGE_COLOR),
                 ..Default::default()
             };
@@ -613,7 +859,7 @@ impl SocialService {
                     kind: InteractionResponseType::UpdateMessage,
                     data: Some(InteractionResponseData {
                         embeds: vec![embed],
-                        components: disabled_divorce_buttons(owner_id),
+                        components: disabled_divorce_buttons(owner_id, locale),
                         ..Default::default()
                     }),
                 },
@@ -623,13 +869,24 @@ impl SocialService {
     }
 
     async fn handle_profile(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.application_command_data() else {
             return;
         };
         let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
         let target_id = data.get_user_id("user").unwrap_or(&invoker_id);
         if target_id.is_empty() {
-            reply_ephemeral(client.as_ref(), &interaction, "Could not identify user.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Could not identify user.",
+                    "Kullanıcı belirlenemedi.",
+                    "Benutzer konnte nicht identifiziert werden.",
+                ),
+            )
+            .await;
             return;
         }
         let target_name = target_display_name(data, target_id, &invoker_id, &invoker_name);
@@ -647,37 +904,54 @@ impl SocialService {
                 reply_ephemeral(
                     client.as_ref(),
                     &interaction,
-                    "Could not load profile right now.",
+                    pick(
+                        locale,
+                        "Could not load profile right now.",
+                        "Profil şu anda yüklenemedi.",
+                        "Das Profil konnte gerade nicht geladen werden.",
+                    ),
                 )
                 .await;
                 return;
             }
         };
 
+        let none_yet = pick(locale, "None yet", "Henüz yok", "Noch keine");
         let fav_text = summary
             .favorite_action
             .as_ref()
             .map(|(a, c)| format!("`{a}` ({c})"))
-            .unwrap_or_else(|| "None yet".to_string());
+            .unwrap_or_else(|| none_yet.to_string());
         let top_partner_text = summary
             .top_partner
             .as_ref()
             .map(|(p, c)| format!("<@{p}> ({c})"))
-            .unwrap_or_else(|| "None yet".to_string());
+            .unwrap_or_else(|| none_yet.to_string());
 
         let marriage_text = match &marriage {
             Some(m) => {
                 let (days, hours) = duration_days_hours(m.married_at_ms);
-                format!(
-                    "<@{}> • {} ({days}d {hours}h)",
-                    m.partner_of(target_id),
-                    m.ring
-                )
+                let ring_display = localize_ring(&m.ring, locale);
+                match locale {
+                    Locale::En => format!(
+                        "<@{}> • {} ({days}d {hours}h)",
+                        m.partner_of(target_id),
+                        m.ring
+                    ),
+                    Locale::Tr => format!(
+                        "<@{}> • {ring_display} ({days}g {hours}sa)",
+                        m.partner_of(target_id)
+                    ),
+                    Locale::De => format!(
+                        "<@{}> • {ring_display} ({days}T {hours}Std)",
+                        m.partner_of(target_id)
+                    ),
+                }
             }
-            None => "Currently single".to_string(),
+            None => pick(locale, "Currently single", "Şu anda bekâr", "Derzeit ledig").to_string(),
         };
 
-        let family_text = format_family(&family);
+        let family_text = format_family_loc(&family, locale);
 
         let total_wins: i64 = game_stats.iter().map(|s| s.wins).sum();
         let total_losses: i64 = game_stats.iter().map(|s| s.losses).sum();
@@ -690,53 +964,87 @@ impl SocialService {
 
         let badges = compute_badges(&summary, marriage.as_ref(), &family, &game_stats);
         let badges_text = if badges.is_empty() {
-            "None yet".to_string()
+            none_yet.to_string()
         } else {
-            badges.join(" • ")
+            badges
+                .into_iter()
+                .map(|b| localize_badge(b, locale))
+                .collect::<Vec<_>>()
+                .join(" • ")
         };
 
         let embed = Embed {
-            title: format!("{target_name}'s Profile"),
+            title: match locale {
+                Locale::En => format!("{target_name}'s Profile"),
+                Locale::Tr => format!("{target_name} Profili"),
+                Locale::De => format!("Profil von {target_name}"),
+            },
             color: Some(self.default_embed_color),
             thumbnail: target_avatar.map(|url| EmbedThumbnail { url }),
             fields: vec![
                 EmbedField {
-                    name: "Interactions".to_string(),
-                    value: format!(
-                        "Given: **{}** • Received: **{}**",
-                        summary.total_given, summary.total_received
-                    ),
+                    name: pick(locale, "Interactions", "Etkileşimler", "Interaktionen")
+                        .to_string(),
+                    value: match locale {
+                        Locale::En => format!(
+                            "Given: **{}** • Received: **{}**",
+                            summary.total_given, summary.total_received
+                        ),
+                        Locale::Tr => format!(
+                            "Verilen: **{}** • Alınan: **{}**",
+                            summary.total_given, summary.total_received
+                        ),
+                        Locale::De => format!(
+                            "Gegeben: **{}** • Erhalten: **{}**",
+                            summary.total_given, summary.total_received
+                        ),
+                    },
                     inline: true,
                 },
                 EmbedField {
-                    name: "Favorite Reaction".to_string(),
+                    name: pick(
+                        locale,
+                        "Favorite Reaction",
+                        "Favori Tepki",
+                        "Lieblingsreaktion",
+                    )
+                    .to_string(),
                     value: fav_text,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Top Partner".to_string(),
+                    name: pick(locale, "Top Partner", "En İyi Partner", "Top-Partner").to_string(),
                     value: top_partner_text,
                     inline: true,
                 },
                 EmbedField {
-                    name: "Marriage".to_string(),
+                    name: pick(locale, "Marriage", "Evlilik", "Ehe").to_string(),
                     value: marriage_text,
                     inline: false,
                 },
                 EmbedField {
-                    name: "Family".to_string(),
+                    name: pick(locale, "Family", "Aile", "Familie").to_string(),
                     value: family_text,
                     inline: false,
                 },
                 EmbedField {
-                    name: "Game Stats".to_string(),
-                    value: format!(
-                        "**{total_wins}W / {total_losses}L / {total_draws}D** • Roulette Points: **{roulette_points}**"
-                    ),
+                    name: pick(locale, "Game Stats", "Oyun İstatistikleri", "Spielstatistiken")
+                        .to_string(),
+                    value: match locale {
+                        Locale::En => format!(
+                            "**{total_wins}W / {total_losses}L / {total_draws}D** • Roulette Points: **{roulette_points}**"
+                        ),
+                        Locale::Tr => format!(
+                            "**{total_wins}G / {total_losses}M / {total_draws}B** • Rulet Puanı: **{roulette_points}**"
+                        ),
+                        Locale::De => format!(
+                            "**{total_wins}S / {total_losses}N / {total_draws}U** • Roulette-Punkte: **{roulette_points}**"
+                        ),
+                    },
                     inline: false,
                 },
                 EmbedField {
-                    name: "Badges".to_string(),
+                    name: pick(locale, "Badges", "Rozetler", "Abzeichen").to_string(),
                     value: badges_text,
                     inline: false,
                 },
@@ -748,33 +1056,51 @@ impl SocialService {
     }
 
     async fn handle_vibe(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
+        let locale = Locale::from_interaction(&interaction);
         let Some(data) = interaction.application_command_data() else {
             return;
         };
         let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
         let target_id = data.get_user_id("user").unwrap_or(&invoker_id);
         if target_id.is_empty() {
-            reply_ephemeral(client.as_ref(), &interaction, "Could not identify user.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Could not identify user.",
+                    "Kullanıcı belirlenemedi.",
+                    "Benutzer konnte nicht identifiziert werden.",
+                ),
+            )
+            .await;
             return;
         }
         let target_name = target_display_name(data, target_id, &invoker_id, &invoker_name);
         let target_avatar = target_avatar_url(data, target_id, &invoker_id, &invoker_avatar);
         let date_utc = Utc::now().format("%Y-%m-%d").to_string();
         let vibe = compute_daily_vibe(target_id, &date_utc);
+        let mood = localize_vibe_mood(vibe.mood_title, locale);
+        let reading = localize_vibe_reading(vibe.mood_title, vibe.reading, locale);
+        let color_name = localize_vibe_color(vibe.color_name, locale);
 
         let embed = Embed {
-            title: format!("{target_name}'s Daily Vibe — {}", vibe.mood_title),
-            description: format!("{} **{}%**\n\n{}", vibe.bar, vibe.score, vibe.reading),
+            title: match locale {
+                Locale::En => format!("{target_name}'s Daily Vibe — {mood}"),
+                Locale::Tr => format!("{target_name} Günlük Enerji — {mood}"),
+                Locale::De => format!("Tages-Vibe von {target_name} — {mood}"),
+            },
+            description: format!("{} **{}%**\n\n{}", vibe.bar, vibe.score, reading),
             color: Some(vibe.color_hex),
             thumbnail: target_avatar.map(|url| EmbedThumbnail { url }),
             fields: vec![
                 EmbedField {
-                    name: "Aura Color".to_string(),
-                    value: format!("{} (`#{:06X}`)", vibe.color_name, vibe.color_hex),
+                    name: pick(locale, "Aura Color", "Aura Rengi", "Aurafarbe").to_string(),
+                    value: format!("{color_name} (`#{:06X}`)", vibe.color_hex),
                     inline: true,
                 },
                 EmbedField {
-                    name: "Date (UTC)".to_string(),
+                    name: pick(locale, "Date (UTC)", "Tarih (UTC)", "Datum (UTC)").to_string(),
                     value: vibe.date_utc,
                     inline: true,
                 },
@@ -993,7 +1319,7 @@ fn duration_days_hours(married_at_ms: i64) -> (i64, i64) {
     (days, hours)
 }
 
-fn format_family_line(label: &str, entries: &[(String, i64)], max_len: usize) -> String {
+fn format_family_line(label: &str, entries: &[(String, i64)], max_len: usize, locale: Locale) -> String {
     let prefix = format!("{label} ({}): ", entries.len());
     let mut out = prefix.clone();
     for (idx, (id, _)) in entries.iter().enumerate() {
@@ -1001,15 +1327,24 @@ fn format_family_line(label: &str, entries: &[(String, i64)], max_len: usize) ->
         let mention = format!("<@{id}>");
         let remaining = entries.len() - idx;
         let suffix_after_this = if remaining > 1 {
-            format!(" ...and {} more", remaining - 1)
+            match locale {
+                Locale::En => format!(" ...and {} more", remaining - 1),
+                Locale::Tr => format!(" ...ve {} kişi daha", remaining - 1),
+                Locale::De => format!(" ...und {} weitere", remaining - 1),
+            }
         } else {
             String::new()
         };
         if out.len() + sep.len() + mention.len() + suffix_after_this.len() > max_len {
+            let more_text = match locale {
+                Locale::En => format!("...and {remaining} more"),
+                Locale::Tr => format!("...ve {remaining} kişi daha"),
+                Locale::De => format!("...und {remaining} weitere"),
+            };
             let overflow = if idx == 0 {
-                format!("...and {remaining} more")
+                more_text
             } else {
-                format!(" ...and {remaining} more")
+                format!(" {more_text}")
             };
             out.push_str(&overflow);
             break;
@@ -1020,24 +1355,168 @@ fn format_family_line(label: &str, entries: &[(String, i64)], max_len: usize) ->
     out
 }
 
-fn format_family(family: &FamilyInfo) -> String {
+fn format_family_loc(family: &FamilyInfo, locale: Locale) -> String {
     if family.parents.is_empty() && family.children.is_empty() {
-        return "No family members yet".to_string();
+        return pick(
+            locale,
+            "No family members yet",
+            "Henüz aile üyesi yok",
+            "Noch keine Familienmitglieder",
+        )
+        .to_string();
     }
     let both = !family.parents.is_empty() && !family.children.is_empty();
     let per_line_max = if both { 500 } else { 1000 };
     let mut lines = Vec::new();
     if !family.parents.is_empty() {
-        lines.push(format_family_line("Parents", &family.parents, per_line_max));
+        lines.push(format_family_line(
+            pick(locale, "Parents", "Ebeveynler", "Eltern"),
+            &family.parents,
+            per_line_max,
+            locale,
+        ));
     }
     if !family.children.is_empty() {
         lines.push(format_family_line(
-            "Children",
+            pick(locale, "Children", "Çocuklar", "Kinder"),
             &family.children,
             per_line_max,
+            locale,
         ));
     }
     lines.join("\n")
+}
+
+fn localize_badge<'a>(badge: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return badge;
+    }
+    match badge {
+        "Heartwarmer" => pick(locale, badge, "Kalp Isıtıcı", "Herzenswärmer"),
+        "Chaos Agent" => pick(locale, badge, "Kaos Ajanı", "Chaos-Agent"),
+        "Soulbound" => pick(locale, badge, "Ruh Bağlı", "Seelenverbunden"),
+        "Family Tree" => pick(locale, badge, "Aile Ağacı", "Stammbaum"),
+        "High Roller" => pick(locale, badge, "Yüksek Oynayan", "High Roller"),
+        "Game Master" => pick(locale, badge, "Oyun Ustası", "Spielmeister"),
+        "Social Butterfly" => pick(locale, badge, "Sosyal Kelebek", "Geselliger Mensch"),
+        _ => badge,
+    }
+}
+
+fn localize_ring<'a>(ring: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return ring;
+    }
+    match ring {
+        "Diamond Ring" => pick(locale, ring, "Pırlanta Yüzük", "Diamantring"),
+        "Gold Ring" => pick(locale, ring, "Altın Yüzük", "Goldring"),
+        "Rose Gold Ring" => pick(locale, ring, "Rose Altın Yüzük", "Roségoldring"),
+        "Obsidian Band" => pick(locale, ring, "Obsidyen Alyans", "Obsidian-Ring"),
+        "Cookie Ring" => pick(locale, ring, "Kurabiye Yüzük", "Keks-Ring"),
+        _ => ring,
+    }
+}
+
+fn localize_vibe_color<'a>(color_name: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return color_name;
+    }
+    match color_name {
+        "Solar Gold" => pick(locale, color_name, "Güneş Altını", "Sonnengold"),
+        "Electric Cyan" => pick(locale, color_name, "Elektrik Camgöbeği", "Elektrisches Cyan"),
+        "Sakura Pink" => pick(locale, color_name, "Sakura Pembesi", "Sakura-Rosa"),
+        "Royal Violet" => pick(locale, color_name, "Kraliyet Moru", "Königsviolett"),
+        "Mint Glow" => pick(locale, color_name, "Nane Işıltısı", "Minzglanz"),
+        "Ember Coral" => pick(locale, color_name, "Kor Mercan", "Glutkoralle"),
+        "Midnight Indigo" => pick(locale, color_name, "Gece Çiviti", "Mitternachtsindigo"),
+        "Amber Honey" => pick(locale, color_name, "Kehribar Bal", "Bernsteinhonig"),
+        "Arctic Ice" => pick(locale, color_name, "Arktik Buz", "Arktiseis"),
+        "Emerald Spark" => pick(locale, color_name, "Zümrüt Kıvılcım", "Smaragdfunke"),
+        "Velvet Plum" => pick(locale, color_name, "Kadife Erik", "Samtpflaume"),
+        "Peach Fizz" => pick(locale, color_name, "Şeftali Köpüğü", "Pfirsichsprudel"),
+        _ => color_name,
+    }
+}
+
+fn localize_vibe_mood<'a>(mood: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return mood;
+    }
+    match mood {
+        "Low-Battery Gremlin" => pick(locale, mood, "Düşük Pil Gremlini", "Energiespar-Gremlin"),
+        "Chaotic Drizzle" => pick(locale, mood, "Kaotik Çisenti", "Chaotischer Nieselregen"),
+        "Nap Enthusiast" => pick(locale, mood, "Şekerleme Meraklısı", "Nickerchen-Fan"),
+        "Steady Cruiser" => pick(locale, mood, "Dengeli Yolcu", "Ruhiger Fahrer"),
+        "Cozy Wavelength" => pick(locale, mood, "Rahat Frekans", "Gemütliche Wellenlänge"),
+        "Curious Spark" => pick(locale, mood, "Meraklı Kıvılcım", "Neugieriger Funke"),
+        "Main-Character Energy" => pick(locale, mood, "Başrol Enerjisi", "Hauptcharakter-Energie"),
+        "Golden Aura" => pick(locale, mood, "Altın Aura", "Goldene Aura"),
+        "Unstoppable Momentum" => pick(locale, mood, "Durdurulamaz İvme", "Unaufhaltsamer Schwung"),
+        _ => mood,
+    }
+}
+
+fn localize_vibe_reading<'a>(mood: &str, en_reading: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return en_reading;
+    }
+    match mood {
+        "Low-Battery Gremlin" => pick(
+            locale,
+            en_reading,
+            "Bugün tam battaniye, atıştırmalık ve gelen kutusunu görmezden gelme günü.",
+            "Heute ist eindeutig ein Decke-Snacks-und-Posteingang-ignorieren-Tag.",
+        ),
+        "Chaotic Drizzle" => pick(
+            locale,
+            en_reading,
+            "Küçük aksilikler sana komplo kuruyor, buzlu kahveyle güçlü karşılık ver.",
+            "Kleine Pannen verschwören sich gegen dich — kontere mit Eiskaffee.",
+        ),
+        "Nap Enthusiast" => pick(
+            locale,
+            en_reading,
+            "Auran 'salt okunur mod' diyor. Sadece gerçek kurabiye düşüren görevleri yap.",
+            "Deine Aura sagt ‚Nur-Lese-Modus‘. Mach nur Quests, die echte Kekse droppen.",
+        ),
+        "Steady Cruiser" => pick(
+            locale,
+            en_reading,
+            "Sinyalin temiz ve dengeli. Can sıkan bir işi bitirip övünmek için harika bir gün.",
+            "Dein Signal ist klar und ausgeglichen. Super Tag, um eine nervige Aufgabe abzuhaken.",
+        ),
+        "Cozy Wavelength" => pick(
+            locale,
+            en_reading,
+            "Güvenilir yan görev enerjisi yayıyorsun — iyi mizah, keskin zamanlama, sıfır drama.",
+            "Du strahlst verlässliche Nebenquest-Energie aus — guter Humor, gutes Timing, kein Drama.",
+        ),
+        "Curious Spark" => pick(
+            locale,
+            en_reading,
+            "Sohbetinde tuhaf derecede tatlı bir şey belirmek üzere. Tepki memlerini hazır tut.",
+            "Etwas unerwartet Schönes taucht gleich in deinem Chat auf. Halte deine Memes bereit.",
+        ),
+        "Main-Character Energy" => pick(
+            locale,
+            en_reading,
+            "Evren bugün aux kablosunu sana verdi. Bir sonraki fikrin tam isabet olacak.",
+            "Das Universum hat dir heute das Aux-Kabel gegeben. Dein nächster Pitch sitzt.",
+        ),
+        "Golden Aura" => pick(
+            locale,
+            en_reading,
+            "Zirve çekicilik ve keskin içgüdüler. Bir otomatla tartışmayı bile kazanabilirsin.",
+            "Maximales Charisma und scharfer Instinkt. Du könntest einen Streit mit einem Automaten gewinnen.",
+        ),
+        "Unstoppable Momentum" => pick(
+            locale,
+            en_reading,
+            "Yüksek şans, net odak ve kusursuz zamanlama. Bu enerjiyi cesur bir şeye harca.",
+            "Viel Glück, klarer Fokus und perfektes Timing. Nutze diesen Schub für etwas Mutiges.",
+        ),
+        _ => en_reading,
+    }
 }
 
 fn target_display_name(
@@ -1082,19 +1561,19 @@ fn target_avatar_url(
     }
 }
 
-fn disabled_proposal_buttons(proposal_id: i64) -> Vec<ActionRow> {
+fn disabled_proposal_buttons(proposal_id: i64, locale: Locale) -> Vec<ActionRow> {
     vec![ActionRow {
         components: vec![
             Component::Button {
                 custom_id: format!("{MARRY_UI_PREFIX}acc:{proposal_id}"),
-                label: "Accept".to_string(),
+                label: pick(locale, "Accept", "Kabul Et", "Annehmen").to_string(),
                 style: ButtonStyle::Success,
                 disabled: true,
                 url: None,
             },
             Component::Button {
                 custom_id: format!("{MARRY_UI_PREFIX}dec:{proposal_id}"),
-                label: "Decline".to_string(),
+                label: pick(locale, "Decline", "Reddet", "Ablehnen").to_string(),
                 style: ButtonStyle::Danger,
                 disabled: true,
                 url: None,
@@ -1103,19 +1582,31 @@ fn disabled_proposal_buttons(proposal_id: i64) -> Vec<ActionRow> {
     }]
 }
 
-fn disabled_divorce_buttons(owner_id: &str) -> Vec<ActionRow> {
+fn disabled_divorce_buttons(owner_id: &str, locale: Locale) -> Vec<ActionRow> {
     vec![ActionRow {
         components: vec![
             Component::Button {
                 custom_id: format!("{MARRY_UI_PREFIX}div_yes:{owner_id}"),
-                label: "Confirm Divorce".to_string(),
+                label: pick(
+                    locale,
+                    "Confirm Divorce",
+                    "Boşanmayı Onayla",
+                    "Scheidung bestätigen",
+                )
+                .to_string(),
                 style: ButtonStyle::Danger,
                 disabled: true,
                 url: None,
             },
             Component::Button {
                 custom_id: format!("{MARRY_UI_PREFIX}div_no:{owner_id}"),
-                label: "Cancel Divorce".to_string(),
+                label: pick(
+                    locale,
+                    "Cancel Divorce",
+                    "Boşanmayı İptal Et",
+                    "Scheidung abbrechen",
+                )
+                .to_string(),
                 style: ButtonStyle::Secondary,
                 disabled: true,
                 url: None,
@@ -1124,21 +1615,63 @@ fn disabled_divorce_buttons(owner_id: &str) -> Vec<ActionRow> {
     }]
 }
 
-fn friendly_marriage_error(msg: &str) -> String {
+fn friendly_marriage_error(msg: &str, locale: Locale) -> String {
     if msg.contains("proposer is already married") {
-        "You are already married!".to_string()
+        pick(
+            locale,
+            "You are already married!",
+            "Zaten evlisin!",
+            "Du bist bereits verheiratet!",
+        )
+        .to_string()
     } else if msg.contains("target is already married") {
-        "That user is already married!".to_string()
+        pick(
+            locale,
+            "That user is already married!",
+            "Bu kullanıcı zaten evli!",
+            "Dieser Benutzer ist bereits verheiratet!",
+        )
+        .to_string()
     } else if msg.contains("only the target may accept") {
-        "Only the person who was proposed to can accept this proposal.".to_string()
+        pick(
+            locale,
+            "Only the person who was proposed to can accept this proposal.",
+            "Bu teklifi yalnızca teklif edilen kişi kabul edebilir.",
+            "Nur die Person, der der Antrag gemacht wurde, kann ihn annehmen.",
+        )
+        .to_string()
     } else if msg.contains("only the proposer or target may decline") {
-        "Only the proposer or target can decline this proposal.".to_string()
+        pick(
+            locale,
+            "Only the proposer or target can decline this proposal.",
+            "Bu teklifi yalnızca teklif eden veya edilen kişi reddedebilir.",
+            "Nur der Antragsteller oder das Ziel kann diesen Antrag ablehnen.",
+        )
+        .to_string()
     } else if msg.contains("proposal is already") {
-        "This proposal has already been answered.".to_string()
+        pick(
+            locale,
+            "This proposal has already been answered.",
+            "Bu teklif zaten yanıtlandı.",
+            "Dieser Antrag wurde bereits beantwortet.",
+        )
+        .to_string()
     } else if msg.contains("proposal not found") {
-        "That marriage proposal could not be found.".to_string()
+        pick(
+            locale,
+            "That marriage proposal could not be found.",
+            "Bu evlilik teklifi bulunamadı.",
+            "Dieser Heiratsantrag konnte nicht gefunden werden.",
+        )
+        .to_string()
     } else {
-        "Could not complete that marriage action right now.".to_string()
+        pick(
+            locale,
+            "Could not complete that marriage action right now.",
+            "Bu evlilik işlemi şu anda tamamlanamadı.",
+            "Diese Eheaktion konnte gerade nicht abgeschlossen werden.",
+        )
+        .to_string()
     }
 }
 

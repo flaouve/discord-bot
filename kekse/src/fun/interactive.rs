@@ -9,7 +9,7 @@ use crate::bot::types::{
     CommandOptionDef, CommandOptionType, Component, Embed, EmbedAuthor, EmbedImage, Interaction,
     InteractionResponse, InteractionResponseData, InteractionResponseType,
 };
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{FunRepo, StoreError};
 
 use super::gif::GifProvider;
@@ -501,12 +501,33 @@ async fn handle_command(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid command payload.",
+                "Geçersiz komut verisi.",
+                "Ungültige Befehlsdaten.",
+            ),
+        )
+        .await;
         return;
     };
     let Some((sub, sub_opts)) = data.subcommand() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Please choose a subcommand.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Please choose a subcommand.",
+                "Lütfen bir alt komut seçin.",
+                "Bitte wähle einen Unterbefehl.",
+            ),
+        )
+        .await;
         return;
     };
 
@@ -515,7 +536,17 @@ async fn handle_command(
         "adopt" => handle_adopt_command(svc, client, &interaction, data, sub_opts).await,
         other => {
             let Some(spec) = find_reaction(other) else {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown interactive action.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown interactive action.",
+                        "Bilinmeyen etkileşimli eylem.",
+                        "Unbekannte interaktive Aktion.",
+                    ),
+                )
+                .await;
                 return;
             };
             handle_reaction_command(svc, client, &interaction, spec, sub_opts).await;
@@ -530,6 +561,7 @@ async fn handle_reaction_command(
     spec: &'static ReactionSpec,
     sub_opts: &[CommandOption],
 ) {
+    let locale = Locale::from_interaction(interaction);
     let (actor_id, actor_name, actor_avatar) = helpers::invoker_info(interaction);
     let target_id = ApplicationCommandData::get_sub_user_id(sub_opts, "user")
         .map(str::trim)
@@ -539,7 +571,12 @@ async fn handle_reaction_command(
         reply_ephemeral(
             client.as_ref(),
             interaction,
-            "Please select a user for this reaction.",
+            pick(
+                locale,
+                "Please select a user for this reaction.",
+                "Lütfen bu tepki için bir kullanıcı seçin.",
+                "Bitte wähle einen Benutzer für diese Reaktion.",
+            ),
         )
         .await;
         return;
@@ -565,26 +602,25 @@ async fn handle_reaction_command(
             .increment_interaction(&actor_id, tid, spec.cmd)
             .await
         {
-            Ok(count) => format!(
-                "You {} <@{tid}> for the {} time!",
-                spec.past_verb,
-                helpers::ordinal(count)
-            ),
+            Ok(count) => format_reaction_description(spec.cmd, spec.past_verb, tid, Some(count), locale),
             Err(err) => {
                 error!(error = %err, action = spec.cmd, "failed to increment interaction counter");
-                format!("You {} <@{tid}>!", spec.past_verb)
+                format_reaction_description(spec.cmd, spec.past_verb, tid, None, locale)
             }
         }
     } else {
-        format!("<@{actor_id}> {}", spec.solo_text)
+        format!(
+            "<@{actor_id}> {}",
+            reaction_solo_text(spec.cmd, spec.solo_text, locale)
+        )
     };
 
     let image = fetch_embed_image(svc.gif_provider.as_ref(), spec.cmd).await;
     let target_slot = target_id.unwrap_or("0");
-    let components = reaction_buttons_row(spec.buttons, &actor_id, target_slot);
+    let components = reaction_buttons_row(spec.buttons, &actor_id, target_slot, locale);
 
     let embed = Embed {
-        title: spec.title.to_string(),
+        title: reaction_title(spec.cmd, spec.title, locale).to_string(),
         description,
         color: Some(spec.color),
         author: Some(EmbedAuthor {
@@ -620,13 +656,24 @@ async fn handle_react_button(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(comp) = interaction.message_component_data() else {
         return;
     };
     let Some((action_key, orig_actor_id, orig_target_id)) =
         parse_three_parts(&comp.custom_id, REACT_UI_PREFIX)
     else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid reaction button.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid reaction button.",
+                "Geçersiz tepki butonu.",
+                "Ungültige Reaktionsschaltfläche.",
+            ),
+        )
+        .await;
         return;
     };
 
@@ -636,7 +683,12 @@ async fn handle_react_button(
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "Only the target of this reaction can use this button.",
+                pick(
+                    locale,
+                    "Only the target of this reaction can use this button.",
+                    "Yalnızca bu tepkinin hedefi bu butonu kullanabilir.",
+                    "Nur das Ziel dieser Reaktion kann diese Schaltfläche verwenden.",
+                ),
             )
             .await;
             return;
@@ -645,7 +697,12 @@ async fn handle_react_button(
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "You can't react to your own action! Wait for someone else to respond.",
+            pick(
+                locale,
+                "You can't react to your own action! Wait for someone else to respond.",
+                "Kendi eylemine tepki veremezsin! Başka birinin yanıt vermesini bekle.",
+                "Du kannst nicht auf deine eigene Aktion reagieren! Warte, bis jemand anderes antwortet.",
+            ),
         )
         .await;
         return;
@@ -676,7 +733,17 @@ async fn handle_react_button(
             if let Some(spec) = find_reaction(other) {
                 (spec.cmd, spec.title, spec.past_verb, spec.color, Some(spec))
             } else {
-                reply_ephemeral(client.as_ref(), &interaction, "Unknown reaction action.").await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    pick(
+                        locale,
+                        "Unknown reaction action.",
+                        "Bilinmeyen tepki eylemi.",
+                        "Unbekannte Reaktionsaktion.",
+                    ),
+                )
+                .await;
                 return;
             }
         }
@@ -701,23 +768,20 @@ async fn handle_react_button(
         .increment_interaction(&clicker_id, orig_actor_id, db_action)
         .await
     {
-        Ok(count) => format!(
-            "You {verb_phrase} <@{orig_actor_id}> for the {} time!",
-            helpers::ordinal(count)
-        ),
+        Ok(count) => format_reaction_description(action_key, verb_phrase, orig_actor_id, Some(count), locale),
         Err(err) => {
             error!(error = %err, action = db_action, "failed to increment counter-reaction");
-            format!("You {verb_phrase} <@{orig_actor_id}>!")
+            format_reaction_description(action_key, verb_phrase, orig_actor_id, None, locale)
         }
     };
 
     let image = fetch_embed_image(svc.gif_provider.as_ref(), action_key).await;
     let components = chain_spec
-        .map(|spec| reaction_buttons_row(spec.buttons, &clicker_id, orig_actor_id))
+        .map(|spec| reaction_buttons_row(spec.buttons, &clicker_id, orig_actor_id, locale))
         .unwrap_or_default();
 
     let embed = Embed {
-        title: title.to_string(),
+        title: reaction_title(action_key, title, locale).to_string(),
         description,
         color: Some(if color == 0 {
             svc.default_embed_color
@@ -759,26 +823,52 @@ async fn handle_adopt_command(
     data: &ApplicationCommandData,
     sub_opts: &[CommandOption],
 ) {
+    let locale = Locale::from_interaction(interaction);
     let (proposer_id, proposer_name, proposer_avatar) = helpers::invoker_info(interaction);
     let Some(target_id) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
         reply_ephemeral(
             client.as_ref(),
             interaction,
-            "Please select a user to adopt.",
+            pick(
+                locale,
+                "Please select a user to adopt.",
+                "Lütfen evlat edineceğiniz bir kullanıcı seçin.",
+                "Bitte wähle einen Benutzer zum Adoptieren.",
+            ),
         )
         .await;
         return;
     };
 
     if target_id == proposer_id {
-        reply_ephemeral(client.as_ref(), interaction, "You can't adopt yourself!").await;
+        reply_ephemeral(
+            client.as_ref(),
+            interaction,
+            pick(
+                locale,
+                "You can't adopt yourself!",
+                "Kendini evlat edinemezsin!",
+                "Du kannst dich nicht selbst adoptieren!",
+            ),
+        )
+        .await;
         return;
     }
 
     let is_bot = target_id == client.bot_user_id()
         || data.get_resolved_user(target_id).is_some_and(|u| u.bot);
     if is_bot {
-        reply_ephemeral(client.as_ref(), interaction, "You can't adopt a bot!").await;
+        reply_ephemeral(
+            client.as_ref(),
+            interaction,
+            pick(
+                locale,
+                "You can't adopt a bot!",
+                "Bir botu evlat edinemezsin!",
+                "Du kannst keinen Bot adoptieren!",
+            ),
+        )
+        .await;
         return;
     }
 
@@ -788,7 +878,12 @@ async fn handle_adopt_command(
                 reply_ephemeral(
                     client.as_ref(),
                     interaction,
-                    "You have already adopted this user!",
+                    pick(
+                        locale,
+                        "You have already adopted this user!",
+                        "Bu kullanıcıyı zaten evlat edindin!",
+                        "Du hast diesen Benutzer bereits adoptiert!",
+                    ),
                 )
                 .await;
                 return;
@@ -797,7 +892,12 @@ async fn handle_adopt_command(
                 reply_ephemeral(
                     client.as_ref(),
                     interaction,
-                    "You can't adopt your own parent!",
+                    pick(
+                        locale,
+                        "You can't adopt your own parent!",
+                        "Kendi ebeveynini evlat edinemezsin!",
+                        "Du kannst dein eigenes Elternteil nicht adoptieren!",
+                    ),
                 )
                 .await;
                 return;
@@ -808,7 +908,12 @@ async fn handle_adopt_command(
             reply_ephemeral(
                 client.as_ref(),
                 interaction,
-                "Could not verify family status right now. Please try again.",
+                pick(
+                    locale,
+                    "Could not verify family status right now. Please try again.",
+                    "Aile durumu şu anda doğrulanamadı. Lütfen tekrar deneyin.",
+                    "Der Familienstatus konnte gerade nicht überprüft werden. Bitte versuche es erneut.",
+                ),
             )
             .await;
             return;
@@ -816,8 +921,18 @@ async fn handle_adopt_command(
     }
 
     let embed = Embed {
-        title: "Adoption Offer".to_string(),
-        description: format!("<@{proposer_id}> wants to adopt <@{target_id}>!\nDo you accept?"),
+        title: pick(
+            locale,
+            "Adoption Offer",
+            "Evlat Edinme Teklifi",
+            "Adoptionsangebot",
+        )
+        .to_string(),
+        description: match locale {
+            Locale::En => format!("<@{proposer_id}> wants to adopt <@{target_id}>!\nDo you accept?"),
+            Locale::Tr => format!("<@{proposer_id}>, <@{target_id}> kullanıcısını evlat edinmek istiyor!\nKabul ediyor musun?"),
+            Locale::De => format!("<@{proposer_id}> möchte <@{target_id}> adoptieren!\nNimmst du an?"),
+        },
         color: Some(COLOR_ADOPT),
         author: Some(EmbedAuthor {
             name: proposer_name,
@@ -826,7 +941,7 @@ async fn handle_adopt_command(
         ..Default::default()
     };
 
-    let components = adopt_buttons_row(&proposer_id, target_id, true, false);
+    let components = adopt_buttons_row(&proposer_id, target_id, true, false, locale);
     let resp = InteractionResponse {
         kind: InteractionResponseType::ChannelMessageWithSource,
         data: Some(InteractionResponseData {
@@ -845,12 +960,23 @@ async fn handle_adopt_button(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(comp) = interaction.message_component_data() else {
         return;
     };
     let Some((op, proposer_id, target_id)) = parse_three_parts(&comp.custom_id, ADOPT_UI_PREFIX)
     else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid adoption button.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid adoption button.",
+                "Geçersiz evlat edinme butonu.",
+                "Ungültige Adoptionsschaltfläche.",
+            ),
+        )
+        .await;
         return;
     };
 
@@ -859,7 +985,12 @@ async fn handle_adopt_button(
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "Only the invited user can respond to this adoption offer.",
+            pick(
+                locale,
+                "Only the invited user can respond to this adoption offer.",
+                "Bu evlat edinme teklifine yalnızca davet edilen kullanıcı yanıt verebilir.",
+                "Nur der eingeladene Benutzer kann auf dieses Adoptionsangebot antworten.",
+            ),
         )
         .await;
         return;
@@ -869,10 +1000,18 @@ async fn handle_adopt_button(
         "accept" => {
             let embed = match svc.fun_repo.adopt(proposer_id, target_id).await {
                 Ok(()) => Embed {
-                    title: "Adoption Accepted".to_string(),
-                    description: format!(
-                        "<@{proposer_id}> officially adopted <@{target_id}>! Welcome to the family!"
-                    ),
+                    title: pick(
+                        locale,
+                        "Adoption Accepted",
+                        "Evlat Edinme Kabul Edildi",
+                        "Adoption angenommen",
+                    )
+                    .to_string(),
+                    description: match locale {
+                        Locale::En => format!("<@{proposer_id}> officially adopted <@{target_id}>! Welcome to the family!"),
+                        Locale::Tr => format!("<@{proposer_id}>, <@{target_id}> kullanıcısını resmen evlat edindi! Aileye hoş geldin!"),
+                        Locale::De => format!("<@{proposer_id}> hat <@{target_id}> offiziell adoptiert! Willkommen in der Familie!"),
+                    },
                     color: Some(COLOR_ADOPT),
                     ..Default::default()
                 },
@@ -882,8 +1021,18 @@ async fn handle_adopt_button(
                         .unwrap_or(&msg)
                         .trim_end_matches('.');
                     Embed {
-                        title: "Adoption Could Not Be Completed".to_string(),
-                        description: format!("Could not complete adoption: {clean}."),
+                        title: pick(
+                            locale,
+                            "Adoption Could Not Be Completed",
+                            "Evlat Edinme Tamamlanamadı",
+                            "Adoption konnte nicht abgeschlossen werden",
+                        )
+                        .to_string(),
+                        description: match locale {
+                            Locale::En => format!("Could not complete adoption: {clean}."),
+                            Locale::Tr => format!("Evlat edinme tamamlanamadı: {clean}."),
+                            Locale::De => format!("Adoption konnte nicht abgeschlossen werden: {clean}."),
+                        },
                         color: Some(COLOR_COMBAT),
                         ..Default::default()
                     }
@@ -891,8 +1040,20 @@ async fn handle_adopt_button(
                 Err(err) => {
                     error!(error = %err, proposer_id, target_id, "failed to persist adoption");
                     Embed {
-                        title: "Adoption Could Not Be Completed".to_string(),
-                        description: "Could not complete adoption due to an internal error. Please try again later.".to_string(),
+                        title: pick(
+                            locale,
+                            "Adoption Could Not Be Completed",
+                            "Evlat Edinme Tamamlanamadı",
+                            "Adoption konnte nicht abgeschlossen werden",
+                        )
+                        .to_string(),
+                        description: pick(
+                            locale,
+                            "Could not complete adoption due to an internal error. Please try again later.",
+                            "Dahili bir hata nedeniyle evlat edinme tamamlanamadı. Lütfen daha sonra tekrar deneyin.",
+                            "Die Adoption konnte wegen eines internen Fehlers nicht abgeschlossen werden. Bitte versuche es später erneut.",
+                        )
+                        .to_string(),
                         color: Some(COLOR_COMBAT),
                         ..Default::default()
                     }
@@ -902,7 +1063,7 @@ async fn handle_adopt_button(
                 kind: InteractionResponseType::UpdateMessage,
                 data: Some(InteractionResponseData {
                     embeds: vec![embed],
-                    components: adopt_buttons_row(proposer_id, target_id, true, true),
+                    components: adopt_buttons_row(proposer_id, target_id, true, true, locale),
                     ..Default::default()
                 }),
             };
@@ -912,10 +1073,18 @@ async fn handle_adopt_button(
         }
         "decline" => {
             let embed = Embed {
-                title: "Adoption Declined".to_string(),
-                description: format!(
-                    "<@{target_id}> politely declined <@{proposer_id}>'s adoption offer."
-                ),
+                title: pick(
+                    locale,
+                    "Adoption Declined",
+                    "Evlat Edinme Reddedildi",
+                    "Adoption abgelehnt",
+                )
+                .to_string(),
+                description: match locale {
+                    Locale::En => format!("<@{target_id}> politely declined <@{proposer_id}>'s adoption offer."),
+                    Locale::Tr => format!("<@{target_id}>, <@{proposer_id}> kullanıcısının evlat edinme teklifini nazikçe reddetti."),
+                    Locale::De => format!("<@{target_id}> hat das Adoptionsangebot von <@{proposer_id}> höflich abgelehnt."),
+                },
                 color: Some(COLOR_SOCIAL),
                 ..Default::default()
             };
@@ -923,7 +1092,7 @@ async fn handle_adopt_button(
                 kind: InteractionResponseType::UpdateMessage,
                 data: Some(InteractionResponseData {
                     embeds: vec![embed],
-                    components: adopt_buttons_row(proposer_id, target_id, true, true),
+                    components: adopt_buttons_row(proposer_id, target_id, true, true, locale),
                     ..Default::default()
                 }),
             };
@@ -933,10 +1102,18 @@ async fn handle_adopt_button(
         }
         "counter" => {
             let embed = Embed {
-                title: "Adoption Counter-offer".to_string(),
-                description: format!(
-                    "<@{target_id}> countered! Instead, <@{target_id}> wants to adopt <@{proposer_id}>!\nDo you accept?"
-                ),
+                title: pick(
+                    locale,
+                    "Adoption Counter-offer",
+                    "Evlat Edinme Karşı Teklifi",
+                    "Adoptions-Gegenangebot",
+                )
+                .to_string(),
+                description: match locale {
+                    Locale::En => format!("<@{target_id}> countered! Instead, <@{target_id}> wants to adopt <@{proposer_id}>!\nDo you accept?"),
+                    Locale::Tr => format!("<@{target_id}> karşı teklif yaptı! Bunun yerine <@{target_id}>, <@{proposer_id}> kullanıcısını evlat edinmek istiyor!\nKabul ediyor musun?"),
+                    Locale::De => format!("<@{target_id}> hat ein Gegenangebot gemacht! Stattdessen möchte <@{target_id}> <@{proposer_id}> adoptieren!\nNimmst du an?"),
+                },
                 color: Some(COLOR_ADOPT),
                 author: Some(EmbedAuthor {
                     name: clicker_name,
@@ -948,7 +1125,7 @@ async fn handle_adopt_button(
                 kind: InteractionResponseType::ChannelMessageWithSource,
                 data: Some(InteractionResponseData {
                     embeds: vec![embed],
-                    components: adopt_buttons_row(target_id, proposer_id, false, false),
+                    components: adopt_buttons_row(target_id, proposer_id, false, false, locale),
                     ..Default::default()
                 }),
             };
@@ -957,7 +1134,17 @@ async fn handle_adopt_button(
             }
         }
         _ => {
-            reply_ephemeral(client.as_ref(), &interaction, "Unknown adoption action.").await;
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Unknown adoption action.",
+                    "Bilinmeyen evlat edinme eylemi.",
+                    "Unbekannte Adoptionsaktion.",
+                ),
+            )
+            .await;
         }
     }
 }
@@ -969,12 +1156,18 @@ async fn handle_ship_command(
     data: &ApplicationCommandData,
     sub_opts: &[CommandOption],
 ) {
+    let locale = Locale::from_interaction(interaction);
     let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(interaction);
     let Some(u1) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
         reply_ephemeral(
             client.as_ref(),
             interaction,
-            "Please select a user to ship.",
+            pick(
+                locale,
+                "Please select a user to ship.",
+                "Lütfen eşleştirilecek bir kullanıcı seçin.",
+                "Bitte wähle einen Benutzer zum Shippen.",
+            ),
         )
         .await;
         return;
@@ -985,7 +1178,8 @@ async fn handle_ship_command(
     let name2 = ship_user_display_name(data, u2, &invoker_id, &invoker_name);
 
     let Some(fetcher) = svc.image_fetcher.clone() else {
-        let (embed, components) = build_ship_payload(u1, u2, 0, invoker_name, invoker_avatar, None);
+        let (embed, components) =
+            build_ship_payload(u1, u2, 0, invoker_name, invoker_avatar, None, locale);
         let resp = InteractionResponse {
             kind: InteractionResponseType::ChannelMessageWithSource,
             data: Some(InteractionResponseData {
@@ -1055,6 +1249,7 @@ async fn handle_ship_command(
         invoker_name,
         invoker_avatar,
         attachment_url.as_deref(),
+        locale,
     );
     let files = match (ship_file, card_png) {
         (Some(name), Some(bytes)) => vec![(name.to_string(), bytes)],
@@ -1081,11 +1276,22 @@ async fn handle_ship_button(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(comp) = interaction.message_component_data() else {
         return;
     };
     let Some((action, orig_u1, orig_u2, salt)) = parse_ship_custom_id(&comp.custom_id) else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid ship button.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid ship button.",
+                "Geçersiz eşleştirme butonu.",
+                "Ungültige Ship-Schaltfläche.",
+            ),
+        )
+        .await;
         return;
     };
 
@@ -1096,8 +1302,15 @@ async fn handle_ship_button(
 
     let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let Some(fetcher) = svc.image_fetcher.clone() else {
-        let (embed, components) =
-            build_ship_payload(u1, u2, effective_salt, invoker_name, invoker_avatar, None);
+        let (embed, components) = build_ship_payload(
+            u1,
+            u2,
+            effective_salt,
+            invoker_name,
+            invoker_avatar,
+            None,
+            locale,
+        );
         let resp = InteractionResponse {
             kind: InteractionResponseType::ChannelMessageWithSource,
             data: Some(InteractionResponseData {
@@ -1171,6 +1384,7 @@ async fn handle_ship_button(
         invoker_name,
         invoker_avatar,
         attachment_url.as_deref(),
+        locale,
     );
     let files = match (ship_file, card_png) {
         (Some(name), Some(bytes)) => vec![(name.to_string(), bytes)],
@@ -1232,13 +1446,20 @@ fn build_ship_payload(
     author_name: String,
     author_avatar: String,
     image_url: Option<&str>,
+    locale: Locale,
 ) -> (Embed, Vec<ActionRow>) {
     let pct = ship_percent(u1, u2, salt);
     let bar = helpers::progress_bar(pct, 12);
-    let verdict = ship_verdict(pct);
+    let verdict = ship_verdict(pct, locale);
 
     let embed = Embed {
-        title: "Ship Compatibility".to_string(),
+        title: pick(
+            locale,
+            "Ship Compatibility",
+            "Eşleşme Uyumu",
+            "Ship-Kompatibilität",
+        )
+        .to_string(),
         description: format!("<@{u1}> x <@{u2}>\n\n**{pct}%** `{bar}`\n{verdict}"),
         color: Some(COLOR_SHIP),
         author: Some(EmbedAuthor {
@@ -1255,14 +1476,14 @@ fn build_ship_payload(
         components: vec![
             Component::Button {
                 custom_id: truncate_custom_id(&im_id),
-                label: "ImShip".to_string(),
+                label: pick(locale, "ImShip", "Tersine Çevir", "Umdrehen").to_string(),
                 style: ButtonStyle::Primary,
                 disabled: false,
                 url: None,
             },
             Component::Button {
                 custom_id: truncate_custom_id(&retry_id),
-                label: "Retry".to_string(),
+                label: pick(locale, "Retry", "Tekrar Dene", "Nochmal").to_string(),
                 style: ButtonStyle::Secondary,
                 disabled: false,
                 url: None,
@@ -1378,13 +1599,211 @@ async fn render_ship_card_bytes(
     }
 }
 
-fn ship_verdict(pct: u8) -> &'static str {
+fn ship_verdict(pct: u8, locale: Locale) -> &'static str {
     match pct {
-        0..=20 => "Yikes... maybe stay friends.",
-        21..=45 => "Could work with a lot of patience.",
-        46..=70 => "Solid chemistry! Give it a shot.",
-        71..=90 => "Sparks are flying!",
-        _ => "Soulmates confirmed!",
+        0..=20 => pick(
+            locale,
+            "Yikes... maybe stay friends.",
+            "Eyvah... belki arkadaş kalmak daha iyi.",
+            "Autsch... bleibt vielleicht lieber Freunde.",
+        ),
+        21..=45 => pick(
+            locale,
+            "Could work with a lot of patience.",
+            "Bol sabırla belki olabilir.",
+            "Mit viel Geduld könnte es klappen.",
+        ),
+        46..=70 => pick(
+            locale,
+            "Solid chemistry! Give it a shot.",
+            "Güzel bir uyum! Bir şans verin.",
+            "Gute Chemie! Gebt dem eine Chance.",
+        ),
+        71..=90 => pick(
+            locale,
+            "Sparks are flying!",
+            "Kıvılcımlar uçuşuyor!",
+            "Hier sprühen die Funken!",
+        ),
+        _ => pick(
+            locale,
+            "Soulmates confirmed!",
+            "Ruh eşleri onaylandı!",
+            "Seelenverwandte bestätigt!",
+        ),
+    }
+}
+
+fn reaction_title<'a>(action_key: &str, en_fallback: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return en_fallback;
+    }
+    match action_key {
+        "hug" => pick(locale, en_fallback, "Sarılma", "Umarmung"),
+        "kiss" => pick(locale, en_fallback, "Öpücük", "Kuss"),
+        "slap" => pick(locale, en_fallback, "Tokat", "Ohrfeige"),
+        "bonk" => pick(locale, en_fallback, "Bonk", "Bonk"),
+        "pat" => pick(locale, en_fallback, "Baş Okşama", "Kopfstreicheln"),
+        "cuddle" => pick(locale, en_fallback, "Sokulma", "Kuscheln"),
+        "poke" => pick(locale, en_fallback, "Dürtme", "Stupsen"),
+        "bite" => pick(locale, en_fallback, "Isırık", "Biss"),
+        "highfive" => pick(locale, en_fallback, "Çak Bir Beşlik", "Highfive"),
+        "punch" => pick(locale, en_fallback, "Yumruk", "Schlag"),
+        "kick" => pick(locale, en_fallback, "Tekme", "Tritt"),
+        "wave" => pick(locale, en_fallback, "El Sallama", "Winken"),
+        "stare" => pick(locale, en_fallback, "Dik Bakış", "Anstarren"),
+        "yeet" => pick(locale, en_fallback, "Fırlatma", "Yeet"),
+        "cry" => pick(locale, en_fallback, "Ağlama", "Weinen"),
+        "dance" => pick(locale, en_fallback, "Dans", "Tanzen"),
+        "bully" => pick(locale, en_fallback, "Takılma", "Ärgern"),
+        "blush" => pick(locale, en_fallback, "Kızarma", "Erröten"),
+        "revenge" => pick(locale, en_fallback, "İntikam", "Rache"),
+        "hurt" => pick(locale, en_fallback, "Ah!", "Au!"),
+        "dodge" => pick(locale, en_fallback, "Sıyrılma", "Ausweichen"),
+        "stare_back" => pick(locale, en_fallback, "Ne?!", "Was?!"),
+        "comfort" => pick(locale, en_fallback, "Teselli Sarılması", "Trost-Umarmung"),
+        "join_dance" => pick(locale, en_fallback, "Birlikte Dans", "Zusammen tanzen"),
+        "counter_bully" => pick(locale, en_fallback, "Karşılık Verme", "Zurückschlagen"),
+        _ => en_fallback,
+    }
+}
+
+fn reaction_solo_text<'a>(cmd: &str, en_fallback: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return en_fallback;
+    }
+    match cmd {
+        "wave" => pick(locale, en_fallback, "herkese el sallıyor!", "winkt allen zu!"),
+        "cry" => pick(
+            locale,
+            en_fallback,
+            "ağlıyor... biri onu teselli etsin!",
+            "weint... jemand tröste sie/ihn!",
+        ),
+        "dance" => pick(
+            locale,
+            en_fallback,
+            "dans etmeye başladı!",
+            "hat angefangen zu tanzen!",
+        ),
+        _ => en_fallback,
+    }
+}
+
+fn reaction_button_label<'a>(action_key: &str, en_fallback: &'a str, locale: Locale) -> &'a str {
+    if locale == Locale::En {
+        return en_fallback;
+    }
+    match action_key {
+        "hug" => pick(locale, en_fallback, "Ben de Sarıl", "Zurück umarmen"),
+        "kiss" => pick(locale, en_fallback, "Ben de Öp", "Zurück küssen"),
+        "blush" => pick(locale, en_fallback, "Kızar", "Erröten"),
+        "slap" => pick(locale, en_fallback, "Ben de Tokatla", "Zurück ohrfeigen"),
+        "revenge" => pick(locale, en_fallback, "İntikam", "Rache"),
+        "bonk" => pick(locale, en_fallback, "Ben de Bonkla", "Zurück bonken"),
+        "pat" => pick(locale, en_fallback, "Ben de Okşa", "Zurück streicheln"),
+        "cuddle" => pick(locale, en_fallback, "Ben de Sokul", "Zurück kuscheln"),
+        "poke" => pick(locale, en_fallback, "Ben de Dürt", "Zurück stupsen"),
+        "bite" => pick(locale, en_fallback, "Ben de Isır", "Zurück beißen"),
+        "hurt" => pick(locale, en_fallback, "Ah!", "Au!"),
+        "highfive" => pick(locale, en_fallback, "Ben de Çak", "Zurück abklatschen"),
+        "punch" => pick(locale, en_fallback, "Ben de Yumrukla", "Zurück schlagen"),
+        "dodge" => pick(locale, en_fallback, "Sıyrıl", "Ausweichen"),
+        "kick" => pick(locale, en_fallback, "Ben de Tekmele", "Zurück treten"),
+        "wave" => pick(locale, en_fallback, "Ben de El Salla", "Zurück winken"),
+        "stare" => pick(locale, en_fallback, "Ben de Dik Bak", "Zurück starren"),
+        "stare_back" => pick(locale, en_fallback, "Ne?!", "Was?!"),
+        "yeet" => pick(locale, en_fallback, "Ben de Fırlat", "Zurück werfen"),
+        "comfort" => pick(locale, en_fallback, "Teselli Et (Sarıl)", "Trösten (Umarmen)"),
+        "join_dance" => pick(locale, en_fallback, "Katıl", "Mitmachen"),
+        "counter_bully" => pick(locale, en_fallback, "Karşılık Ver", "Zurückschlagen"),
+        _ => en_fallback,
+    }
+}
+
+fn format_reaction_description(
+    action_key: &str,
+    en_past_verb: &str,
+    target_id: &str,
+    count: Option<i64>,
+    locale: Locale,
+) -> String {
+    match locale {
+        Locale::En => match count {
+            Some(c) => format!(
+                "You {en_past_verb} <@{target_id}> for the {} time!",
+                helpers::ordinal(c)
+            ),
+            None => format!("You {en_past_verb} <@{target_id}>!"),
+        },
+        Locale::Tr => {
+            let phrase = match action_key {
+                "hug" => "kullanıcısına sarıldın",
+                "kiss" => "kullanıcısını öptün",
+                "slap" => "kullanıcısına tokat attın",
+                "bonk" => "kullanıcısının kafasına bonkladın",
+                "pat" => "kullanıcısının başını okşadın",
+                "cuddle" => "kullanıcısına sokuldun",
+                "poke" => "kullanıcısını dürttün",
+                "bite" => "kullanıcısını ısırdın",
+                "highfive" => "kullanıcısıyla beşlik çaktın",
+                "punch" => "kullanıcısına yumruk attın",
+                "kick" => "kullanıcısına tekme attın",
+                "wave" => "kullanıcısına el salladın",
+                "stare" => "kullanıcısına dik dik baktın",
+                "yeet" => "kullanıcısını fırlattın",
+                "cry" => "kullanıcısına ağladın",
+                "dance" => "kullanıcısıyla dans ettin",
+                "bully" => "kullanıcısına takıldın",
+                "blush" => "kullanıcısına kızardın",
+                "revenge" => "kullanıcısından intikam aldın",
+                "hurt" => "karşısında acı çektin",
+                "dodge" => "saldırısından sıyrıldın",
+                "stare_back" => "kullanıcısına geri baktın",
+                "comfort" => "kullanıcısını teselli ettin",
+                "join_dance" => "kullanıcısının dansına katıldın",
+                "counter_bully" => "kullanıcısına karşılık verdin",
+                _ => "kullanıcısıyla etkileşime geçtin",
+            };
+            match count {
+                Some(c) => format!("<@{target_id}> {phrase} ({c}. kez)!"),
+                None => format!("<@{target_id}> {phrase}!"),
+            }
+        }
+        Locale::De => {
+            let verb = match action_key {
+                "hug" => "umarmt",
+                "kiss" => "geküsst",
+                "slap" => "geohrfeigt",
+                "bonk" => "gebonkt",
+                "pat" => "den Kopf gestreichelt",
+                "cuddle" => "gekuschelt",
+                "poke" => "angestupst",
+                "bite" => "gebissen",
+                "highfive" => "abgeklatscht",
+                "punch" => "geschlagen",
+                "kick" => "getreten",
+                "wave" => "zugewinkt",
+                "stare" => "angestarrt",
+                "yeet" => "weggeworfen",
+                "cry" => "angeweint",
+                "dance" => "zum Tanzen gebracht",
+                "bully" => "geärgert",
+                "blush" => "erröten lassen",
+                "revenge" => "Rache genommen an",
+                "hurt" => "aufgeschrien wegen",
+                "dodge" => "elegant ausgewichen",
+                "stare_back" => "zurückgestarrt",
+                "comfort" => "getröstet",
+                "join_dance" => "beim Tanzen unterstützt",
+                "counter_bully" => "zurückgeschlagen gegen",
+                _ => "reagiert auf",
+            };
+            match count {
+                Some(c) => format!("Du hast <@{target_id}> zum {c}. Mal {verb}!"),
+                None => format!("Du hast <@{target_id}> {verb}!"),
+            }
+        }
     }
 }
 
@@ -1403,6 +1822,7 @@ fn reaction_buttons_row(
     buttons: &[ReactionButtonSpec],
     actor_id: &str,
     target_id: &str,
+    locale: Locale,
 ) -> Vec<ActionRow> {
     if buttons.is_empty() {
         return Vec::new();
@@ -1413,7 +1833,7 @@ fn reaction_buttons_row(
             let cid = format!("{REACT_UI_PREFIX}{}:{actor_id}:{target_id}", b.action_key);
             Component::Button {
                 custom_id: truncate_custom_id(&cid),
-                label: b.label.to_string(),
+                label: reaction_button_label(b.action_key, b.label, locale).to_string(),
                 style: b.style,
                 disabled: false,
                 url: None,
@@ -1428,13 +1848,14 @@ fn adopt_buttons_row(
     target_id: &str,
     include_counter: bool,
     disabled: bool,
+    locale: Locale,
 ) -> Vec<ActionRow> {
     let mut comps = vec![
         Component::Button {
             custom_id: truncate_custom_id(&format!(
                 "{ADOPT_UI_PREFIX}accept:{proposer_id}:{target_id}"
             )),
-            label: "Accept".to_string(),
+            label: pick(locale, "Accept", "Kabul Et", "Annehmen").to_string(),
             style: ButtonStyle::Success,
             disabled,
             url: None,
@@ -1443,7 +1864,7 @@ fn adopt_buttons_row(
             custom_id: truncate_custom_id(&format!(
                 "{ADOPT_UI_PREFIX}decline:{proposer_id}:{target_id}"
             )),
-            label: "Decline".to_string(),
+            label: pick(locale, "Decline", "Reddet", "Ablehnen").to_string(),
             style: ButtonStyle::Danger,
             disabled,
             url: None,
@@ -1454,7 +1875,7 @@ fn adopt_buttons_row(
             custom_id: truncate_custom_id(&format!(
                 "{ADOPT_UI_PREFIX}counter:{proposer_id}:{target_id}"
             )),
-            label: "Counter-offer".to_string(),
+            label: pick(locale, "Counter-offer", "Karşı Teklif", "Gegenangebot").to_string(),
             style: ButtonStyle::Secondary,
             disabled,
             url: None,
