@@ -16,7 +16,7 @@ use crate::bot::types::{
 };
 
 use super::{helpers, image_engine};
-use crate::i18n::tr_de_loc;
+use crate::i18n::{pick, tr_de_loc, Locale};
 
 pub const JAIL_UI_PREFIX: &str = "fun_jail:";
 
@@ -436,21 +436,40 @@ async fn resolve_source_image_url(
     client: &dyn DiscordClient,
     interaction: &Interaction,
     data: &ApplicationCommandData,
+    locale: Locale,
 ) -> Result<ResolvedSource, String> {
     let (invoker_id, invoker_name, invoker_avatar) = helpers::invoker_info(interaction);
 
     if let Some(att_id) = data.get_attachment_id("image") {
-        let att = data
-            .get_resolved_attachment(att_id)
-            .ok_or_else(|| "Could not resolve the attached image.".to_string())?;
+        let att = data.get_resolved_attachment(att_id).ok_or_else(|| {
+            pick(
+                locale,
+                "Could not resolve the attached image.",
+                "Ekli görsel çözümlenemedi.",
+                "Das angehängte Bild konnte nicht aufgelöst werden.",
+            )
+            .to_string()
+        })?;
         if let Some(ct) = &att.content_type {
             let lower = ct.trim().to_ascii_lowercase();
             if !lower.starts_with("image/") {
-                return Err("Attached file must be an image (PNG, JPG, WebP, or GIF).".to_string());
+                return Err(pick(
+                    locale,
+                    "Attached file must be an image (PNG, JPG, WebP, or GIF).",
+                    "Ekli dosya bir görsel olmalıdır (PNG, JPG, WebP veya GIF).",
+                    "Die angehängte Datei muss ein Bild sein (PNG, JPG, WebP oder GIF).",
+                )
+                .to_string());
             }
         }
         if att.url.trim().is_empty() {
-            return Err("Attached image URL was empty.".to_string());
+            return Err(pick(
+                locale,
+                "Attached image URL was empty.",
+                "Ekli görsel URL'si boştu.",
+                "Die URL des angehängten Bildes war leer.",
+            )
+            .to_string());
         }
         let target_id = data.get_user_id("user").unwrap_or(&invoker_id).to_string();
         let display_name = data
@@ -466,7 +485,7 @@ async fn resolve_source_image_url(
     }
 
     if let Some(uid) = data.get_user_id("user") {
-        let (url, display_name) = resolve_user_avatar(client, data, uid).await?;
+        let (url, display_name) = resolve_user_avatar(client, data, uid, locale).await?;
         return Ok(ResolvedSource {
             url,
             target_id: uid.to_string(),
@@ -480,7 +499,11 @@ async fn resolve_source_image_url(
         client
             .user_avatar_url(&invoker_id)
             .await
-            .map_err(|e| format!("Could not resolve your avatar: {e}"))?
+            .map_err(|e| match locale {
+                Locale::En => format!("Could not resolve your avatar: {e}"),
+                Locale::Tr => format!("Avatarın çözümlenemedi: {e}"),
+                Locale::De => format!("Dein Avatar konnte nicht aufgelöst werden: {e}"),
+            })?
     };
     Ok(ResolvedSource {
         url,
@@ -503,6 +526,7 @@ async fn resolve_user_avatar(
     client: &dyn DiscordClient,
     data: &ApplicationCommandData,
     user_id: &str,
+    locale: Locale,
 ) -> Result<(String, String), String> {
     let resolved = data.get_resolved_user(user_id);
     let display_name = resolved
@@ -514,9 +538,62 @@ async fn resolve_user_avatar(
         client
             .user_avatar_url(user_id)
             .await
-            .map_err(|e| format!("Could not resolve user avatar: {e}"))?
+            .map_err(|e| match locale {
+                Locale::En => format!("Could not resolve user avatar: {e}"),
+                Locale::Tr => format!("Kullanıcının avatarı çözümlenemedi: {e}"),
+                Locale::De => format!("Der Avatar des Benutzers konnte nicht aufgelöst werden: {e}"),
+            })?
     };
     Ok((avatar_url, display_name))
+}
+
+fn invalid_payload_msg(locale: Locale) -> &'static str {
+    pick(
+        locale,
+        "Invalid command payload.",
+        "Geçersiz komut verisi.",
+        "Ungültige Befehlsdaten.",
+    )
+}
+
+fn fetch_image_err_msg(locale: Locale, err: &str) -> String {
+    match locale {
+        Locale::En => format!("Could not fetch image: {err}"),
+        Locale::Tr => format!("Görsel alınamadı: {err}"),
+        Locale::De => format!("Bild konnte nicht geladen werden: {err}"),
+    }
+}
+
+fn fetch_avatar_err_msg(locale: Locale, err: &str) -> String {
+    match locale {
+        Locale::En => format!("Could not fetch avatar: {err}"),
+        Locale::Tr => format!("Avatar alınamadı: {err}"),
+        Locale::De => format!("Avatar konnte nicht geladen werden: {err}"),
+    }
+}
+
+fn resolve_author_avatar_err_msg(locale: Locale, err: &dyn std::fmt::Display) -> String {
+    match locale {
+        Locale::En => format!("Could not resolve author avatar: {err}"),
+        Locale::Tr => format!("Yazarın avatarı çözümlenemedi: {err}"),
+        Locale::De => format!("Der Avatar des Autors konnte nicht aufgelöst werden: {err}"),
+    }
+}
+
+fn render_gif_err_msg(locale: Locale, err: &str) -> String {
+    match locale {
+        Locale::En => format!("Could not render GIF: {err}"),
+        Locale::Tr => format!("GIF oluşturulamadı: {err}"),
+        Locale::De => format!("GIF konnte nicht gerendert werden: {err}"),
+    }
+}
+
+fn render_quote_err_msg(locale: Locale, err: &str) -> String {
+    match locale {
+        Locale::En => format!("Could not render quote card: {err}"),
+        Locale::Tr => format!("Alıntı kartı oluşturulamadı: {err}"),
+        Locale::De => format!("Zitatkarte konnte nicht gerendert werden: {err}"),
+    }
 }
 
 async fn defer_response(client: &dyn DiscordClient, interaction: &Interaction) -> bool {
@@ -629,11 +706,12 @@ async fn handle_pet(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -650,7 +728,7 @@ async fn handle_pet(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -665,7 +743,7 @@ async fn handle_pet(
                 edit_error(
                     client.as_ref(),
                     &interaction,
-                    &format!("Could not render GIF: {err}"),
+                    &render_gif_err_msg(locale, &err),
                 )
                 .await;
                 return;
@@ -673,7 +751,7 @@ async fn handle_pet(
         };
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
-        "PetPet",
+        pick(locale, "PetPet", "PetPet", "PetPet"),
         "pet.gif",
         svc.default_embed_color,
         invoker_name,
@@ -696,11 +774,12 @@ async fn handle_wanted(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -718,7 +797,7 @@ async fn handle_wanted(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -732,18 +811,24 @@ async fn handle_wanted(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not render wanted poster: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not render wanted poster: {err}"),
+                Locale::Tr => format!("Aranıyor posteri oluşturulamadı: {err}"),
+                Locale::De => format!("Wanted-Poster konnte nicht gerendert werden: {err}"),
+            };
+            edit_error(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
     let filename = output_filename("wanted", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
-    let embed = media_embed("WANTED", &filename, 0xB89A67, invoker_name, invoker_avatar);
+    let embed = media_embed(
+        pick(locale, "WANTED", "ARANIYOR", "GESUCHT"),
+        &filename,
+        0xB89A67,
+        invoker_name,
+        invoker_avatar,
+    );
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -761,11 +846,12 @@ async fn handle_jailpic(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -783,7 +869,7 @@ async fn handle_jailpic(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -797,12 +883,12 @@ async fn handle_jailpic(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not render jail image: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not render jail image: {err}"),
+                Locale::Tr => format!("Hapishane görseli oluşturulamadı: {err}"),
+                Locale::De => format!("Gefängnisbild konnte nicht gerendert werden: {err}"),
+            };
+            edit_error(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
@@ -815,7 +901,7 @@ async fn handle_jailpic(
         vec![ActionRow {
             components: vec![Component::Button {
                 custom_id: cid,
-                label: "Pay Bail".to_string(),
+                label: pick(locale, "Pay Bail", "Kefalet Öde", "Kaution zahlen").to_string(),
                 style: ButtonStyle::Success,
                 disabled: false,
                 url: None,
@@ -827,7 +913,12 @@ async fn handle_jailpic(
 
     let filename = output_filename("jail", &rendered);
     let embed = media_embed(
-        "Behind Bars",
+        pick(
+            locale,
+            "Behind Bars",
+            "Parmaklıklar Ardında",
+            "Hinter Gittern",
+        ),
         &filename,
         0x3A3F47,
         invoker_name,
@@ -850,16 +941,37 @@ async fn handle_jail_button(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(comp) = interaction.message_component_data() else {
         return;
     };
     let Some(rest) = comp.custom_id.strip_prefix(JAIL_UI_PREFIX) else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid bail button.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid bail button.",
+                "Geçersiz kefalet butonu.",
+                "Ungültige Kautionsschaltfläche.",
+            ),
+        )
+        .await;
         return;
     };
     let parts: Vec<&str> = rest.split(':').collect();
     if parts.len() != 3 || parts[0] != "bail" || parts[1].is_empty() {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid bail button.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Invalid bail button.",
+                "Geçersiz kefalet butonu.",
+                "Ungültige Kautionsschaltfläche.",
+            ),
+        )
+        .await;
         return;
     }
     let target_id = parts[1].to_string();
@@ -876,18 +988,23 @@ async fn handle_jail_button(
             send_ephemeral_followup(
                 client.as_ref(),
                 &interaction,
-                "Could not resolve inmate avatar.",
+                pick(
+                    locale,
+                    "Could not resolve inmate avatar.",
+                    "Mahkûmun avatarı çözümlenemedi.",
+                    "Der Avatar des Häftlings konnte nicht aufgelöst werden.",
+                ),
             )
             .await;
             return;
         }
         Err(err) => {
-            send_ephemeral_followup(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not resolve inmate avatar: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not resolve inmate avatar: {err}"),
+                Locale::Tr => format!("Mahkûmun avatarı çözümlenemedi: {err}"),
+                Locale::De => format!("Der Avatar des Häftlings konnte nicht aufgelöst werden: {err}"),
+            };
+            send_ephemeral_followup(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
@@ -897,12 +1014,13 @@ async fn handle_jail_button(
             send_ephemeral_followup(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch avatar: {err}"),
+                &fetch_avatar_err_msg(locale, &err),
             )
             .await;
             return;
         }
     };
+    let inmate_fallback = pick(locale, "INMATE", "MAHKÛM", "HÄFTLING");
     let label = if payer_id == target_id {
         payer_name.clone()
     } else if !interaction.guild_id.is_empty() {
@@ -913,10 +1031,10 @@ async fn handle_jail_button(
             Ok(p) if !p.nickname.trim().is_empty() => p.nickname,
             Ok(p) if !p.global_name.trim().is_empty() => p.global_name,
             Ok(p) if !p.username.trim().is_empty() => p.username,
-            _ => "INMATE".to_string(),
+            _ => inmate_fallback.to_string(),
         }
     } else {
-        "INMATE".to_string()
+        inmate_fallback.to_string()
     };
 
     let rendered = match helpers::run_bounded_render(move || {
@@ -926,12 +1044,12 @@ async fn handle_jail_button(
     {
         Ok(b) => b,
         Err(err) => {
-            send_ephemeral_followup(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not render bail stamp: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not render bail stamp: {err}"),
+                Locale::Tr => format!("Kefalet damgası oluşturulamadı: {err}"),
+                Locale::De => format!("Kautionsstempel konnte nicht gerendert werden: {err}"),
+            };
+            send_ephemeral_followup(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
@@ -940,18 +1058,29 @@ async fn handle_jail_button(
     let components = vec![ActionRow {
         components: vec![Component::Button {
             custom_id: disabled_cid,
-            label: "Bail Paid".to_string(),
+            label: pick(locale, "Bail Paid", "Kefalet Ödendi", "Kaution bezahlt").to_string(),
             style: ButtonStyle::Secondary,
             disabled: true,
             url: None,
         }],
     }];
     let filename = output_filename("jail_released", &rendered);
-    let embed = media_embed("Bail Paid!", &filename, 0x22C55E, payer_name, payer_avatar);
+    let embed = media_embed(
+        pick(locale, "Bail Paid!", "Kefalet Ödendi!", "Kaution bezahlt!"),
+        &filename,
+        0x22C55E,
+        payer_name,
+        payer_avatar,
+    );
+    let content = match locale {
+        Locale::En => format!("Bail paid by <@{payer_id}>!"),
+        Locale::Tr => format!("Kefalet <@{payer_id}> tarafından ödendi!"),
+        Locale::De => format!("Kaution bezahlt von <@{payer_id}>!"),
+    };
     edit_media_response(
         client.as_ref(),
         &interaction,
-        format!("Bail paid by <@{payer_id}>!"),
+        content,
         embed,
         &filename,
         rendered,
@@ -965,15 +1094,21 @@ async fn handle_quote_message(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
     let Some(msg) = data.get_target_message() else {
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "Could not resolve the target message.",
+            pick(
+                locale,
+                "Could not resolve the target message.",
+                "Hedef mesaj çözümlenemedi.",
+                "Die Zielnachricht konnte nicht aufgelöst werden.",
+            ),
         )
         .await;
         return;
@@ -983,7 +1118,12 @@ async fn handle_quote_message(
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "That message has no text to quote.",
+            pick(
+                locale,
+                "That message has no text to quote.",
+                "Bu mesajda alıntılanacak metin yok.",
+                "Diese Nachricht enthält keinen Text zum Zitieren.",
+            ),
         )
         .await;
         return;
@@ -994,7 +1134,7 @@ async fn handle_quote_message(
     } else if !msg.author_username.trim().is_empty() {
         msg.author_username.trim().to_string()
     } else {
-        "Anonymous".to_string()
+        pick(locale, "Anonymous", "Anonim", "Anonym").to_string()
     };
     let author_handle = msg.author_username.trim().to_string();
     let date_str = msg.timestamp.format("%b %-d, %Y").to_string();
@@ -1014,7 +1154,7 @@ async fn handle_quote_message(
                 edit_error(
                     client.as_ref(),
                     &interaction,
-                    &format!("Could not resolve author avatar: {err}"),
+                    &resolve_author_avatar_err_msg(locale, &err),
                 )
                 .await;
                 return;
@@ -1028,7 +1168,7 @@ async fn handle_quote_message(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch avatar: {err}"),
+                &fetch_avatar_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1050,7 +1190,7 @@ async fn handle_quote_message(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not render quote card: {err}"),
+                &render_quote_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1059,7 +1199,13 @@ async fn handle_quote_message(
 
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let filename = output_filename("quote", &rendered);
-    let embed = media_embed("Quote", &filename, 0xE8C468, invoker_name, invoker_avatar);
+    let embed = media_embed(
+        pick(locale, "Quote", "Alıntı", "Zitat"),
+        &filename,
+        0xE8C468,
+        invoker_name,
+        invoker_avatar,
+    );
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -1077,8 +1223,9 @@ async fn handle_quote_slash(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
     let Some(text) = data
@@ -1086,7 +1233,17 @@ async fn handle_quote_slash(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        reply_ephemeral(client.as_ref(), &interaction, "Please provide quote text.").await;
+        reply_ephemeral(
+            client.as_ref(),
+            &interaction,
+            pick(
+                locale,
+                "Please provide quote text.",
+                "Lütfen bir alıntı metni gir.",
+                "Bitte gib einen Zitattext an.",
+            ),
+        )
+        .await;
         return;
     };
     let quote_text = text.to_string();
@@ -1130,7 +1287,7 @@ async fn handle_quote_slash(
                 edit_error(
                     client.as_ref(),
                     &interaction,
-                    &format!("Could not resolve author avatar: {err}"),
+                    &resolve_author_avatar_err_msg(locale, &err),
                 )
                 .await;
                 return;
@@ -1143,7 +1300,7 @@ async fn handle_quote_slash(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch avatar: {err}"),
+                &fetch_avatar_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1166,7 +1323,7 @@ async fn handle_quote_slash(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not render quote card: {err}"),
+                &render_quote_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1174,7 +1331,13 @@ async fn handle_quote_slash(
     };
 
     let filename = output_filename("quote", &rendered);
-    let embed = media_embed("Quote", &filename, 0xE8C468, invoker_name, invoker_avatar);
+    let embed = media_embed(
+        pick(locale, "Quote", "Alıntı", "Zitat"),
+        &filename,
+        0xE8C468,
+        invoker_name,
+        invoker_avatar,
+    );
     edit_media_response(
         client.as_ref(),
         &interaction,
@@ -1192,11 +1355,12 @@ async fn handle_trigger(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -1212,7 +1376,7 @@ async fn handle_trigger(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1227,7 +1391,7 @@ async fn handle_trigger(
                 edit_error(
                     client.as_ref(),
                     &interaction,
-                    &format!("Could not render GIF: {err}"),
+                    &render_gif_err_msg(locale, &err),
                 )
                 .await;
                 return;
@@ -1235,7 +1399,7 @@ async fn handle_trigger(
         };
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
-        "TRIGGERED",
+        pick(locale, "TRIGGERED", "TETİKLENDİ", "AUSGELÖST"),
         "triggered.gif",
         0xE01122,
         invoker_name,
@@ -1258,15 +1422,21 @@ async fn handle_bonkify(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
     let Some(target_id) = data.get_user_id("target") else {
         reply_ephemeral(
             client.as_ref(),
             &interaction,
-            "Please select a target user.",
+            pick(
+                locale,
+                "Please select a target user.",
+                "Lütfen bir hedef kullanıcı seç.",
+                "Bitte wähle einen Zielbenutzer aus.",
+            ),
         )
         .await;
         return;
@@ -1277,14 +1447,16 @@ async fn handle_bonkify(
         .unwrap_or(&invoker_id)
         .to_string();
 
-    let (bonker_url, _) = match resolve_user_avatar(client.as_ref(), data, &bonker_id).await {
-        Ok(v) => v,
-        Err(err) => {
-            reply_ephemeral(client.as_ref(), &interaction, &err).await;
-            return;
-        }
-    };
-    let (target_url, _) = match resolve_user_avatar(client.as_ref(), data, target_id).await {
+    let (bonker_url, _) =
+        match resolve_user_avatar(client.as_ref(), data, &bonker_id, locale).await {
+            Ok(v) => v,
+            Err(err) => {
+                reply_ephemeral(client.as_ref(), &interaction, &err).await;
+                return;
+            }
+        };
+    let (target_url, _) = match resolve_user_avatar(client.as_ref(), data, target_id, locale).await
+    {
         Ok(v) => v,
         Err(err) => {
             reply_ephemeral(client.as_ref(), &interaction, &err).await;
@@ -1302,12 +1474,12 @@ async fn handle_bonkify(
     ) {
         Ok(pair) => pair,
         Err(err) => {
-            edit_error(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not fetch avatars: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not fetch avatars: {err}"),
+                Locale::Tr => format!("Avatarlar alınamadı: {err}"),
+                Locale::De => format!("Avatare konnten nicht geladen werden: {err}"),
+            };
+            edit_error(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
@@ -1319,12 +1491,12 @@ async fn handle_bonkify(
     {
         Ok(b) => b,
         Err(err) => {
-            edit_error(
-                client.as_ref(),
-                &interaction,
-                &format!("Could not render bonk image: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::En => format!("Could not render bonk image: {err}"),
+                Locale::Tr => format!("Bonk görseli oluşturulamadı: {err}"),
+                Locale::De => format!("Bonk-Bild konnte nicht gerendert werden: {err}"),
+            };
+            edit_error(client.as_ref(), &interaction, &msg).await;
             return;
         }
     };
@@ -1348,11 +1520,12 @@ async fn handle_blur(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -1369,7 +1542,7 @@ async fn handle_blur(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1381,19 +1554,19 @@ async fn handle_blur(
         {
             Ok(b) => b,
             Err(err) => {
-                edit_error(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Could not blur image: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Could not blur image: {err}"),
+                    Locale::Tr => format!("Görsel bulanıklaştırılamadı: {err}"),
+                    Locale::De => format!("Bild konnte nicht weichgezeichnet werden: {err}"),
+                };
+                edit_error(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         };
     let filename = output_filename("blur", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
-        "Blur",
+        pick(locale, "Blur", "Bulanıklık", "Weichzeichnen"),
         &filename,
         svc.default_embed_color,
         invoker_name,
@@ -1416,11 +1589,12 @@ async fn handle_pixelate(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -1437,7 +1611,7 @@ async fn handle_pixelate(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1449,19 +1623,19 @@ async fn handle_pixelate(
         {
             Ok(b) => b,
             Err(err) => {
-                edit_error(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Could not pixelate image: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Could not pixelate image: {err}"),
+                    Locale::Tr => format!("Görsel pikselleştirilemedi: {err}"),
+                    Locale::De => format!("Bild konnte nicht verpixelt werden: {err}"),
+                };
+                edit_error(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         };
     let filename = output_filename("pixelate", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
-        "Pixelate",
+        pick(locale, "Pixelate", "Pikselleştir", "Verpixeln"),
         &filename,
         svc.default_embed_color,
         invoker_name,
@@ -1484,11 +1658,12 @@ async fn handle_invert(
     client: Arc<dyn DiscordClient>,
     interaction: Interaction,
 ) {
+    let locale = Locale::from_interaction(&interaction);
     let Some(data) = interaction.application_command_data() else {
-        reply_ephemeral(client.as_ref(), &interaction, "Invalid command payload.").await;
+        reply_ephemeral(client.as_ref(), &interaction, invalid_payload_msg(locale)).await;
         return;
     };
-    let source = match resolve_source_image_url(client.as_ref(), &interaction, data).await {
+    let source = match resolve_source_image_url(client.as_ref(), &interaction, data, locale).await {
         Ok(s) => s,
         Err(msg) => {
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -1504,7 +1679,7 @@ async fn handle_invert(
             edit_error(
                 client.as_ref(),
                 &interaction,
-                &format!("Could not fetch image: {err}"),
+                &fetch_image_err_msg(locale, &err),
             )
             .await;
             return;
@@ -1514,19 +1689,19 @@ async fn handle_invert(
         match helpers::run_bounded_render(move || image_engine::apply_invert(&img_bytes)).await {
             Ok(b) => b,
             Err(err) => {
-                edit_error(
-                    client.as_ref(),
-                    &interaction,
-                    &format!("Could not invert image: {err}"),
-                )
-                .await;
+                let msg = match locale {
+                    Locale::En => format!("Could not invert image: {err}"),
+                    Locale::Tr => format!("Görselin renkleri ters çevrilemedi: {err}"),
+                    Locale::De => format!("Bildfarben konnten nicht umgekehrt werden: {err}"),
+                };
+                edit_error(client.as_ref(), &interaction, &msg).await;
                 return;
             }
         };
     let filename = output_filename("invert", &rendered);
     let (_, invoker_name, invoker_avatar) = helpers::invoker_info(&interaction);
     let embed = media_embed(
-        "Invert",
+        pick(locale, "Invert", "Ters Çevir", "Invertieren"),
         &filename,
         svc.default_embed_color,
         invoker_name,

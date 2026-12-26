@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use common::{open_memory_db, FakeClient};
+use image::{ImageFormat, Rgba, RgbaImage};
 use kekse_bot::bot::router::Router;
 use kekse_bot::bot::types::{
-    ApplicationCommandData, CommandOption, CommandOptionValue, Component, Interaction,
-    InteractionData, InteractionType, Member, MessageComponentData, ModalInputValue,
-    ModalSubmitData, Permissions, ResolvedUser, User, EPHEMERAL_FLAG,
+    ApplicationCommandData, AttachmentInfo, ChannelMessageInfo, CommandOption, CommandOptionValue,
+    Component, Interaction, InteractionData, InteractionType, Member, MessageComponentData,
+    ModalInputValue, ModalSubmitData, Permissions, ResolvedUser, User, EPHEMERAL_FLAG,
 };
 use kekse_bot::fun::confess::{
     register_confess, ConfessService, CONFESS_MODAL_PREFIX, CONFESS_MOD_PREFIX, CONFESS_PUB_PREFIX,
@@ -18,8 +19,10 @@ use kekse_bot::fun::gif::GifProvider;
 use kekse_bot::fun::interactive::{
     register_interactive, InteractiveService, ADOPT_UI_PREFIX, REACT_UI_PREFIX,
 };
+use kekse_bot::fun::media::{register_media, ImageFetcher, MediaService, JAIL_UI_PREFIX};
 use kekse_bot::fun::social::{register_social, SocialService, MARRY_UI_PREFIX};
 use kekse_bot::store::{ConfessionSettings, FunRepo};
+use std::io::Cursor;
 
 const GUILD_ID: &str = "100000000000000001";
 const CH_ID: &str = "200000000000000001";
@@ -608,4 +611,370 @@ async fn confess_and_config_localized_en_tr_de() {
     let rep_modal = last_response_data(&client);
     assert_eq!(rep_modal.title, "İtiraf #1 için Yanıt");
     assert!(rep_modal.title.chars().count() <= 45);
+}
+
+struct FakeImageFetcher {
+    png: Vec<u8>,
+}
+
+impl FakeImageFetcher {
+    fn new() -> Self {
+        let mut img = RgbaImage::new(32, 32);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = Rgba([(x * 8) as u8, (y * 8) as u8, 200, 255]);
+        }
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .expect("encode png");
+        Self { png: out }
+    }
+}
+
+#[async_trait]
+impl ImageFetcher for FakeImageFetcher {
+    async fn fetch_image(&self, _url: &str) -> Result<Vec<u8>, String> {
+        Ok(self.png.clone())
+    }
+}
+
+fn setup_media() -> (Arc<Router>, Arc<FakeClient>) {
+    let router = Arc::new(Router::new());
+    let media = Arc::new(MediaService::new(Arc::new(FakeImageFetcher::new()), 0x5865F2));
+    register_media(&router, media);
+    let client = Arc::new(FakeClient::new(BOT_ID));
+    (router, client)
+}
+
+fn media_cmd(locale: &str, name: &str, data: ApplicationCommandData) -> Interaction {
+    let mut cmd_data = data;
+    cmd_data.name = name.to_string();
+    Interaction {
+        id: format!("int-media-{name}"),
+        token: format!("tok-media-{name}"),
+        locale: locale.to_string(),
+        kind: InteractionType::ApplicationCommand,
+        guild_id: GUILD_ID.to_string(),
+        channel_id: CH_ID.to_string(),
+        member: Some(Member {
+            guild_id: GUILD_ID.to_string(),
+            user: Some(make_user(ALICE_ID, "Alice")),
+            ..Default::default()
+        }),
+        data: InteractionData::ApplicationCommand(cmd_data),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn media_validation_errors_localized_en_tr_de_ch() {
+    let (router, client) = setup_media();
+
+    // /quote missing text
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("", "quote", ApplicationCommandData::default()),
+        )
+        .await;
+    let en_quote_err = last_response_data(&client);
+    assert_eq!(en_quote_err.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert_eq!(en_quote_err.content, "Please provide quote text.");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "quote", ApplicationCommandData::default()),
+        )
+        .await;
+    let tr_quote_err = last_response_data(&client);
+    assert_eq!(tr_quote_err.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(tr_quote_err.content.contains("alıntı metni"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "quote", ApplicationCommandData::default()),
+        )
+        .await;
+    let de_quote_err = last_response_data(&client);
+    assert_eq!(de_quote_err.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(de_quote_err.content.contains("Zitattext"));
+
+    // /bonkify missing target user
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "bonkify", ApplicationCommandData::default()),
+        )
+        .await;
+    let tr_bonk_err = last_response_data(&client);
+    assert_eq!(tr_bonk_err.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(tr_bonk_err.content.contains("hedef kullanıcı"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "bonkify", ApplicationCommandData::default()),
+        )
+        .await;
+    let de_bonk_err = last_response_data(&client);
+    assert_eq!(de_bonk_err.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(de_bonk_err.content.contains("Zielbenutzer"));
+
+    // /pet non-image attachment
+    let mut bad_att = HashMap::new();
+    bad_att.insert(
+        "att-1".to_string(),
+        AttachmentInfo {
+            id: "att-1".to_string(),
+            url: "https://cdn.discordapp.com/attachments/1/2/file.txt".to_string(),
+            content_type: Some("text/plain".to_string()),
+            ..Default::default()
+        },
+    );
+    let bad_att_data = ApplicationCommandData {
+        options: vec![CommandOption {
+            name: "image".to_string(),
+            value: CommandOptionValue::String("att-1".to_string()),
+        }],
+        resolved_attachments: bad_att,
+        ..Default::default()
+    };
+    router
+        .handle_interaction(client.clone(), media_cmd("tr", "pet", bad_att_data.clone()))
+        .await;
+    assert!(last_response_data(&client).content.contains("görsel"));
+
+    router
+        .handle_interaction(client.clone(), media_cmd("de-CH", "pet", bad_att_data))
+        .await;
+    assert!(last_response_data(&client).content.contains("Bild"));
+
+    // Invalid bail button
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("tr", BOB_ID, 0, &format!("{JAIL_UI_PREFIX}invalid")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("Geçersiz"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            guild_btn("de-CH", BOB_ID, 0, &format!("{JAIL_UI_PREFIX}invalid")),
+        )
+        .await;
+    assert!(last_response_data(&client).content.contains("Ungültige"));
+}
+
+#[tokio::test]
+async fn media_embeds_jail_button_and_quote_context_localized() {
+    let (router, client) = setup_media();
+
+    // /wanted titles
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("", "wanted", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "WANTED");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "wanted", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "ARANIYOR");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "wanted", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "GESUCHT");
+
+    // /jailpic title + button in TR
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "jailpic", ApplicationCommandData::default()),
+        )
+        .await;
+    let tr_jail = last_response_data(&client);
+    assert_eq!(tr_jail.embeds[0].title, "Parmaklıklar Ardında");
+    assert_eq!(button_labels(&tr_jail), vec!["Kefalet Öde"]);
+
+    // Cross-locale bail button click in de-CH
+    let bail_cid = format!("{JAIL_UI_PREFIX}bail:{ALICE_ID}:{ALICE_ID}");
+    router
+        .handle_interaction(client.clone(), guild_btn("de-CH", BOB_ID, 0, &bail_cid))
+        .await;
+    let de_paid = last_response_data(&client);
+    assert_eq!(de_paid.embeds[0].title, "Kaution bezahlt!");
+    assert_eq!(button_labels(&de_paid), vec!["Kaution bezahlt"]);
+    assert!(de_paid.content.contains("Kaution bezahlt von"));
+
+    // /blur, /pixelate, /invert in TR and de-CH
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "blur", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Bulanıklık");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "pixelate", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Verpixeln");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "invert", ApplicationCommandData::default()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Ters Çevir");
+
+    // "Quote Message" context menu: missing message error
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "Quote Message", ApplicationCommandData::default()),
+        )
+        .await;
+    assert!(client
+        .responses()
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .as_ref()
+        .unwrap()
+        .content
+        .contains("Hedef mesaj"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "Quote Message", ApplicationCommandData::default()),
+        )
+        .await;
+    assert!(client
+        .responses()
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .as_ref()
+        .unwrap()
+        .content
+        .contains("Zielnachricht"));
+
+    // "Quote Message" context menu: empty text error
+    let mut empty_msgs = HashMap::new();
+    empty_msgs.insert(
+        "m-1".to_string(),
+        ChannelMessageInfo {
+            id: "m-1".to_string(),
+            channel_id: CH_ID.to_string(),
+            author_id: BOB_ID.to_string(),
+            author_username: "bob".to_string(),
+            author_global_name: "Bob".to_string(),
+            author_avatar_url: "https://cdn.discordapp.com/avatars/1/a.png".to_string(),
+            content: "   ".to_string(),
+            timestamp: chrono::Utc::now(),
+            ..Default::default()
+        },
+    );
+    let empty_msg_data = ApplicationCommandData {
+        target_id: Some("m-1".to_string()),
+        resolved_messages: empty_msgs,
+        ..Default::default()
+    };
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "Quote Message", empty_msg_data.clone()),
+        )
+        .await;
+    assert!(client
+        .responses()
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .as_ref()
+        .unwrap()
+        .content
+        .contains("alıntılanacak metin"));
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "Quote Message", empty_msg_data),
+        )
+        .await;
+    assert!(client
+        .responses()
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .as_ref()
+        .unwrap()
+        .content
+        .contains("keinen Text"));
+
+    // "Quote Message" context menu: success in EN, TR, de-CH
+    let mut ok_msgs = HashMap::new();
+    ok_msgs.insert(
+        "m-2".to_string(),
+        ChannelMessageInfo {
+            id: "m-2".to_string(),
+            channel_id: CH_ID.to_string(),
+            author_id: BOB_ID.to_string(),
+            author_username: "bob".to_string(),
+            author_global_name: "Bob".to_string(),
+            author_avatar_url: "https://cdn.discordapp.com/avatars/1/a.png".to_string(),
+            content: "Hello world!".to_string(),
+            timestamp: chrono::Utc::now(),
+            ..Default::default()
+        },
+    );
+    let ok_msg_data = ApplicationCommandData {
+        target_id: Some("m-2".to_string()),
+        resolved_messages: ok_msgs,
+        ..Default::default()
+    };
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("", "Quote Message", ok_msg_data.clone()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Quote");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("tr", "Quote Message", ok_msg_data.clone()),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Alıntı");
+
+    router
+        .handle_interaction(
+            client.clone(),
+            media_cmd("de-CH", "Quote Message", ok_msg_data),
+        )
+        .await;
+    assert_eq!(last_response_data(&client).embeds[0].title, "Zitat");
 }
