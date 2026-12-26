@@ -545,6 +545,20 @@ async fn handle_reaction_command(
         return;
     }
 
+    let deferred = client
+        .interaction_respond(
+            interaction,
+            InteractionResponse {
+                kind: InteractionResponseType::DeferredChannelMessageWithSource,
+                data: None,
+            },
+        )
+        .await
+        .map_err(|err| {
+            error!(error = %err, action = spec.cmd, "failed to defer reaction command");
+        })
+        .is_ok();
+
     let description = if let Some(tid) = target_id {
         match svc
             .fun_repo
@@ -581,16 +595,23 @@ async fn handle_reaction_command(
         ..Default::default()
     };
 
-    let resp = InteractionResponse {
-        kind: InteractionResponseType::ChannelMessageWithSource,
-        data: Some(InteractionResponseData {
-            embeds: vec![embed],
-            components,
-            ..Default::default()
-        }),
+    let data = InteractionResponseData {
+        embeds: vec![embed],
+        components,
+        ..Default::default()
     };
-    if let Err(err) = client.interaction_respond(interaction, resp).await {
-        error!(error = %err, action = spec.cmd, "failed to send reaction response");
+    if deferred {
+        if let Err(err) = client.interaction_response_edit_complex(interaction, data).await {
+            error!(error = %err, action = spec.cmd, "failed to edit deferred reaction response");
+        }
+    } else {
+        let resp = InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(data),
+        };
+        if let Err(err) = client.interaction_respond(interaction, resp).await {
+            error!(error = %err, action = spec.cmd, "failed to send reaction response");
+        }
     }
 }
 
@@ -661,6 +682,20 @@ async fn handle_react_button(
         }
     };
 
+    let deferred = client
+        .interaction_respond(
+            &interaction,
+            InteractionResponse {
+                kind: InteractionResponseType::DeferredChannelMessageWithSource,
+                data: None,
+            },
+        )
+        .await
+        .map_err(|err| {
+            error!(error = %err, action = action_key, "failed to defer reaction button");
+        })
+        .is_ok();
+
     let description = match svc
         .fun_repo
         .increment_interaction(&clicker_id, orig_actor_id, db_action)
@@ -697,16 +732,23 @@ async fn handle_react_button(
         ..Default::default()
     };
 
-    let resp = InteractionResponse {
-        kind: InteractionResponseType::ChannelMessageWithSource,
-        data: Some(InteractionResponseData {
-            embeds: vec![embed],
-            components,
-            ..Default::default()
-        }),
+    let data = InteractionResponseData {
+        embeds: vec![embed],
+        components,
+        ..Default::default()
     };
-    if let Err(err) = client.interaction_respond(&interaction, resp).await {
-        error!(error = %err, action = action_key, "failed to respond to reaction button");
+    if deferred {
+        if let Err(err) = client.interaction_response_edit_complex(&interaction, data).await {
+            error!(error = %err, action = action_key, "failed to edit deferred reaction button response");
+        }
+    } else {
+        let resp = InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(data),
+        };
+        if let Err(err) = client.interaction_respond(&interaction, resp).await {
+            error!(error = %err, action = action_key, "failed to respond to reaction button");
+        }
     }
 }
 

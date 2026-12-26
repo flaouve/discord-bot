@@ -11,8 +11,8 @@ pub use panel::{
 };
 
 use crate::bot::{
-    has_permission, reply_ephemeral, truncate_runes, CommandDef, DiscordClient, Interaction,
-    Permissions, Router, DEFAULT_EMBED_COLOR,
+    defer_ephemeral, has_permission, reply_ephemeral, reply_or_edit, truncate_runes, CommandDef,
+    DiscordClient, Interaction, Permissions, Router, DEFAULT_EMBED_COLOR,
 };
 use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{FeedbackRepo, FeedbackTarget, GuildRepo, GuildSettings, NewFeedback};
@@ -307,6 +307,8 @@ impl FeedbackService {
             }
         }
 
+        let deferred = defer_ephemeral(&client, &interaction).await;
+
         let record = match self
             .feedback
             .create(NewFeedback {
@@ -322,9 +324,10 @@ impl FeedbackService {
             Ok(rec) => rec,
             Err(err) => {
                 warn!(guild_id = %interaction.guild_id, error = %err, "failed to save feedback");
-                reply_ephemeral(
-                    client.as_ref(),
+                reply_or_edit(
+                    &client,
                     &interaction,
+                    deferred,
                     pick(
                         locale,
                         "Failed to save feedback. Please try again later.",
@@ -366,7 +369,7 @@ impl FeedbackService {
                             record.id
                         ),
                     };
-                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                    reply_or_edit(&client, &interaction, deferred, &msg).await;
                     return;
                 }
                 let channel_id = guild_theme.feedback_channel_id.trim();
@@ -385,7 +388,7 @@ impl FeedbackService {
                             record.id
                         ),
                     };
-                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                    reply_or_edit(&client, &interaction, deferred, &msg).await;
                     return;
                 }
 
@@ -411,7 +414,7 @@ impl FeedbackService {
                                 record.id
                             ),
                         };
-                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                        reply_or_edit(&client, &interaction, deferred, &msg).await;
                     }
                     Err(err) => {
                         warn!(
@@ -435,7 +438,7 @@ impl FeedbackService {
                                 record.id
                             ),
                         };
-                        reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                        reply_or_edit(&client, &interaction, deferred, &msg).await;
                     }
                 }
             }
@@ -535,7 +538,7 @@ impl FeedbackService {
                         ),
                     }
                 };
-                reply_ephemeral(client.as_ref(), &interaction, &reply).await;
+                reply_or_edit(&client, &interaction, deferred, &reply).await;
             }
         }
     }

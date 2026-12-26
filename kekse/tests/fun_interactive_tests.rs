@@ -343,17 +343,31 @@ async fn reaction_succeeds_without_image_when_gif_provider_fails() {
     router.handle_interaction(client.clone(), ix).await;
 
     let resp = last_response(&client);
-    assert_eq!(resp.kind, InteractionResponseType::ChannelMessageWithSource);
-    let data = resp.data.as_ref().unwrap();
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    let data = client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
     assert_eq!(data.flags & EPHEMERAL_FLAG, 0);
     assert_eq!(data.embeds.len(), 1);
     assert!(data.embeds[0].image.is_none());
     assert!(data.embeds[0].description.contains(&format!("<@{BOB_ID}>")));
     assert_eq!(
-        buttons_of(&resp)
-            .into_iter()
-            .map(|(_, l, _)| l)
-            .collect::<Vec<_>>(),
+        buttons_of(&InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(data),
+        })
+        .into_iter()
+        .map(|(_, l, _)| l)
+        .collect::<Vec<_>>(),
         vec!["ImHug"]
     );
     assert_eq!(gif.calls(), vec!["hug"]);
@@ -449,9 +463,18 @@ async fn all_17_reactions_work_in_guild_and_group_dm_with_exact_buttons() {
         let g_resp = last_response(&h.client);
         assert_eq!(
             g_resp.kind,
-            InteractionResponseType::ChannelMessageWithSource
+            InteractionResponseType::DeferredChannelMessageWithSource
         );
-        let g_data = g_resp.data.as_ref().unwrap();
+        let g_data = h
+            .client
+            .state
+            .lock()
+            .unwrap()
+            .complex_edits
+            .last()
+            .unwrap()
+            .data
+            .clone();
         assert_eq!(g_data.flags & EPHEMERAL_FLAG, 0);
         assert_eq!(g_data.embeds.len(), 1);
         assert_eq!(
@@ -459,14 +482,17 @@ async fn all_17_reactions_work_in_guild_and_group_dm_with_exact_buttons() {
             Some(format!("https://media.example.test/gif/{reaction}.gif").as_str()),
             "guild image missing for {reaction}"
         );
-        let g_labels: Vec<String> = buttons_of(&g_resp)
-            .into_iter()
-            .map(|(cid, lbl, dis)| {
-                assert!(cid.starts_with(REACT_UI_PREFIX));
-                assert!(!dis);
-                lbl
-            })
-            .collect();
+        let g_labels: Vec<String> = buttons_of(&InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(g_data),
+        })
+        .into_iter()
+        .map(|(cid, lbl, dis)| {
+            assert!(cid.starts_with(REACT_UI_PREFIX));
+            assert!(!dis);
+            lbl
+        })
+        .collect();
         assert_eq!(
             g_labels,
             expected_buttons_for(reaction),
@@ -479,15 +505,27 @@ async fn all_17_reactions_work_in_guild_and_group_dm_with_exact_buttons() {
         let d_resp = last_response(&h.client);
         assert_eq!(
             d_resp.kind,
-            InteractionResponseType::ChannelMessageWithSource
+            InteractionResponseType::DeferredChannelMessageWithSource
         );
-        let d_data = d_resp.data.as_ref().unwrap();
+        let d_data = h
+            .client
+            .state
+            .lock()
+            .unwrap()
+            .complex_edits
+            .last()
+            .unwrap()
+            .data
+            .clone();
         assert_eq!(d_data.flags & EPHEMERAL_FLAG, 0);
         assert!(d_data.embeds[0].image.is_some());
-        let d_labels: Vec<String> = buttons_of(&d_resp)
-            .into_iter()
-            .map(|(_, lbl, _)| lbl)
-            .collect();
+        let d_labels: Vec<String> = buttons_of(&InteractionResponse {
+            kind: InteractionResponseType::ChannelMessageWithSource,
+            data: Some(d_data),
+        })
+        .into_iter()
+        .map(|(_, lbl, _)| lbl)
+        .collect();
         assert_eq!(
             d_labels,
             expected_buttons_for(reaction),
@@ -509,8 +547,17 @@ async fn interaction_counter_increments_with_ordinals() {
     for expected in ["1st", "2nd", "3rd"] {
         let ix = guild_subcmd(ALICE_ID, "hug", opts.clone(), resolved.clone());
         h.router.handle_interaction(h.client.clone(), ix).await;
-        let resp = last_response(&h.client);
-        let desc = &resp.data.as_ref().unwrap().embeds[0].description;
+        let edit_data = h
+            .client
+            .state
+            .lock()
+            .unwrap()
+            .complex_edits
+            .last()
+            .unwrap()
+            .data
+            .clone();
+        let desc = &edit_data.embeds[0].description;
         assert!(
             desc.contains(expected),
             "expected ordinal {expected} in description: {desc}"
@@ -536,7 +583,20 @@ async fn reaction_button_authorization_and_actions() {
         resolved.clone(),
     );
     h.router.handle_interaction(h.client.clone(), kiss_ix).await;
-    let kiss_btns = buttons_of(&last_response(&h.client));
+    let kiss_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    let kiss_btns = buttons_of(&InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(kiss_data),
+    });
     let im_kiss_id = kiss_btns[0].0.clone();
     let blush_id = kiss_btns[1].0.clone();
 
@@ -557,10 +617,20 @@ async fn reaction_button_authorization_and_actions() {
     let blush_resp = last_response(&h.client);
     assert_eq!(
         blush_resp.kind,
-        InteractionResponseType::ChannelMessageWithSource
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert_eq!(blush_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
-    assert!(blush_resp.data.as_ref().unwrap().embeds[0]
+    let blush_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(blush_data.flags & EPHEMERAL_FLAG, 0);
+    assert!(blush_data.embeds[0]
         .image
         .as_ref()
         .unwrap()
@@ -577,10 +647,20 @@ async fn reaction_button_authorization_and_actions() {
     let back_resp = last_response(&h.client);
     assert_eq!(
         back_resp.kind,
-        InteractionResponseType::ChannelMessageWithSource
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert_eq!(back_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
-    assert!(back_resp.data.as_ref().unwrap().embeds[0]
+    let back_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(back_data.flags & EPHEMERAL_FLAG, 0);
+    assert!(back_data.embeds[0]
         .image
         .as_ref()
         .unwrap()
@@ -598,7 +678,20 @@ async fn reaction_button_authorization_and_actions() {
         resolved,
     );
     h.router.handle_interaction(h.client.clone(), slap_ix).await;
-    let slap_btns = buttons_of(&last_response(&h.client));
+    let slap_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    let slap_btns = buttons_of(&InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(slap_data),
+    });
     let revenge_id = slap_btns[1].0.clone();
     h.router
         .handle_interaction(
@@ -606,9 +699,18 @@ async fn reaction_button_authorization_and_actions() {
             component_ix(BOB_ID, GUILD_ID, &revenge_id),
         )
         .await;
-    let rev_resp = last_response(&h.client);
-    assert_eq!(rev_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
-    assert!(rev_resp.data.as_ref().unwrap().embeds[0]
+    let rev_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(rev_data.flags & EPHEMERAL_FLAG, 0);
+    assert!(rev_data.embeds[0]
         .image
         .as_ref()
         .unwrap()
@@ -618,7 +720,22 @@ async fn reaction_button_authorization_and_actions() {
     // Open reaction: cry -> sender rejected, anyone else succeeds
     let cry_ix = dm_subcmd(ALICE_ID, "cry", vec![], HashMap::new());
     h.router.handle_interaction(h.client.clone(), cry_ix).await;
-    let cry_btn_id = buttons_of(&last_response(&h.client))[0].0.clone();
+    let cry_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    let cry_btn_id = buttons_of(&InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(cry_data),
+    })[0]
+    .0
+    .clone();
 
     h.router
         .handle_interaction(h.client.clone(), component_ix(ALICE_ID, "", &cry_btn_id))
@@ -631,12 +748,18 @@ async fn reaction_button_authorization_and_actions() {
     h.router
         .handle_interaction(h.client.clone(), component_ix(CHARLIE_ID, "", &cry_btn_id))
         .await;
-    let comfort_resp = last_response(&h.client);
-    assert_eq!(
-        comfort_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG,
-        0
-    );
-    assert!(comfort_resp.data.as_ref().unwrap().embeds[0]
+    let comfort_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(comfort_data.flags & EPHEMERAL_FLAG, 0);
+    assert!(comfort_data.embeds[0]
         .image
         .as_ref()
         .unwrap()
@@ -648,7 +771,22 @@ async fn reaction_button_authorization_and_actions() {
     h.router
         .handle_interaction(h.client.clone(), dance_ix)
         .await;
-    let dance_btn_id = buttons_of(&last_response(&h.client))[0].0.clone();
+    let dance_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    let dance_btn_id = buttons_of(&InteractionResponse {
+        kind: InteractionResponseType::ChannelMessageWithSource,
+        data: Some(dance_data),
+    })[0]
+    .0
+    .clone();
 
     h.router
         .handle_interaction(h.client.clone(), component_ix(ALICE_ID, "", &dance_btn_id))
@@ -661,9 +799,18 @@ async fn reaction_button_authorization_and_actions() {
     h.router
         .handle_interaction(h.client.clone(), component_ix(BOB_ID, "", &dance_btn_id))
         .await;
-    let join_resp = last_response(&h.client);
-    assert_eq!(join_resp.data.as_ref().unwrap().flags & EPHEMERAL_FLAG, 0);
-    assert!(join_resp.data.as_ref().unwrap().embeds[0]
+    let join_data = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .complex_edits
+        .last()
+        .unwrap()
+        .data
+        .clone();
+    assert_eq!(join_data.flags & EPHEMERAL_FLAG, 0);
+    assert!(join_data.embeds[0]
         .image
         .as_ref()
         .unwrap()

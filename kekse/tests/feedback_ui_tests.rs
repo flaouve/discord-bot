@@ -437,15 +437,18 @@ async fn server_feedback_modal_with_channel_persists_posts_embed_and_confirms() 
         .contains("Please add a music lounge."));
 
     let resp = last_response(&h.client);
-    let data = resp.data.unwrap();
-    assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(
-        data.content.contains("Thank you for your feedback!"),
-        "expected thank-you message, got: {}",
-        data.content
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert!(data.content.contains(&format!("#{}", saved[0].id)));
-    assert!(data.content.contains(&format!("<#{CH_SERVER_FB}>")));
+    assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(
+        content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {content}"
+    );
+    assert!(content.contains(&format!("#{}", saved[0].id)));
+    assert!(content.contains(&format!("<#{CH_SERVER_FB}>")));
     assert!(
         h.client.user_dms().is_empty(),
         "server feedback must not DM bot owner"
@@ -480,15 +483,18 @@ async fn server_feedback_modal_without_channel_still_saves_and_notes_unconfigure
     );
 
     let resp = last_response(&h.client);
-    let data = resp.data.unwrap();
-    assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(
-        data.content.contains("Thank you for your feedback!"),
-        "expected thank-you message, got: {}",
-        data.content
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert!(data.content.contains("saved"));
-    assert!(data.content.to_lowercase().contains("no feedback channel"));
+    assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(
+        content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {content}"
+    );
+    assert!(content.contains("saved"));
+    assert!(content.to_lowercase().contains("no feedback channel"));
 }
 
 #[tokio::test]
@@ -522,14 +528,17 @@ async fn bot_feedback_modal_with_and_without_channel() {
         .contains("Love the /feedback flow."));
 
     let resp = last_response(&h.client);
-    let data = resp.data.unwrap();
-    assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(
-        data.content.contains("Thank you for your feedback!"),
-        "expected thank-you message, got: {}",
-        data.content
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert!(data.content.to_lowercase().contains("kekse team"));
+    assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(
+        content.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {content}"
+    );
+    assert!(content.to_lowercase().contains("kekse team"));
 
     // Without configured bot channel or owner
     let h2 = setup_harness("", "").await;
@@ -553,14 +562,17 @@ async fn bot_feedback_modal_with_and_without_channel() {
     assert!(h2.client.state.lock().unwrap().embeds.is_empty());
 
     let resp2 = last_response(&h2.client);
-    let data2 = resp2.data.unwrap();
-    assert_eq!(data2.flags, EPHEMERAL_FLAG);
-    assert!(
-        data2.content.contains("Thank you for your feedback!"),
-        "expected thank-you message, got: {}",
-        data2.content
+    assert_eq!(
+        resp2.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
     );
-    assert!(data2.content.to_lowercase().contains("saved"));
+    assert_eq!(resp2.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content2 = h2.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(
+        content2.contains("Thank you for your feedback!"),
+        "expected thank-you message, got: {content2}"
+    );
+    assert!(content2.to_lowercase().contains("saved"));
 }
 
 #[tokio::test]
@@ -620,10 +632,14 @@ async fn bot_feedback_dms_resolved_owner_with_embed() {
     assert!(footer.text.contains(&format!("#{}", saved[0].id)));
 
     let resp = last_response(&h.client);
-    let data = resp.data.unwrap();
-    assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(data.content.contains("Thank you for your feedback!"));
-    assert!(data.content.to_lowercase().contains("kekse team"));
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(content.contains("Thank you for your feedback!"));
+    assert!(content.to_lowercase().contains("kekse team"));
 }
 
 #[tokio::test]
@@ -724,10 +740,14 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
 
     assert_eq!(h.feedback.count_bot().await.unwrap(), 1);
     let resp = last_response(&h.client);
-    let data = resp.data.unwrap();
-    assert_eq!(data.flags, EPHEMERAL_FLAG);
-    assert!(data.content.contains("Thank you for your feedback!"));
-    assert!(data.content.to_lowercase().contains("saved"));
+    assert_eq!(
+        resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
+    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(content.contains("Thank you for your feedback!"));
+    assert!(content.to_lowercase().contains("saved"));
 
     // Failure with channel configured -> still mentions delivery to team
     let h2 = setup_harness("", CH_BOT_FB).await;
@@ -756,9 +776,13 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
     assert_eq!(h2.feedback.count_bot().await.unwrap(), 1);
     assert_eq!(h2.client.embeds().len(), 1);
     let resp2 = last_response(&h2.client);
-    let data2 = resp2.data.unwrap();
-    assert!(data2.content.contains("Thank you for your feedback!"));
-    assert!(data2.content.to_lowercase().contains("kekse team"));
+    assert_eq!(
+        resp2.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    let content2 = h2.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    assert!(content2.contains("Thank you for your feedback!"));
+    assert!(content2.to_lowercase().contains("kekse team"));
 }
 
 #[tokio::test]
