@@ -763,8 +763,23 @@ impl TempVoiceService {
                 RoomError::ApiError
             })?;
 
+        let prev_owner_id = ch.owner_id.clone();
         ch.owner_id = target_id.to_string();
         self.persist_channel_state(&ch).await?;
+        if prev_owner_id != target_id {
+            if let Err(err) = client
+                .channel_permission_overwrite_delete(&ch.channel_id, &prev_owner_id, 1)
+                .await
+            {
+                warn!(
+                    guild_id,
+                    channel_id = %ch.channel_id,
+                    prev_owner_id = %prev_owner_id,
+                    error = %err,
+                    "tempvoice: failed to revoke previous owner overwrite after transfer"
+                );
+            }
+        }
         Ok(ch)
     }
 
@@ -807,8 +822,23 @@ impl TempVoiceService {
                 RoomError::ApiError
             })?;
 
+        let prev_owner_id = ch.owner_id.clone();
         ch.owner_id = actor_id.to_string();
         self.persist_channel_state(&ch).await?;
+        if prev_owner_id != actor_id {
+            if let Err(err) = client
+                .channel_permission_overwrite_delete(&ch.channel_id, &prev_owner_id, 1)
+                .await
+            {
+                warn!(
+                    guild_id,
+                    channel_id = %ch.channel_id,
+                    prev_owner_id = %prev_owner_id,
+                    error = %err,
+                    "tempvoice: failed to revoke previous owner overwrite after claim"
+                );
+            }
+        }
         Ok(ch)
     }
 

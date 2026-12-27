@@ -537,6 +537,98 @@ async fn transfer_ownership_updates_db_and_grants_overwrite_and_rejects_self() {
             && ow.overwrite.kind == 1
             && (ow.overwrite.allow & Permissions::MANAGE_CHANNELS) != 0
     }));
+    assert!(client.overwrite_deletes().iter().any(|ow| {
+        ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1
+    }));
+}
+
+#[tokio::test]
+async fn claim_room_revokes_previous_owner_overwrite() {
+    let (svc, _repo, client) = setup_service().await;
+    let ch_id = create_temp_room(&svc, &client, OWNER_ID, "alice", "Alice").await;
+
+    // Owner leaves, OTHER_ID is inside
+    {
+        let mut st = client.state.lock().unwrap();
+        st.voice_states
+            .remove(&(GUILD_ID.to_string(), OWNER_ID.to_string()));
+        st.voice_states
+            .insert((GUILD_ID.to_string(), OTHER_ID.to_string()), ch_id.clone());
+    }
+
+    svc.claim_room(client.as_ref(), GUILD_ID, OTHER_ID, 0)
+        .await
+        .expect("claim succeeds when owner absent");
+
+    assert!(client.overwrite_deletes().iter().any(|ow| {
+        ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1
+    }));
+}
+
+#[tokio::test]
+async fn combined_lock_and_hide_preserves_both_deny_bits_on_everyone() {
+    let (svc, _repo, client) = setup_service().await;
+    let ch_id = create_temp_room(&svc, &client, OWNER_ID, "alice", "Alice").await;
+
+    let locked = svc
+        .set_lock(client.as_ref(), GUILD_ID, OWNER_ID, 0, true)
+        .await
+        .expect("lock succeeds");
+    assert!(locked.locked);
+    assert!(!locked.hidden);
+
+    let locked_and_hidden = svc
+        .set_hide(client.as_ref(), GUILD_ID, OWNER_ID, 0, true)
+        .await
+        .expect("hide succeeds");
+    assert!(locked_and_hidden.locked);
+    assert!(locked_and_hidden.hidden);
+
+    let last_ow = client
+        .overwrite_sets()
+        .into_iter()
+        .rev()
+        .find(|ow| ow.channel_id == ch_id && ow.overwrite.id == GUILD_ID && ow.overwrite.kind == 0)
+        .expect("@everyone overwrite should exist");
+    let expected = Permissions::CONNECT | Permissions::VIEW_CHANNEL;
+    assert_eq!(last_ow.overwrite.deny & expected, expected);
+}
+
+#[tokio::test]
+async fn voice_state_update_with_same_old_and_new_channel_is_noop() {
+    let (svc, repo, client) = setup_service().await;
+    let ch_id = create_temp_room(&svc, &client, OWNER_ID, "alice", "Alice").await;
+    let initial_created = client.created_channels().len();
+    let initial_deleted = client.deleted_channels().len();
+
+    let ev = VoiceStateUpdateEvent {
+        guild_id: GUILD_ID.to_string(),
+        user_id: OWNER_ID.to_string(),
+        username: "alice".to_string(),
+        display_name: "Alice".to_string(),
+        old_channel_id: Some(CREATOR_ID.to_string()),
+        new_channel_id: Some(CREATOR_ID.to_string()),
+        is_bot: false,
+    };
+    svc.on_voice_state_update(Arc::clone(&client) as _, ev)
+        .await;
+
+    // Also simulate self-mute/deafen inside existing temp room
+    let ev_temp = VoiceStateUpdateEvent {
+        guild_id: GUILD_ID.to_string(),
+        user_id: OWNER_ID.to_string(),
+        username: "alice".to_string(),
+        display_name: "Alice".to_string(),
+        old_channel_id: Some(ch_id.clone()),
+        new_channel_id: Some(ch_id.clone()),
+        is_bot: false,
+    };
+    svc.on_voice_state_update(Arc::clone(&client) as _, ev_temp)
+        .await;
+
+    assert_eq!(client.created_channels().len(), initial_created);
+    assert_eq!(client.deleted_channels().len(), initial_deleted);
+    assert!(repo.get_channel(GUILD_ID, &ch_id).await.unwrap().is_some());
 }
 
 #[test]
