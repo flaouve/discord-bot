@@ -562,8 +562,14 @@ async fn admin_subcommands_enforce_manage_guild_and_manage_panel() {
     assert_eq!(s.interface_channel_id, "903");
     assert_eq!(s.default_user_limit, 8);
     assert_eq!(s.default_bitrate_kbps, 96);
+    assert!(
+        !s.interface_message_id.is_empty(),
+        "setup with interface channel should auto-publish the control panel"
+    );
+    assert_eq!(client.state.lock().unwrap().complex_messages.len(), 1);
+    let saved_msg_id = s.interface_message_id.clone();
 
-    // Admin panel sends message then edits on refresh
+    // Admin panel refreshes (edits) the already-published message
     router
         .handle_interaction(
             Arc::clone(&client) as _,
@@ -571,15 +577,6 @@ async fn admin_subcommands_enforce_manage_guild_and_manage_panel() {
         )
         .await;
     assert_eq!(client.state.lock().unwrap().complex_messages.len(), 1);
-    let saved_msg_id = repo.get_settings(GUILD_ID).await.unwrap().interface_message_id;
-    assert!(!saved_msg_id.is_empty());
-
-    router
-        .handle_interaction(
-            Arc::clone(&client) as _,
-            make_cmd_interaction(ADMIN_ID, Permissions::MANAGE_GUILD, "panel", vec![]),
-        )
-        .await;
     assert_eq!(client.state.lock().unwrap().edited_messages.len(), 1);
     assert_eq!(client.state.lock().unwrap().edited_messages[0].message_id, saved_msg_id);
 

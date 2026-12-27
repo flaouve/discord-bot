@@ -828,7 +828,7 @@ impl TempVoiceService {
                     return;
                 }
 
-                let msg = match locale {
+                let mut msg = match locale {
                     Locale::En => format!(
                         "TempVoice enabled. Creator: <#{}>, default limit: {}, bitrate: {} kbps.",
                         settings.creator_channel_id,
@@ -836,7 +836,7 @@ impl TempVoiceService {
                         settings.default_bitrate_kbps
                     ),
                     Locale::Tr => format!(
-                        "TempVoice etkinlestirildi. Olusturucu: <#{}>, varsayilan sinir: {}, bit hizi: {} kbps.",
+                        "TempVoice etkinleştirildi. Oluşturucu: <#{}>, varsayılan sınır: {}, bit hızı: {} kbps.",
                         settings.creator_channel_id,
                         settings.default_user_limit,
                         settings.default_bitrate_kbps
@@ -848,6 +848,47 @@ impl TempVoiceService {
                         settings.default_bitrate_kbps
                     ),
                 };
+
+                if !settings.interface_channel_id.is_empty() {
+                    match self.publish_control_panel(client.as_ref(), guild_id, locale).await {
+                        Ok(_) => {
+                            let panel_note = match locale {
+                                Locale::En => format!(
+                                    "\nControl panel published in <#{}>.",
+                                    settings.interface_channel_id
+                                ),
+                                Locale::Tr => format!(
+                                    "\nKontrol paneli <#{}> kanalında yayınlandı.",
+                                    settings.interface_channel_id
+                                ),
+                                Locale::De => format!(
+                                    "\nBedienfeld wurde in <#{}> veröffentlicht.",
+                                    settings.interface_channel_id
+                                ),
+                            };
+                            msg.push_str(&panel_note);
+                        }
+                        Err(err) => {
+                            warn!(guild_id, channel_id = %settings.interface_channel_id, error = ?err, "tempvoice: setup auto-publish failed");
+                            let warn_note = match locale {
+                                Locale::En => format!(
+                                    "\nCould not publish the control panel to <#{}>. Check the bot's send/embed permissions and run `/tempvoice panel`.",
+                                    settings.interface_channel_id
+                                ),
+                                Locale::Tr => format!(
+                                    "\nKontrol paneli <#{}> kanalına gönderilemedi. Botun mesaj/embed izinlerini kontrol edip `/tempvoice panel` çalıştır.",
+                                    settings.interface_channel_id
+                                ),
+                                Locale::De => format!(
+                                    "\nDas Bedienfeld konnte nicht in <#{}> gesendet werden. Prüfe die Sende-/Embed-Rechte des Bots und führe `/tempvoice panel` aus.",
+                                    settings.interface_channel_id
+                                ),
+                            };
+                            msg.push_str(&warn_note);
+                        }
+                    }
+                }
+
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             "panel" => {
