@@ -444,113 +444,329 @@ const DARES_DE: [&str; 42] = [
 ];
 
 const WYR_QUESTIONS_TR: [(&str, &str); 52] = [
-    ("Her zaman 10 dakika erken gelmek", "Her zaman 5 dakika geç kalmak"),
-    ("Uçabilme yeteneğine sahip olmak", "Işınlanabilme yeteneğine sahip olmak"),
+    (
+        "Her zaman 10 dakika erken gelmek",
+        "Her zaman 5 dakika geç kalmak",
+    ),
+    (
+        "Uçabilme yeteneğine sahip olmak",
+        "Işınlanabilme yeteneğine sahip olmak",
+    ),
     ("Müzik olmadan yaşamak", "Film ve dizi olmadan yaşamak"),
-    ("Tarihin tüm sırlarını bilmek", "Geleceğin tüm teknolojisini bilmek"),
-    ("Sonsuza kadar sadece tatlı yemek", "Sonsuza kadar sadece tuzlu yemek"),
+    (
+        "Tarihin tüm sırlarını bilmek",
+        "Geleceğin tüm teknolojisini bilmek",
+    ),
+    (
+        "Sonsuza kadar sadece tatlı yemek",
+        "Sonsuza kadar sadece tuzlu yemek",
+    ),
     ("Hayat için geri sarma tuşu", "Hayat için duraklatma tuşu"),
-    ("Tüm insan dillerini akıcı konuşmak", "Tüm hayvanlarla konuşmak"),
+    (
+        "Tüm insan dillerini akıcı konuşmak",
+        "Tüm hayvanlarla konuşmak",
+    ),
     ("Her zaman mükemmel Wi-Fi", "Her zaman dolu telefon şarjı"),
     ("En derin okyanusu keşfetmek", "Uzayı keşfetmek"),
-    ("Rahat bir dağ kulübesinde yaşamak", "Şık bir deniz kenarı evinde yaşamak"),
-    ("Bir daha asla trafikte beklememek", "Bir daha asla kasa kuyruğunda beklememek"),
-    ("Sınırsız kitaba sahip olmak", "Sınırsız uçuş miline sahip olmak"),
-    ("Birinin şaka yaptığını hep anlamak", "Her zaman mükemmel cevabı bulmak"),
-    ("Kahve/çaydan sonsuza dek vazgeçmek", "Tatlılardan sonsuza dek vazgeçmek"),
-    ("Günde 10 dakika zihin okumak", "Günde 10 dakika görünmez olmak"),
+    (
+        "Rahat bir dağ kulübesinde yaşamak",
+        "Şık bir deniz kenarı evinde yaşamak",
+    ),
+    (
+        "Bir daha asla trafikte beklememek",
+        "Bir daha asla kasa kuyruğunda beklememek",
+    ),
+    (
+        "Sınırsız kitaba sahip olmak",
+        "Sınırsız uçuş miline sahip olmak",
+    ),
+    (
+        "Birinin şaka yaptığını hep anlamak",
+        "Her zaman mükemmel cevabı bulmak",
+    ),
+    (
+        "Kahve/çaydan sonsuza dek vazgeçmek",
+        "Tatlılardan sonsuza dek vazgeçmek",
+    ),
+    (
+        "Günde 10 dakika zihin okumak",
+        "Günde 10 dakika görünmez olmak",
+    ),
     ("Usta bir şef olmak", "Usta bir müzisyen olmak"),
-    ("Evcil bir ejderhaya sahip olmak", "Evcil bir anka kuşuna sahip olmak"),
+    (
+        "Evcil bir ejderhaya sahip olmak",
+        "Evcil bir anka kuşuna sahip olmak",
+    ),
     ("100 yıl geçmişte yaşamak", "100 yıl gelecekte yaşamak"),
-    ("Sadece komedi izlemek", "Sadece bilim kurgu ve fantastik izlemek"),
-    ("4 saat uyuyup tamamen dinlenmek", "Hiç yemeğe ihtiyaç duymamak"),
+    (
+        "Sadece komedi izlemek",
+        "Sadece bilim kurgu ve fantastik izlemek",
+    ),
+    (
+        "4 saat uyuyup tamamen dinlenmek",
+        "Hiç yemeğe ihtiyaç duymamak",
+    ),
     ("Olimpiyat altın madalyası kazanmak", "Nobel Ödülü kazanmak"),
     ("Her zaman sıcak çoraplar", "Her zaman serin yastık"),
-    ("Bir hafta tam sessizlikte kalmak", "Bir hafta ekransız yaşamak"),
-    ("Her filmin sonunu önceden bilmek", "Bir daha asla devam filmi izlememek"),
-    ("Fotoğrafik hafızaya sahip olmak", "Her beceriyi iki kat hızlı öğrenmek"),
-    ("Cebinde hep 200 TL bulmak", "Her yerde en iyi koltuğu kapmak"),
-    ("At boyutunda bir ördekle dövüşmek", "Ördek boyutunda 100 atla dövüşmek"),
-    ("Hava durumunu kontrol etmek", "Trafik ışıklarını kontrol etmek"),
-    ("Özel bir adaya sahip olmak", "Özel bir retro atari salonuna sahip olmak"),
-    ("Bir daha anahtarlarını kaybetmemek", "Bir daha ayak parmağını çarpmamak"),
-    ("Saçların hep dağınık olması", "Ayakkabıların hep hafif ıslak olması"),
+    (
+        "Bir hafta tam sessizlikte kalmak",
+        "Bir hafta ekransız yaşamak",
+    ),
+    (
+        "Her filmin sonunu önceden bilmek",
+        "Bir daha asla devam filmi izlememek",
+    ),
+    (
+        "Fotoğrafik hafızaya sahip olmak",
+        "Her beceriyi iki kat hızlı öğrenmek",
+    ),
+    (
+        "Cebinde hep 200 TL bulmak",
+        "Her yerde en iyi koltuğu kapmak",
+    ),
+    (
+        "At boyutunda bir ördekle dövüşmek",
+        "Ördek boyutunda 100 atla dövüşmek",
+    ),
+    (
+        "Hava durumunu kontrol etmek",
+        "Trafik ışıklarını kontrol etmek",
+    ),
+    (
+        "Özel bir adaya sahip olmak",
+        "Özel bir retro atari salonuna sahip olmak",
+    ),
+    (
+        "Bir daha anahtarlarını kaybetmemek",
+        "Bir daha ayak parmağını çarpmamak",
+    ),
+    (
+        "Saçların hep dağınık olması",
+        "Ayakkabıların hep hafif ıslak olması",
+    ),
     ("Favori video oyununda yaşamak", "Favori kitabında yaşamak"),
-    ("Hep taze ekmek kokusu almak", "Hep yağmur sonrası toprak kokusu almak"),
-    ("Dakikada 200 kelime yazmak", "Film fragmanı sesiyle konuşmak"),
+    (
+        "Hep taze ekmek kokusu almak",
+        "Hep yağmur sonrası toprak kokusu almak",
+    ),
+    (
+        "Dakikada 200 kelime yazmak",
+        "Film fragmanı sesiyle konuşmak",
+    ),
     ("Her yıl kışı atlamak", "Her yıl yazı atlamak"),
     ("Her salı tako yemek", "Her cuma pizza yemek"),
-    ("Küçük kişisel bir bulutun olması", "Gece ateş böceklerinin seni takip etmesi"),
+    (
+        "Küçük kişisel bir bulutun olması",
+        "Gece ateş böceklerinin seni takip etmesi",
+    ),
     ("Bir daha çamaşır yıkamamak", "Bir daha bulaşık yıkamamak"),
-    ("Çizim ve resimde ustalaşmak", "Kodlama ve robotikte ustalaşmak"),
+    (
+        "Çizim ve resimde ustalaşmak",
+        "Kodlama ve robotikte ustalaşmak",
+    ),
     ("İnternette ünlü olmak", "Sessizce zengin ve anonim olmak"),
-    ("Saat 6'da zahmetsizce uyanmak", "4 saat derin odaklanabilmek"),
+    (
+        "Saat 6'da zahmetsizce uyanmak",
+        "4 saat derin odaklanabilmek",
+    ),
     ("Dünyadaki her ülkeyi ziyaret etmek", "Ay'a bir kez gitmek"),
-    ("Sonsuza dek sadece karanlık mod", "Sonsuza dek sadece aydınlık mod"),
-    ("Kayıp tüm çorapları bulmak", "Her zaman mükemmel çalma listesini bulmak"),
+    (
+        "Sonsuza dek sadece karanlık mod",
+        "Sonsuza dek sadece aydınlık mod",
+    ),
+    (
+        "Kayıp tüm çorapları bulmak",
+        "Her zaman mükemmel çalma listesini bulmak",
+    ),
     ("Gerçek bir ışın kılıcı", "Çalışan bir uçan kaykay"),
-    ("Müzede bir gece geçirmek", "Boş bir lunaparkta bir gece geçirmek"),
-    ("Su altında nefes alabilmek", "Bulutların üzerinde yürüyebilmek"),
-    ("Masa oyunlarında hep kazanmak", "Bilgi yarışmalarında hep kazanmak"),
-    ("Konuşan bir kediye sahip olmak", "Sadık bir golden retriever yoldaş"),
+    (
+        "Müzede bir gece geçirmek",
+        "Boş bir lunaparkta bir gece geçirmek",
+    ),
+    (
+        "Su altında nefes alabilmek",
+        "Bulutların üzerinde yürüyebilmek",
+    ),
+    (
+        "Masa oyunlarında hep kazanmak",
+        "Bilgi yarışmalarında hep kazanmak",
+    ),
+    (
+        "Konuşan bir kediye sahip olmak",
+        "Sadık bir golden retriever yoldaş",
+    ),
     ("Odadaki en komik kişi olmak", "Odadaki en bilge kişi olmak"),
-    ("Çok satan bir roman yazmak", "Gişe rekoru kıran bir film yönetmek"),
-    ("Sonsuza dek ücretsiz yayın servisleri", "Sonsuza dek ücretsiz konser biletleri"),
+    (
+        "Çok satan bir roman yazmak",
+        "Gişe rekoru kıran bir film yönetmek",
+    ),
+    (
+        "Sonsuza dek ücretsiz yayın servisleri",
+        "Sonsuza dek ücretsiz konser biletleri",
+    ),
 ];
 
 const WYR_QUESTIONS_DE: [(&str, &str); 52] = [
-    ("Immer 10 Minuten zu früh sein", "Immer 5 Minuten zu spät sein"),
+    (
+        "Immer 10 Minuten zu früh sein",
+        "Immer 5 Minuten zu spät sein",
+    ),
     ("Fliegen können", "Sich teleportieren können"),
     ("Ohne Musik leben", "Ohne Filme und Serien leben"),
-    ("Alle Geheimnisse der Geschichte kennen", "Alle Technologien der Zukunft kennen"),
-    ("Für immer nur Süßes essen", "Für immer nur Herzhaftes essen"),
-    ("Ein Zurückspul-Knopf fürs Leben", "Ein Pause-Knopf fürs Leben"),
-    ("Alle menschlichen Sprachen fließend sprechen", "Mit allen Tieren sprechen können"),
-    ("Immer perfektes WLAN haben", "Immer einen vollen Handyakku haben"),
+    (
+        "Alle Geheimnisse der Geschichte kennen",
+        "Alle Technologien der Zukunft kennen",
+    ),
+    (
+        "Für immer nur Süßes essen",
+        "Für immer nur Herzhaftes essen",
+    ),
+    (
+        "Ein Zurückspul-Knopf fürs Leben",
+        "Ein Pause-Knopf fürs Leben",
+    ),
+    (
+        "Alle menschlichen Sprachen fließend sprechen",
+        "Mit allen Tieren sprechen können",
+    ),
+    (
+        "Immer perfektes WLAN haben",
+        "Immer einen vollen Handyakku haben",
+    ),
     ("Die tiefsten Ozeane erforschen", "Den Weltraum erforschen"),
-    ("In einer gemütlichen Berghütte leben", "In einem modernen Loft am Meer leben"),
-    ("Nie wieder im Stau stehen", "Nie wieder an der Kasse warten"),
+    (
+        "In einer gemütlichen Berghütte leben",
+        "In einem modernen Loft am Meer leben",
+    ),
+    (
+        "Nie wieder im Stau stehen",
+        "Nie wieder an der Kasse warten",
+    ),
     ("Unbegrenzt Bücher haben", "Unbegrenzt Flugmeilen haben"),
-    ("Immer merken, wenn jemand scherzt", "Immer den perfekten Konter parat haben"),
-    ("Für immer auf Kaffee/Tee verzichten", "Für immer auf Desserts verzichten"),
-    ("10 Minuten am Tag Gedanken lesen", "10 Minuten am Tag unsichtbar sein"),
+    (
+        "Immer merken, wenn jemand scherzt",
+        "Immer den perfekten Konter parat haben",
+    ),
+    (
+        "Für immer auf Kaffee/Tee verzichten",
+        "Für immer auf Desserts verzichten",
+    ),
+    (
+        "10 Minuten am Tag Gedanken lesen",
+        "10 Minuten am Tag unsichtbar sein",
+    ),
     ("Ein Meisterkoch sein", "Ein Meistermusiker sein"),
-    ("Einen Drachen als Haustier haben", "Einen Phönix als Haustier haben"),
-    ("100 Jahre in der Vergangenheit leben", "100 Jahre in der Zukunft leben"),
+    (
+        "Einen Drachen als Haustier haben",
+        "Einen Phönix als Haustier haben",
+    ),
+    (
+        "100 Jahre in der Vergangenheit leben",
+        "100 Jahre in der Zukunft leben",
+    ),
     ("Nur Komödien schauen", "Nur Sci-Fi & Fantasy schauen"),
-    ("Mit 4 Stunden Schlaf topfit sein", "Nie wieder Essen brauchen"),
-    ("Eine olympische Goldmedaille gewinnen", "Einen Nobelpreis gewinnen"),
+    (
+        "Mit 4 Stunden Schlaf topfit sein",
+        "Nie wieder Essen brauchen",
+    ),
+    (
+        "Eine olympische Goldmedaille gewinnen",
+        "Einen Nobelpreis gewinnen",
+    ),
     ("Immer warme Socken haben", "Immer ein kühles Kissen haben"),
-    ("Eine Woche in völliger Stille", "Eine Woche komplett ohne Bildschirme"),
-    ("Jeden Film gespoilert bekommen", "Nie wieder Fortsetzungen sehen"),
-    ("Ein fotografisches Gedächtnis haben", "Jede Fähigkeit doppelt so schnell lernen"),
-    ("Immer 20 € in der Tasche finden", "Überall den besten Platz bekommen"),
-    ("Gegen eine pferdegroße Ente kämpfen", "Gegen 100 entengroße Pferde kämpfen"),
+    (
+        "Eine Woche in völliger Stille",
+        "Eine Woche komplett ohne Bildschirme",
+    ),
+    (
+        "Jeden Film gespoilert bekommen",
+        "Nie wieder Fortsetzungen sehen",
+    ),
+    (
+        "Ein fotografisches Gedächtnis haben",
+        "Jede Fähigkeit doppelt so schnell lernen",
+    ),
+    (
+        "Immer 20 € in der Tasche finden",
+        "Überall den besten Platz bekommen",
+    ),
+    (
+        "Gegen eine pferdegroße Ente kämpfen",
+        "Gegen 100 entengroße Pferde kämpfen",
+    ),
     ("Das Wetter kontrollieren", "Ampeln kontrollieren"),
-    ("Eine Privatinsel besitzen", "Eine eigene Retro-Spielhalle besitzen"),
-    ("Nie wieder Schlüssel verlieren", "Nie wieder den Zeh stoßen"),
-    ("Immer zerzauste Haare haben", "Immer leicht feuchte Schuhe tragen"),
+    (
+        "Eine Privatinsel besitzen",
+        "Eine eigene Retro-Spielhalle besitzen",
+    ),
+    (
+        "Nie wieder Schlüssel verlieren",
+        "Nie wieder den Zeh stoßen",
+    ),
+    (
+        "Immer zerzauste Haare haben",
+        "Immer leicht feuchte Schuhe tragen",
+    ),
     ("Im Lieblingsvideospiel leben", "Im Lieblingsbuch leben"),
-    ("Immer frisches Brot riechen", "Immer warmen Sommerregen riechen"),
-    ("Mit 200 Wörtern/Min. tippen", "Wie ein Kinotrailer-Sprecher reden"),
-    ("Jedes Jahr den Winter überspringen", "Jedes Jahr den Sommer überspringen"),
+    (
+        "Immer frisches Brot riechen",
+        "Immer warmen Sommerregen riechen",
+    ),
+    (
+        "Mit 200 Wörtern/Min. tippen",
+        "Wie ein Kinotrailer-Sprecher reden",
+    ),
+    (
+        "Jedes Jahr den Winter überspringen",
+        "Jedes Jahr den Sommer überspringen",
+    ),
     ("Jeden Dienstag Tacos essen", "Jeden Freitag Pizza essen"),
-    ("Eine winzige eigene Wolke haben", "Nachts von Glühwürmchen begleitet werden"),
+    (
+        "Eine winzige eigene Wolke haben",
+        "Nachts von Glühwürmchen begleitet werden",
+    ),
     ("Nie wieder Wäsche waschen", "Nie wieder Geschirr spülen"),
-    ("Zeichnen und Malen meistern", "Programmieren und Robotik meistern"),
+    (
+        "Zeichnen und Malen meistern",
+        "Programmieren und Robotik meistern",
+    ),
     ("Im Internet berühmt sein", "Leise reich und anonym sein"),
-    ("Mühelos um 6 Uhr aufwachen", "4 Stunden tief konzentriert arbeiten"),
+    (
+        "Mühelos um 6 Uhr aufwachen",
+        "4 Stunden tief konzentriert arbeiten",
+    ),
     ("Jedes Land der Erde besuchen", "Einmal auf den Mond reisen"),
     ("Für immer nur Dark Mode", "Für immer nur Light Mode"),
-    ("Jede verlorene Socke finden", "Immer die perfekte Playlist finden"),
-    ("Ein echtes Lichtschwert besitzen", "Ein funktionierendes Hoverboard besitzen"),
-    ("Eine Nacht im Museum verbringen", "Eine Nacht im leeren Freizeitpark verbringen"),
+    (
+        "Jede verlorene Socke finden",
+        "Immer die perfekte Playlist finden",
+    ),
+    (
+        "Ein echtes Lichtschwert besitzen",
+        "Ein funktionierendes Hoverboard besitzen",
+    ),
+    (
+        "Eine Nacht im Museum verbringen",
+        "Eine Nacht im leeren Freizeitpark verbringen",
+    ),
     ("Unter Wasser atmen können", "Auf Wolken gehen können"),
-    ("Bei Brettspielen immer gewinnen", "Bei Quizabenden immer gewinnen"),
-    ("Eine sprechende Katze haben", "Einen treuen Golden Retriever haben"),
-    ("Die lustigste Person im Raum sein", "Die weiseste Person im Raum sein"),
+    (
+        "Bei Brettspielen immer gewinnen",
+        "Bei Quizabenden immer gewinnen",
+    ),
+    (
+        "Eine sprechende Katze haben",
+        "Einen treuen Golden Retriever haben",
+    ),
+    (
+        "Die lustigste Person im Raum sein",
+        "Die weiseste Person im Raum sein",
+    ),
     ("Einen Bestseller schreiben", "Einen Blockbuster drehen"),
-    ("Für immer kostenloses Streaming", "Für immer kostenlose Konzerttickets"),
+    (
+        "Für immer kostenloses Streaming",
+        "Für immer kostenlose Konzerttickets",
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -682,14 +898,22 @@ struct WyrSession {
 enum GuessFeedback {
     Initial,
     NewRound,
-    Forfeited { secret: i64 },
+    Forfeited {
+        secret: i64,
+    },
     Won {
         name: String,
         secret: i64,
         attempts: u32,
     },
-    Higher { name: String, guess: i64 },
-    Lower { name: String, guess: i64 },
+    Higher {
+        name: String,
+        guess: i64,
+    },
+    Lower {
+        name: String,
+        guess: i64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1225,10 +1449,14 @@ fn register_rps(
                                                         format!("You locked in {emoji} **{lbl}**!")
                                                     }
                                                     Locale::Tr => {
-                                                        format!("{emoji} **{lbl}** seçimin kilitlendi!")
+                                                        format!(
+                                                            "{emoji} **{lbl}** seçimin kilitlendi!"
+                                                        )
                                                     }
                                                     Locale::De => {
-                                                        format!("Du hast {emoji} **{lbl}** eingeloggt!")
+                                                        format!(
+                                                            "Du hast {emoji} **{lbl}** eingeloggt!"
+                                                        )
                                                     }
                                                 },
                                             }
@@ -3201,7 +3429,8 @@ fn register_guess(
                                     };
                                     let mut outcomes = vec![(uid.clone(), GameOutcome::Win)];
                                     if let Some(ref p2) = s.p2_id {
-                                        let loser = if is_p1 { p2.clone() } else { s.p1_id.clone() };
+                                        let loser =
+                                            if is_p1 { p2.clone() } else { s.p1_id.clone() };
                                         outcomes.push((loser, GameOutcome::Loss));
                                     }
                                     ModalStep::Update {
@@ -3396,9 +3625,18 @@ fn render_guess(s: &GuessSession, game_id: &str, locale: Locale) -> InteractionR
         Locale::De => format!("🔢 Zahl erraten (1–{})", s.max),
     };
     let stats_line = match locale {
-        Locale::En => format!("Range: **{}–{}** | Attempts: **{}**", s.low, s.high, s.attempts),
-        Locale::Tr => format!("Aralık: **{}–{}** | Deneme: **{}**", s.low, s.high, s.attempts),
-        Locale::De => format!("Bereich: **{}–{}** | Versuche: **{}**", s.low, s.high, s.attempts),
+        Locale::En => format!(
+            "Range: **{}–{}** | Attempts: **{}**",
+            s.low, s.high, s.attempts
+        ),
+        Locale::Tr => format!(
+            "Aralık: **{}–{}** | Deneme: **{}**",
+            s.low, s.high, s.attempts
+        ),
+        Locale::De => format!(
+            "Bereich: **{}–{}** | Versuche: **{}**",
+            s.low, s.high, s.attempts
+        ),
     };
 
     InteractionResponseData {

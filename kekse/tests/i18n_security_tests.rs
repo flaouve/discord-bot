@@ -4,10 +4,9 @@ use std::sync::Arc;
 
 use common::{open_memory_db, FakeClient};
 use kekse_bot::bot::{
-    ActionRow, ApplicationCommandData, ChannelInfo, ChannelType, CommandOption,
-    CommandOptionValue, Component, Embed, GuildRoleDetails, Interaction, InteractionData,
-    InteractionResponse, InteractionResponseType, InteractionType, Member, MessageComponentData,
-    Permissions, User,
+    ActionRow, ApplicationCommandData, ChannelInfo, ChannelType, CommandOption, CommandOptionValue,
+    Component, Embed, GuildRoleDetails, Interaction, InteractionData, InteractionResponse,
+    InteractionResponseType, InteractionType, Member, MessageComponentData, Permissions, User,
 };
 use kekse_bot::security::bypass::BYPASS_UI_PREFIX;
 use kekse_bot::security::SECURITY_UI_PREFIX;
@@ -294,7 +293,10 @@ fn assert_discord_bounds(resp: &InteractionResponse) {
                     }
                 }
                 Component::TextInput { label, .. } => {
-                    assert!(label.chars().count() <= 45, "text input label too long: {label}");
+                    assert!(
+                        label.chars().count() <= 45,
+                        "text input label too long: {label}"
+                    );
                 }
             }
         }
@@ -310,7 +312,14 @@ async fn security_errors_and_permissions_are_localized() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_loc(ADMIN_ID, Permissions::ADMINISTRATOR, "", "tr", "security", vec![]),
+            slash_loc(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "",
+                "tr",
+                "security",
+                vec![],
+            ),
         )
         .await;
     assert_eq!(
@@ -321,7 +330,14 @@ async fn security_errors_and_permissions_are_localized() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_loc(ADMIN_ID, Permissions::ADMINISTRATOR, "", "de-AT", "security", vec![]),
+            slash_loc(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "",
+                "de-AT",
+                "security",
+                vec![],
+            ),
         )
         .await;
     assert_eq!(
@@ -395,7 +411,11 @@ async fn security_errors_and_permissions_are_localized() {
                 GUILD_ID,
                 "tr",
                 "security",
-                vec![subcmd_group("antiraid", "config", vec![opt_bool("enabled", true)])],
+                vec![subcmd_group(
+                    "antiraid",
+                    "config",
+                    vec![opt_bool("enabled", true)],
+                )],
             ),
         )
         .await;
@@ -410,7 +430,11 @@ async fn security_errors_and_permissions_are_localized() {
                 GUILD_ID,
                 "de",
                 "security",
-                vec![subcmd_group("antiraid", "config", vec![opt_bool("enabled", true)])],
+                vec![subcmd_group(
+                    "antiraid",
+                    "config",
+                    vec![opt_bool("enabled", true)],
+                )],
             ),
         )
         .await;
@@ -562,7 +586,14 @@ async fn bypass_commands_and_panel_localized_across_en_tr_de() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_loc(ADMIN_ID, Permissions::ADMINISTRATOR, "", "de", "bypass", vec![]),
+            slash_loc(
+                ADMIN_ID,
+                Permissions::ADMINISTRATOR,
+                "",
+                "de",
+                "bypass",
+                vec![],
+            ),
         )
         .await;
     assert_eq!(

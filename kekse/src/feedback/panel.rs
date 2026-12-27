@@ -325,7 +325,12 @@ impl FeedbackService {
         }
         let ch_text = channel_status(
             &settings.feedback_channel_id,
-            pick(locale, "Not configured", "Ayarlanmadı", "Nicht eingerichtet"),
+            pick(
+                locale,
+                "Not configured",
+                "Ayarlanmadı",
+                "Nicht eingerichtet",
+            ),
         );
         desc.push_str(&match locale {
             Locale::En => format!("Channel: {ch_text}\nSaved entries: **{count}**"),

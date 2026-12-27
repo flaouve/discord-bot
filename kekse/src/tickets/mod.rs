@@ -425,7 +425,9 @@ impl TicketService {
                             format!("Varsayılan destek bileti kategorileri oluşturulamadı: {err}")
                         }
                         Locale::De => {
-                            format!("Standard-Ticket-Kategorien konnten nicht erstellt werden: {err}")
+                            format!(
+                                "Standard-Ticket-Kategorien konnten nicht erstellt werden: {err}"
+                            )
                         }
                     };
                     reply_or_edit(&client, &interaction, deferred, &msg).await;
@@ -610,7 +612,9 @@ impl TicketService {
                 let msg = match locale {
                     Locale::En => format!("Failed to save ticket category: {err}"),
                     Locale::Tr => format!("Destek bileti kategorisi kaydedilemedi: {err}"),
-                    Locale::De => format!("Ticket-Kategorie konnte nicht gespeichert werden: {err}"),
+                    Locale::De => {
+                        format!("Ticket-Kategorie konnte nicht gespeichert werden: {err}")
+                    }
                 };
                 reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
@@ -976,7 +980,9 @@ impl TicketService {
                 let msg = match locale {
                     Locale::En => format!("Failed to check open ticket limit: {err}"),
                     Locale::Tr => format!("Açık destek bileti sınırı kontrol edilemedi: {err}"),
-                    Locale::De => format!("Limit für offene Tickets konnte nicht geprüft werden: {err}"),
+                    Locale::De => {
+                        format!("Limit für offene Tickets konnte nicht geprüft werden: {err}")
+                    }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 return;
@@ -1068,8 +1074,15 @@ impl TicketService {
         category: &TicketCategory,
         answers: &[String],
     ) -> Result<TicketRecord, String> {
-        self.open_ticket_channel_localized(client, guild_id, opener_id, category, answers, Locale::En)
-            .await
+        self.open_ticket_channel_localized(
+            client,
+            guild_id,
+            opener_id,
+            category,
+            answers,
+            Locale::En,
+        )
+        .await
     }
 
     async fn open_ticket_channel_localized(
@@ -1093,10 +1106,12 @@ impl TicketService {
         if open_count >= self.max_open_per_user {
             let max = self.max_open_per_user;
             return Err(match locale {
-                Locale::En => format!("You already have {open_count} open tickets (maximum {max})."),
-                Locale::Tr => format!(
-                    "Zaten {open_count} açık destek biletiniz var (en fazla {max})."
-                ),
+                Locale::En => {
+                    format!("You already have {open_count} open tickets (maximum {max}).")
+                }
+                Locale::Tr => {
+                    format!("Zaten {open_count} açık destek biletiniz var (en fazla {max}).")
+                }
                 Locale::De => {
                     format!("Du hast bereits {open_count} offene Tickets (Maximum {max}).")
                 }
@@ -1237,7 +1252,12 @@ impl TicketService {
                 .get(idx)
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                .unwrap_or(pick(locale, "(no answer)", "(yanıt yok)", "(keine Antwort)"));
+                .unwrap_or(pick(
+                    locale,
+                    "(no answer)",
+                    "(yanıt yok)",
+                    "(keine Antwort)",
+                ));
             fields.push(EmbedField {
                 name: truncate_runes(q, 256),
                 value: truncate_runes(ans, 1024),
@@ -1277,13 +1297,8 @@ impl TicketService {
             components: vec![
                 Component::Button {
                     custom_id: format!("{TICKET_UI_PREFIX}claim"),
-                    label: pick(
-                        locale,
-                        "Claim Ticket",
-                        "Bileti Üstlen",
-                        "Ticket übernehmen",
-                    )
-                    .to_string(),
+                    label: pick(locale, "Claim Ticket", "Bileti Üstlen", "Ticket übernehmen")
+                        .to_string(),
                     style: ButtonStyle::Primary,
                     disabled: false,
                     url: None,
@@ -1459,8 +1474,12 @@ impl TicketService {
                 .await;
                 let msg = match locale {
                     Locale::En => format!("You claimed ticket **#{}**.", ticket.ticket_number),
-                    Locale::Tr => format!("**#{}** numaralı bileti üstlendiniz.", ticket.ticket_number),
-                    Locale::De => format!("Du hast Ticket **#{}** übernommen.", ticket.ticket_number),
+                    Locale::Tr => {
+                        format!("**#{}** numaralı bileti üstlendiniz.", ticket.ticket_number)
+                    }
+                    Locale::De => {
+                        format!("Du hast Ticket **#{}** übernommen.", ticket.ticket_number)
+                    }
                 };
                 reply_or_edit(&client, &interaction, deferred, &msg).await;
             }

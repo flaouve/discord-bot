@@ -253,6 +253,68 @@ async fn rule_repo_lifecycle_and_gaps() {
     assert_eq!(all[2].number, 3);
 }
 
+#[tokio::test]
+async fn rule_repo_replace_all_replaces_atomically_and_validates() {
+    let db = setup_test_db();
+    let repo = RuleRepo::new(db);
+
+    repo.set("guild-1", 1, "Old rule 1").await.expect("set 1");
+    repo.set("guild-1", 5, "Old rule 5").await.expect("set 5");
+    repo.set("guild-2", 1, "Other guild rule")
+        .await
+        .expect("set other guild");
+
+    let empty_gid_err = repo
+        .replace_all("", &["Valid".to_string()])
+        .await
+        .unwrap_err();
+    assert!(matches!(empty_gid_err, StoreError::Validation(_)));
+
+    let empty_slice_err = repo.replace_all("guild-1", &[]).await.unwrap_err();
+    assert!(matches!(empty_slice_err, StoreError::Validation(_)));
+
+    let blank_entry_err = repo
+        .replace_all("guild-1", &["Valid".to_string(), "   \t\n".to_string()])
+        .await
+        .unwrap_err();
+    assert!(matches!(blank_entry_err, StoreError::Validation(_)));
+
+    let untouched = repo.list("guild-1").await.expect("list untouched");
+    assert_eq!(untouched.len(), 2);
+    assert_eq!(untouched[0].number, 1);
+    assert_eq!(untouched[0].text, "Old rule 1");
+    assert_eq!(untouched[1].number, 5);
+    assert_eq!(untouched[1].text, "Old rule 5");
+
+    let replaced = repo
+        .replace_all(
+            "guild-1",
+            &[
+                "  First rule  ".to_string(),
+                "Second rule\n".to_string(),
+                "\tThird rule".to_string(),
+            ],
+        )
+        .await
+        .expect("replace_all");
+
+    assert_eq!(replaced.len(), 3);
+    assert_eq!(replaced[0].guild_id, "guild-1");
+    assert_eq!(replaced[0].number, 1);
+    assert_eq!(replaced[0].text, "First rule");
+    assert_eq!(replaced[1].number, 2);
+    assert_eq!(replaced[1].text, "Second rule");
+    assert_eq!(replaced[2].number, 3);
+    assert_eq!(replaced[2].text, "Third rule");
+
+    let listed = repo.list("guild-1").await.expect("list replaced");
+    assert_eq!(listed, replaced);
+
+    let other_guild = repo.list("guild-2").await.expect("list guild-2");
+    assert_eq!(other_guild.len(), 1);
+    assert_eq!(other_guild[0].text, "Other guild rule");
+}
+
 #[test]
 fn log_types_registry_and_defaults() {
     let cats = LogCategory::all();

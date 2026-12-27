@@ -458,7 +458,9 @@ impl SecurityService {
                             Locale::En => format!("Failed to load security settings: {err}"),
                             Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
                             Locale::De => {
-                                format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                                format!(
+                                    "Sicherheitseinstellungen konnten nicht geladen werden: {err}"
+                                )
                             }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -488,7 +490,9 @@ impl SecurityService {
                 } else {
                     match locale {
                         Locale::En => format!("Security log channel set to <#{channel_id}>."),
-                        Locale::Tr => format!("Güvenlik günlük kanalı <#{channel_id}> olarak ayarlandı."),
+                        Locale::Tr => {
+                            format!("Güvenlik günlük kanalı <#{channel_id}> olarak ayarlandı.")
+                        }
                         Locale::De => format!("Sicherheits-Log-Kanal auf <#{channel_id}> gesetzt."),
                     }
                 };
@@ -554,7 +558,9 @@ impl SecurityService {
                             Locale::En => format!("Failed to load security settings: {err}"),
                             Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
                             Locale::De => {
-                                format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                                format!(
+                                    "Sicherheitseinstellungen konnten nicht geladen werden: {err}"
+                                )
                             }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -594,9 +600,13 @@ impl SecurityService {
                 if let Err(err) = self.security.upsert_settings(settings.clone()).await {
                     let msg = match locale {
                         Locale::En => format!("Failed to save link filter configuration: {err}"),
-                        Locale::Tr => format!("Bağlantı filtresi yapılandırması kaydedilemedi: {err}"),
+                        Locale::Tr => {
+                            format!("Bağlantı filtresi yapılandırması kaydedilemedi: {err}")
+                        }
                         Locale::De => {
-                            format!("Link-Filter-Konfiguration konnte nicht gespeichert werden: {err}")
+                            format!(
+                                "Link-Filter-Konfiguration konnte nicht gespeichert werden: {err}"
+                            )
                         }
                     };
                     reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -685,7 +695,9 @@ impl SecurityService {
                         format!("`{dom}` aus den benutzerdefinierten blockierten Domains entfernt.")
                     }
                     (Locale::De, false) => {
-                        format!("`{dom}` zu den benutzerdefinierten blockierten Domains hinzugefügt.")
+                        format!(
+                            "`{dom}` zu den benutzerdefinierten blockierten Domains hinzugefügt."
+                        )
                     }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;

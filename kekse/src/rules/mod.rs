@@ -1,10 +1,13 @@
+pub mod parser;
 pub mod service;
 
 use std::sync::Arc;
 
 use crate::bot::embed::DEFAULT_EMBED_COLOR;
 use crate::bot::router::Router;
-use crate::bot::types::{CommandDef, CommandOptionDef, CommandOptionType, Permissions};
+use crate::bot::types::{
+    ChannelType, CommandDef, CommandOptionDef, CommandOptionType, Permissions,
+};
 use crate::i18n::tr_de_loc;
 use crate::store::{GuildRepo, RuleRepo};
 
@@ -90,6 +93,41 @@ pub fn register_with_color(
             "Öffne die interaktive Serverregel-Verwaltung",
         ),
         default_member_permissions: Some(Permissions::MANAGE_GUILD),
+        options: vec![
+            CommandOptionDef {
+                kind: CommandOptionType::SubCommand,
+                name: "manage".to_string(),
+                description: "Open the interactive server rules manager".to_string(),
+                description_localizations: tr_de_loc(
+                    "Etkileşimli sunucu kuralları yöneticisini aç",
+                    "Öffne die interaktive Serverregel-Verwaltung",
+                ),
+                ..Default::default()
+            },
+            CommandOptionDef {
+                kind: CommandOptionType::SubCommand,
+                name: "sync".to_string(),
+                description: "Sync server rules from the rules channel".to_string(),
+                description_localizations: tr_de_loc(
+                    "Sunucu kurallarını kurallar kanalından eşitle",
+                    "Serverregeln aus dem Regelkanal synchronisieren",
+                ),
+                options: vec![CommandOptionDef {
+                    kind: CommandOptionType::Channel,
+                    name: "channel".to_string(),
+                    description: "Channel to sync rules from (defaults to Community rules channel)"
+                        .to_string(),
+                    description_localizations: tr_de_loc(
+                        "Kuralların eşitleneceği kanal (varsayılan: Topluluk kurallar kanalı)",
+                        "Kanal zum Synchronisieren der Regeln (Standard: Community-Regelkanal)",
+                    ),
+                    required: false,
+                    channel_types: vec![ChannelType::GuildText, ChannelType::GuildNews],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     };
 

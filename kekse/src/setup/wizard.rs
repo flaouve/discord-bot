@@ -749,8 +749,13 @@ impl SetupService {
                     inline: true,
                 },
                 EmbedField {
-                    name: pick(locale, "Server Nickname", "Sunucu Takma Adı", "Server-Nickname")
-                        .to_string(),
+                    name: pick(
+                        locale,
+                        "Server Nickname",
+                        "Sunucu Takma Adı",
+                        "Server-Nickname",
+                    )
+                    .to_string(),
                     value: nick_status,
                     inline: true,
                 },
@@ -969,7 +974,10 @@ impl SetupService {
                 value: format!(
                     "{}: {}",
                     pick(locale, "Nickname", "Takma Ad", "Nickname"),
-                    text(&cfg.bot_nickname, &format!("{} ({default_word})", self.bot_name))
+                    text(
+                        &cfg.bot_nickname,
+                        &format!("{} ({default_word})", self.bot_name)
+                    )
                 ),
                 inline: true,
             },
@@ -1073,13 +1081,7 @@ impl SetupService {
         };
 
         let mut finish_buttons = vec![Component::Button {
-            label: pick(
-                locale,
-                "Open /settings",
-                "/settings Aç",
-                "/settings öffnen",
-            )
-            .to_string(),
+            label: pick(locale, "Open /settings", "/settings Aç", "/settings öffnen").to_string(),
             style: ButtonStyle::Primary,
             custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
             disabled: false,

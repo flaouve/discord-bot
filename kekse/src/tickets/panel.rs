@@ -88,7 +88,11 @@ impl TicketService {
                 Locale::Tr => desc.push_str(&format!("🟢 {count} kategori yapılandırıldı\n")),
                 Locale::De => desc.push_str(&format!(
                     "🟢 {count} {} konfiguriert\n",
-                    if count == 1 { "Kategorie" } else { "Kategorien" }
+                    if count == 1 {
+                        "Kategorie"
+                    } else {
+                        "Kategorien"
+                    }
                 )),
             }
             desc.push_str(pick(
@@ -495,8 +499,7 @@ impl TicketService {
                     Component::Button {
                         custom_id: format!("{TICKET_MGR_UI_PREFIX}cat_toggle:{slug}"),
                         label: if cat.enabled {
-                            pick(locale, "Enabled: ON", "Etkin: AÇIK", "Aktiviert: EIN")
-                                .to_string()
+                            pick(locale, "Enabled: ON", "Etkin: AÇIK", "Aktiviert: EIN").to_string()
                         } else {
                             pick(locale, "Enabled: OFF", "Etkin: KAPALI", "Aktiviert: AUS")
                                 .to_string()
@@ -1034,7 +1037,9 @@ impl TicketService {
         let notice = match locale {
             Locale::En => format!("Set parent Discord category to <#{channel_id}>."),
             Locale::Tr => format!("Üst Discord kategorisi <#{channel_id}> olarak ayarlandı."),
-            Locale::De => format!("Übergeordnete Discord-Kategorie auf <#{channel_id}> festgelegt."),
+            Locale::De => {
+                format!("Übergeordnete Discord-Kategorie auf <#{channel_id}> festgelegt.")
+            }
         };
         self.save_cat_and_render_editor(client, interaction, cat, &notice)
             .await;
@@ -1268,7 +1273,10 @@ impl TicketService {
                             format!("**{}** (`{}`) kategorisi eklendi.", saved.name, saved.slug)
                         }
                         Locale::De => {
-                            format!("Kategorie **{}** (`{}`) hinzugefügt.", saved.name, saved.slug)
+                            format!(
+                                "Kategorie **{}** (`{}`) hinzugefügt.",
+                                saved.name, saved.slug
+                            )
                         }
                     };
                     self.open_manage_panel(client.as_ref(), &interaction, true, &msg)

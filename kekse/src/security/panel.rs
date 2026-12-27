@@ -59,7 +59,14 @@ impl SecurityService {
         };
 
         let embed = self
-            .build_section_embed_loc(&interaction.guild_id, &settings, tab, iso_mode, notice, locale)
+            .build_section_embed_loc(
+                &interaction.guild_id,
+                &settings,
+                tab,
+                iso_mode,
+                notice,
+                locale,
+            )
             .await;
         let components = build_section_components_loc(&settings, tab, iso_mode, locale);
         let resp = InteractionResponse {
@@ -118,7 +125,12 @@ impl SecurityService {
         };
 
         let none_text = pick(locale, "(none)", "(yok)", "(keine)");
-        let not_configured = pick(locale, "Not configured", "Yapılandırılmadı", "Nicht konfiguriert");
+        let not_configured = pick(
+            locale,
+            "Not configured",
+            "Yapılandırılmadı",
+            "Nicht konfiguriert",
+        );
         let fallback_modlog = pick(
             locale,
             "Fallback to modlog",
@@ -1142,7 +1154,9 @@ impl SecurityService {
                         Ok((cid, _)) => {
                             let notice = match locale {
                                 Locale::En => format!("Honeypot enabled in <#{cid}>."),
-                                Locale::Tr => format!("Honeypot <#{cid}> kanalında etkinleştirildi."),
+                                Locale::Tr => {
+                                    format!("Honeypot <#{cid}> kanalında etkinleştirildi.")
+                                }
                                 Locale::De => format!("Honeypot in <#{cid}> aktiviert."),
                             };
                             self.open_panel_at(
@@ -1249,8 +1263,14 @@ impl SecurityService {
                                 format!("Honeypot in <#{cid}> automatisch erstellt und aktiviert.")
                             }
                         };
-                        self.open_panel_at(client.as_ref(), &interaction, "honeypot", true, &notice)
-                            .await;
+                        self.open_panel_at(
+                            client.as_ref(),
+                            &interaction,
+                            "honeypot",
+                            true,
+                            &notice,
+                        )
+                        .await;
                     }
                     Err(err) => reply_ephemeral(client.as_ref(), &interaction, &err).await,
                 }
@@ -1275,7 +1295,9 @@ impl SecurityService {
                     s.security_log_channel_id = ch_id.clone();
                     match locale {
                         Locale::En => format!("Set Security Log channel to <#{ch_id}>."),
-                        Locale::Tr => format!("Güvenlik günlük kanalı <#{ch_id}> olarak ayarlandı."),
+                        Locale::Tr => {
+                            format!("Güvenlik günlük kanalı <#{ch_id}> olarak ayarlandı.")
+                        }
                         Locale::De => format!("Sicherheits-Log-Kanal auf <#{ch_id}> gesetzt."),
                     }
                 })
@@ -1498,7 +1520,12 @@ impl SecurityService {
                     s.webhook_protection_enabled = !s.webhook_protection_enabled;
                     format_toggle_notice(
                         locale,
-                        pick(locale, "Webhook Guard", "Webhook Koruması", "Webhook-Schutz"),
+                        pick(
+                            locale,
+                            "Webhook Guard",
+                            "Webhook Koruması",
+                            "Webhook-Schutz",
+                        ),
                         s.webhook_protection_enabled,
                     )
                 })
@@ -2189,7 +2216,10 @@ fn build_section_components_loc(
                 components: vec![
                     Component::Button {
                         custom_id: format!("{SECURITY_UI_PREFIX}hp_toggle"),
-                        label: format!("Honeypot: {}", on_off_short_loc(s.honeypot_enabled, locale)),
+                        label: format!(
+                            "Honeypot: {}",
+                            on_off_short_loc(s.honeypot_enabled, locale)
+                        ),
                         style: if s.honeypot_enabled {
                             ButtonStyle::Success
                         } else {
@@ -2558,7 +2588,12 @@ fn build_section_components_loc(
                         custom_id: format!("{SECURITY_UI_PREFIX}toggle_webhook"),
                         label: format!(
                             "{}: {}",
-                            pick(locale, "Webhook Guard", "Webhook Koruması", "Webhook-Schutz"),
+                            pick(
+                                locale,
+                                "Webhook Guard",
+                                "Webhook Koruması",
+                                "Webhook-Schutz"
+                            ),
                             on_off_short_loc(s.webhook_protection_enabled, locale)
                         ),
                         style: if s.webhook_protection_enabled {
@@ -2696,7 +2731,10 @@ fn build_section_components_loc(
                 components: vec![
                     Component::Button {
                         custom_id: format!("{SECURITY_UI_PREFIX}toggle_honeypot"),
-                        label: format!("Honeypot: {}", on_off_short_loc(s.honeypot_enabled, locale)),
+                        label: format!(
+                            "Honeypot: {}",
+                            on_off_short_loc(s.honeypot_enabled, locale)
+                        ),
                         style: if s.honeypot_enabled {
                             ButtonStyle::Success
                         } else {

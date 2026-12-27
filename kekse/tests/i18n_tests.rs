@@ -65,7 +65,10 @@ fn locale_from_interaction_uses_locale_field() {
 #[test]
 fn pick_returns_matching_language_and_tr_loc_builds_vec() {
     assert_eq!(i18n::pick(Locale::En, "Hello", "Merhaba", "Hallo"), "Hello");
-    assert_eq!(i18n::pick(Locale::Tr, "Hello", "Merhaba", "Hallo"), "Merhaba");
+    assert_eq!(
+        i18n::pick(Locale::Tr, "Hello", "Merhaba", "Hallo"),
+        "Merhaba"
+    );
     assert_eq!(
         tr_loc("Türkçe açıklama şğıİöüç"),
         vec![("tr".to_string(), "Türkçe açıklama şğıİöüç".to_string())]
@@ -996,10 +999,7 @@ fn german_locale_variants_resolve_to_de_and_collisions_fallback_to_en() {
     };
     assert_eq!(Locale::from_interaction(&interaction_at), Locale::De);
     assert_eq!(Locale::from_interaction(&interaction_ch), Locale::De);
-    assert_eq!(
-        i18n::pick(Locale::De, "Hello", "Merhaba", "Hallo"),
-        "Hallo"
-    );
+    assert_eq!(i18n::pick(Locale::De, "Hello", "Merhaba", "Hallo"), "Hallo");
 }
 
 #[tokio::test]

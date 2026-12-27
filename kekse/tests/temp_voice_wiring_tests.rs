@@ -45,7 +45,6 @@ fn slash_cmd(
             options,
             ..Default::default()
         }),
-        ..Default::default()
     }
 }
 
@@ -80,7 +79,6 @@ fn component_click(
             component_type: if values.is_empty() { 2 } else { 3 },
             values,
         }),
-        ..Default::default()
     }
 }
 
@@ -123,7 +121,6 @@ fn modal_submit(
             custom_id: custom_id.to_string(),
             components,
         }),
-        ..Default::default()
     }
 }
 
@@ -262,7 +259,14 @@ async fn settings_overview_and_tempvoice_section_themed_and_localized() {
     app.router
         .handle_interaction(
             client.clone(),
-            slash_cmd("guild-1", "mod-1", Permissions::MANAGE_GUILD, "en-US", "settings", vec![]),
+            slash_cmd(
+                "guild-1",
+                "mod-1",
+                Permissions::MANAGE_GUILD,
+                "en-US",
+                "settings",
+                vec![],
+            ),
         )
         .await;
     {
@@ -307,14 +311,20 @@ async fn settings_overview_and_tempvoice_section_themed_and_localized() {
             .await;
 
         let resp = client.responses().pop().unwrap();
-        assert_eq!(resp.resp.kind, InteractionResponseType::ChannelMessageWithSource);
+        assert_eq!(
+            resp.resp.kind,
+            InteractionResponseType::ChannelMessageWithSource
+        );
         let data = resp.resp.data.as_ref().unwrap();
         assert_eq!(data.flags, EPHEMERAL_FLAG);
         let embed = &data.embeds[0];
         assert_themed(embed);
         assert!(embed.title.contains("TempVoice"), "title={}", embed.title);
         assert!(
-            embed.fields.iter().any(|f| f.value.contains("OFF") || f.value.contains("🔴")),
+            embed
+                .fields
+                .iter()
+                .any(|f| f.value.contains("OFF") || f.value.contains("🔴")),
             "expected status_badge in section fields: {:?}",
             embed.fields
         );
@@ -339,11 +349,9 @@ async fn settings_overview_and_tempvoice_section_themed_and_localized() {
             .iter()
             .flat_map(|r| r.components.iter())
             .find_map(|c| match c {
-                Component::Button { custom_id, label, .. }
-                    if custom_id == "settings_ui:nav:overview" =>
-                {
-                    Some(label.as_str())
-                }
+                Component::Button {
+                    custom_id, label, ..
+                } if custom_id == "settings_ui:nav:overview" => Some(label.as_str()),
                 _ => None,
             })
             .unwrap();
@@ -479,7 +487,11 @@ async fn settings_tempvoice_controls_and_modal_end_to_end() {
                 Permissions::MANAGE_GUILD,
                 "en-US",
                 "settings_modal:tv_defaults",
-                vec![("template", "{user} Hub"), ("limit", "150"), ("bitrate", "64")],
+                vec![
+                    ("template", "{user} Hub"),
+                    ("limit", "150"),
+                    ("bitrate", "64"),
+                ],
             ),
         )
         .await;
@@ -508,7 +520,11 @@ async fn settings_tempvoice_controls_and_modal_end_to_end() {
                 Permissions::MANAGE_GUILD,
                 "en-US",
                 "settings_modal:tv_defaults",
-                vec![("template", "{user} Hub"), ("limit", "12"), ("bitrate", "96")],
+                vec![
+                    ("template", "{user} Hub"),
+                    ("limit", "12"),
+                    ("bitrate", "96"),
+                ],
             ),
         )
         .await;

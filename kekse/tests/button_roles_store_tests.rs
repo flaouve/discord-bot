@@ -300,13 +300,13 @@ async fn role_links_crud_cycle_detection_and_limit() {
     // Update sync_remove
     let toggled = repo.set_link_sync_remove("g1", ab.id, false).await.unwrap();
     assert!(!toggled.sync_remove);
-    assert_eq!(
-        repo.get_link("g1", ab.id)
+    assert!(
+        !repo
+            .get_link("g1", ab.id)
             .await
             .unwrap()
             .unwrap()
-            .sync_remove,
-        false
+            .sync_remove
     );
     assert_eq!(repo.list_links("g1").await.unwrap().len(), 2);
 

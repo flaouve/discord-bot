@@ -602,7 +602,9 @@ async fn handle_reaction_command(
             .increment_interaction(&actor_id, tid, spec.cmd)
             .await
         {
-            Ok(count) => format_reaction_description(spec.cmd, spec.past_verb, tid, Some(count), locale),
+            Ok(count) => {
+                format_reaction_description(spec.cmd, spec.past_verb, tid, Some(count), locale)
+            }
             Err(err) => {
                 error!(error = %err, action = spec.cmd, "failed to increment interaction counter");
                 format_reaction_description(spec.cmd, spec.past_verb, tid, None, locale)
@@ -637,7 +639,10 @@ async fn handle_reaction_command(
         ..Default::default()
     };
     if deferred {
-        if let Err(err) = client.interaction_response_edit_complex(interaction, data).await {
+        if let Err(err) = client
+            .interaction_response_edit_complex(interaction, data)
+            .await
+        {
             error!(error = %err, action = spec.cmd, "failed to edit deferred reaction response");
         }
     } else {
@@ -768,7 +773,9 @@ async fn handle_react_button(
         .increment_interaction(&clicker_id, orig_actor_id, db_action)
         .await
     {
-        Ok(count) => format_reaction_description(action_key, verb_phrase, orig_actor_id, Some(count), locale),
+        Ok(count) => {
+            format_reaction_description(action_key, verb_phrase, orig_actor_id, Some(count), locale)
+        }
         Err(err) => {
             error!(error = %err, action = db_action, "failed to increment counter-reaction");
             format_reaction_description(action_key, verb_phrase, orig_actor_id, None, locale)
@@ -802,7 +809,10 @@ async fn handle_react_button(
         ..Default::default()
     };
     if deferred {
-        if let Err(err) = client.interaction_response_edit_complex(&interaction, data).await {
+        if let Err(err) = client
+            .interaction_response_edit_complex(&interaction, data)
+            .await
+        {
             error!(error = %err, action = action_key, "failed to edit deferred reaction button response");
         }
     } else {
@@ -1673,7 +1683,12 @@ fn reaction_solo_text<'a>(cmd: &str, en_fallback: &'a str, locale: Locale) -> &'
         return en_fallback;
     }
     match cmd {
-        "wave" => pick(locale, en_fallback, "herkese el sallıyor!", "winkt allen zu!"),
+        "wave" => pick(
+            locale,
+            en_fallback,
+            "herkese el sallıyor!",
+            "winkt allen zu!",
+        ),
         "cry" => pick(
             locale,
             en_fallback,
@@ -1714,7 +1729,12 @@ fn reaction_button_label<'a>(action_key: &str, en_fallback: &'a str, locale: Loc
         "stare" => pick(locale, en_fallback, "Ben de Dik Bak", "Zurück starren"),
         "stare_back" => pick(locale, en_fallback, "Ne?!", "Was?!"),
         "yeet" => pick(locale, en_fallback, "Ben de Fırlat", "Zurück werfen"),
-        "comfort" => pick(locale, en_fallback, "Teselli Et (Sarıl)", "Trösten (Umarmen)"),
+        "comfort" => pick(
+            locale,
+            en_fallback,
+            "Teselli Et (Sarıl)",
+            "Trösten (Umarmen)",
+        ),
         "join_dance" => pick(locale, en_fallback, "Katıl", "Mitmachen"),
         "counter_bully" => pick(locale, en_fallback, "Karşılık Ver", "Zurückschlagen"),
         _ => en_fallback,

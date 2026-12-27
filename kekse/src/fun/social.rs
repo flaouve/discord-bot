@@ -352,13 +352,8 @@ impl SocialService {
                         let partner = record.partner_of(target_id);
                         let (days, hours) = duration_days_hours(record.married_at_ms);
                         let embed = Embed {
-                            title: pick(
-                                locale,
-                                "Marriage Status",
-                                "Evlilik Durumu",
-                                "Ehestatus",
-                            )
-                            .to_string(),
+                            title: pick(locale, "Marriage Status", "Evlilik Durumu", "Ehestatus")
+                                .to_string(),
                             description: match locale {
                                 Locale::En => {
                                     format!("<@{target_id}> is married to <@{partner}>!")
@@ -400,13 +395,8 @@ impl SocialService {
                     }
                     Ok(None) => {
                         let embed = Embed {
-                            title: pick(
-                                locale,
-                                "Marriage Status",
-                                "Evlilik Durumu",
-                                "Ehestatus",
-                            )
-                            .to_string(),
+                            title: pick(locale, "Marriage Status", "Evlilik Durumu", "Ehestatus")
+                                .to_string(),
                             description: match locale {
                                 Locale::En => format!("<@{target_id}> — Currently single"),
                                 Locale::Tr => format!("<@{target_id}> — Şu anda bekâr"),
@@ -746,9 +736,9 @@ impl SocialService {
                         )
                         .to_string(),
                         description: match locale {
-                            Locale::En => format!(
-                                "<@{clicker_id}> and <@{partner}> are no longer married."
-                            ),
+                            Locale::En => {
+                                format!("<@{clicker_id}> and <@{partner}> are no longer married.")
+                            }
                             Locale::Tr => {
                                 format!("<@{clicker_id}> ve <@{partner}> artık evli değil.")
                             }
@@ -1318,7 +1308,12 @@ fn duration_days_hours(married_at_ms: i64) -> (i64, i64) {
     (days, hours)
 }
 
-fn format_family_line(label: &str, entries: &[(String, i64)], max_len: usize, locale: Locale) -> String {
+fn format_family_line(
+    label: &str,
+    entries: &[(String, i64)],
+    max_len: usize,
+    locale: Locale,
+) -> String {
     let prefix = format!("{label} ({}): ", entries.len());
     let mut out = prefix.clone();
     for (idx, (id, _)) in entries.iter().enumerate() {
@@ -1386,7 +1381,7 @@ fn format_family_loc(family: &FamilyInfo, locale: Locale) -> String {
     lines.join("\n")
 }
 
-fn localize_badge<'a>(badge: &'a str, locale: Locale) -> &'a str {
+fn localize_badge(badge: &str, locale: Locale) -> &str {
     if locale == Locale::En {
         return badge;
     }
@@ -1402,7 +1397,7 @@ fn localize_badge<'a>(badge: &'a str, locale: Locale) -> &'a str {
     }
 }
 
-fn localize_ring<'a>(ring: &'a str, locale: Locale) -> &'a str {
+fn localize_ring(ring: &str, locale: Locale) -> &str {
     if locale == Locale::En {
         return ring;
     }
@@ -1416,13 +1411,18 @@ fn localize_ring<'a>(ring: &'a str, locale: Locale) -> &'a str {
     }
 }
 
-fn localize_vibe_color<'a>(color_name: &'a str, locale: Locale) -> &'a str {
+fn localize_vibe_color(color_name: &str, locale: Locale) -> &str {
     if locale == Locale::En {
         return color_name;
     }
     match color_name {
         "Solar Gold" => pick(locale, color_name, "Güneş Altını", "Sonnengold"),
-        "Electric Cyan" => pick(locale, color_name, "Elektrik Camgöbeği", "Elektrisches Cyan"),
+        "Electric Cyan" => pick(
+            locale,
+            color_name,
+            "Elektrik Camgöbeği",
+            "Elektrisches Cyan",
+        ),
         "Sakura Pink" => pick(locale, color_name, "Sakura Pembesi", "Sakura-Rosa"),
         "Royal Violet" => pick(locale, color_name, "Kraliyet Moru", "Königsviolett"),
         "Mint Glow" => pick(locale, color_name, "Nane Işıltısı", "Minzglanz"),
@@ -1437,7 +1437,7 @@ fn localize_vibe_color<'a>(color_name: &'a str, locale: Locale) -> &'a str {
     }
 }
 
-fn localize_vibe_mood<'a>(mood: &'a str, locale: Locale) -> &'a str {
+fn localize_vibe_mood(mood: &str, locale: Locale) -> &str {
     if locale == Locale::En {
         return mood;
     }

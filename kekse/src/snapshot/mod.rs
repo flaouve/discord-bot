@@ -1323,7 +1323,10 @@ impl SnapshotService {
                 let msg = match locale {
                     Locale::En => format!("Snapshot #{} no longer exists.", payload.snapshot_id),
                     Locale::Tr => {
-                        format!("#{} numaralı anlık görüntü artık mevcut değil.", payload.snapshot_id)
+                        format!(
+                            "#{} numaralı anlık görüntü artık mevcut değil.",
+                            payload.snapshot_id
+                        )
                     }
                     Locale::De => {
                         format!("Snapshot #{} existiert nicht mehr.", payload.snapshot_id)
@@ -1334,9 +1337,14 @@ impl SnapshotService {
             }
             Err(err) => {
                 let msg = match locale {
-                    Locale::En => format!("Failed to load snapshot #{}: {err}", payload.snapshot_id),
+                    Locale::En => {
+                        format!("Failed to load snapshot #{}: {err}", payload.snapshot_id)
+                    }
                     Locale::Tr => {
-                        format!("#{} numaralı anlık görüntü yüklenemedi: {err}", payload.snapshot_id)
+                        format!(
+                            "#{} numaralı anlık görüntü yüklenemedi: {err}",
+                            payload.snapshot_id
+                        )
                     }
                     Locale::De => format!(
                         "Snapshot #{} konnte nicht geladen werden: {err}",
