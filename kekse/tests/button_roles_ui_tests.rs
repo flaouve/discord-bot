@@ -160,7 +160,12 @@ async fn owner_only_gate_blocks_non_owner_admins_on_all_manager_entries() {
     let (svc, repo) = setup_service();
     let admin_perms = Permissions::ADMINISTRATOR | Permissions::MANAGE_GUILD;
 
-    let open_ix = component_ix(ADMIN_ID, admin_perms, &format!("{ROLE_MGR_UI_PREFIX}nav:overview"), &[]);
+    let open_ix = component_ix(
+        ADMIN_ID,
+        admin_perms,
+        &format!("{ROLE_MGR_UI_PREFIX}nav:overview"),
+        &[],
+    );
     svc.open_manage_panel(client.as_ref(), &open_ix, false, "")
         .await;
     svc.handle_manager_component(client.clone(), open_ix).await;
@@ -198,7 +203,12 @@ async fn overview_renders_empty_and_populated_panels() {
     let client = setup_client();
     let (svc, repo) = setup_service();
 
-    let ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}nav:overview"), &[]);
+    let ix = component_ix(
+        OWNER_ID,
+        0,
+        &format!("{ROLE_MGR_UI_PREFIX}nav:overview"),
+        &[],
+    );
     svc.open_manage_panel(client.as_ref(), &ix, false, "").await;
 
     let first = client.responses().pop().unwrap();
@@ -257,7 +267,8 @@ async fn create_panel_via_modal_and_delete_panel() {
         &format!("{ROLE_MGR_UI_PREFIX}panel:delete:{panel_id}"),
         &[],
     );
-    svc.handle_manager_component(client.clone(), delete_ix).await;
+    svc.handle_manager_component(client.clone(), delete_ix)
+        .await;
     assert!(repo.list_panels(GUILD_ID).await.unwrap().is_empty());
 }
 
@@ -301,7 +312,8 @@ async fn add_edit_delete_button_flow_and_danger_role_rejection() {
         &format!("{ROLE_MGR_UI_PREFIX}btn:add_role:{}", panel.id),
         &[ROLE_A],
     );
-    svc.handle_manager_component(client.clone(), good_pick).await;
+    svc.handle_manager_component(client.clone(), good_pick)
+        .await;
     let resp = client.responses().pop().unwrap();
     let data = resp.resp.data.as_ref().unwrap();
     assert_eq!(
@@ -327,7 +339,10 @@ async fn add_edit_delete_button_flow_and_danger_role_rejection() {
     let edit_modal = modal_ix(
         OWNER_ID,
         0,
-        &format!("{ROLE_MGR_MODAL_PREFIX}btn:edit:{}:{}", panel.id, items[0].id),
+        &format!(
+            "{ROLE_MGR_MODAL_PREFIX}btn:edit:{}:{}",
+            panel.id, items[0].id
+        ),
         &[("label", "Alpha Squad"), ("style", "danger")],
     );
     svc.handle_manager_modal(client.clone(), edit_modal).await;
@@ -339,11 +354,18 @@ async fn add_edit_delete_button_flow_and_danger_role_rejection() {
     let del_btn = component_ix(
         OWNER_ID,
         0,
-        &format!("{ROLE_MGR_UI_PREFIX}btn:delete:{}:{}", panel.id, items[0].id),
+        &format!(
+            "{ROLE_MGR_UI_PREFIX}btn:delete:{}:{}",
+            panel.id, items[0].id
+        ),
         &[],
     );
     svc.handle_manager_component(client.clone(), del_btn).await;
-    assert!(repo.list_items(GUILD_ID, panel.id).await.unwrap().is_empty());
+    assert!(repo
+        .list_items(GUILD_ID, panel.id)
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -379,7 +401,8 @@ async fn publish_rejects_foreign_channel_and_edits_existing_message_on_republish
         &format!("{ROLE_MGR_UI_PREFIX}panel:publish_ch:{}", panel.id),
         &[OTHER_CHANNEL_ID],
     );
-    svc.handle_manager_component(client.clone(), foreign_ix).await;
+    svc.handle_manager_component(client.clone(), foreign_ix)
+        .await;
     assert!(client.complex_messages().is_empty());
 
     // Valid publish sends new message and persists message_id
@@ -392,7 +415,11 @@ async fn publish_rejects_foreign_channel_and_edits_existing_message_on_republish
     svc.handle_manager_component(client.clone(), pub_ix.clone())
         .await;
     assert_eq!(client.complex_messages().len(), 1);
-    let updated = repo.get_panel_by_id(GUILD_ID, panel.id).await.unwrap().unwrap();
+    let updated = repo
+        .get_panel_by_id(GUILD_ID, panel.id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(updated.channel_id, CHANNEL_ID);
     assert!(!updated.message_id.is_empty());
     let first_msg_id = updated.message_id.clone();
@@ -455,7 +482,8 @@ async fn linked_roles_add_cycle_reject_toggle_sync_and_delete() {
         &format!("{ROLE_MGR_UI_PREFIX}link:toggle_sync:{link_id}"),
         &[],
     );
-    svc.handle_manager_component(client.clone(), toggle_ix).await;
+    svc.handle_manager_component(client.clone(), toggle_ix)
+        .await;
     let link = repo.get_link(GUILD_ID, link_id).await.unwrap().unwrap();
     assert!(link.sync_remove);
 
@@ -520,7 +548,9 @@ async fn public_panel_message_chunks_seven_buttons_into_five_and_two() {
     assert_eq!(msg.embeds.len(), 1);
     assert_eq!(msg.embeds[0].color, Some(0x112233));
     assert!(
-        msg.embeds[0].description.contains(&format!("↳ <@&{ROLE_B}>")),
+        msg.embeds[0]
+            .description
+            .contains(&format!("↳ <@&{ROLE_B}>")),
         "expected linked role hint in description, got: {}",
         msg.embeds[0].description
     );
@@ -561,7 +591,11 @@ async fn linked_roles_view_paginates_beyond_25_and_clamps_page() {
     let data0 = resp0.resp.data.as_ref().unwrap();
     let embed0 = &data0.embeds[0];
     assert_eq!(embed0.fields.len(), 25);
-    assert!(embed0.description.contains("Page 1/2"), "got: {}", embed0.description);
+    assert!(
+        embed0.description.contains("Page 1/2"),
+        "got: {}",
+        embed0.description
+    );
 
     // Verify Previous disabled and Next enabled on page 0
     let nav_row0 = &data0.components[1].components;
@@ -587,13 +621,22 @@ async fn linked_roles_view_paginates_beyond_25_and_clamps_page() {
     }
 
     // Page 1 shows links #26 and #27
-    let page1_ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}link:page:1"), &[]);
+    let page1_ix = component_ix(
+        OWNER_ID,
+        0,
+        &format!("{ROLE_MGR_UI_PREFIX}link:page:1"),
+        &[],
+    );
     svc.handle_manager_component(client.clone(), page1_ix).await;
     let resp1 = client.responses().pop().unwrap();
     let data1 = resp1.resp.data.as_ref().unwrap();
     let embed1 = &data1.embeds[0];
     assert_eq!(embed1.fields.len(), 2);
-    assert!(embed1.description.contains("Page 2/2"), "got: {}", embed1.description);
+    assert!(
+        embed1.description.contains("Page 2/2"),
+        "got: {}",
+        embed1.description
+    );
     assert!(embed1.fields[0].value.contains("src-25"));
     assert!(embed1.fields[1].value.contains("src-26"));
 
@@ -607,8 +650,7 @@ async fn linked_roles_view_paginates_beyond_25_and_clamps_page() {
                 ..
             },
             Component::Button {
-                disabled: next_dis,
-                ..
+                disabled: next_dis, ..
             },
         ) => {
             assert_eq!(prev_id, &format!("{ROLE_MGR_UI_PREFIX}link:page:0"));
@@ -619,10 +661,83 @@ async fn linked_roles_view_paginates_beyond_25_and_clamps_page() {
     }
 
     // Out-of-range page clamps to last valid page (page 2)
-    let clamp_ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}link:page:99"), &[]);
+    let clamp_ix = component_ix(
+        OWNER_ID,
+        0,
+        &format!("{ROLE_MGR_UI_PREFIX}link:page:99"),
+        &[],
+    );
     svc.handle_manager_component(client.clone(), clamp_ix).await;
     let resp_c = client.responses().pop().unwrap();
     let embed_c = &resp_c.resp.data.as_ref().unwrap().embeds[0];
     assert!(embed_c.description.contains("Page 2/2"));
     assert_eq!(embed_c.fields.len(), 2);
+}
+
+#[tokio::test]
+async fn seed_color_roles_creates_panel_roles_and_is_idempotent() {
+    let client = setup_client();
+    let (svc, repo) = setup_service();
+
+    // Non-owner admin must be blocked from seeding color roles.
+    let admin_ix = component_ix(
+        ADMIN_ID,
+        Permissions::ADMINISTRATOR | Permissions::MANAGE_GUILD,
+        &format!("{ROLE_MGR_UI_PREFIX}preset:colors"),
+        &[],
+    );
+    svc.handle_manager_component(client.clone(), admin_ix).await;
+    assert!(repo.list_panels(GUILD_ID).await.unwrap().is_empty());
+    assert!(client.state.lock().unwrap().created_roles.is_empty());
+
+    // Overview includes the Color Roles preset button.
+    let open_ix = component_ix(
+        OWNER_ID,
+        0,
+        &format!("{ROLE_MGR_UI_PREFIX}nav:overview"),
+        &[],
+    );
+    svc.open_manage_panel(client.as_ref(), &open_ix, false, "")
+        .await;
+    let ov = client.responses().pop().unwrap();
+    let ov_buttons = &ov.resp.data.as_ref().unwrap().components[0].components;
+    assert!(
+        ov_buttons.iter().any(|c| matches!(
+            c,
+            Component::Button { custom_id, .. }
+                if custom_id == &format!("{ROLE_MGR_UI_PREFIX}preset:colors")
+        )),
+        "expected preset:colors button on overview, got {ov_buttons:?}"
+    );
+
+    // Owner clicks Color Roles -> creates 10 zero-perm roles and "colors" panel with 10 buttons.
+    let seed_ix = component_ix(
+        OWNER_ID,
+        0,
+        &format!("{ROLE_MGR_UI_PREFIX}preset:colors"),
+        &[],
+    );
+    svc.handle_manager_component(client.clone(), seed_ix.clone())
+        .await;
+    let panel = repo
+        .get_panel_by_slug(GUILD_ID, "colors")
+        .await
+        .unwrap()
+        .expect("colors panel should be created");
+    let items = repo.list_items(GUILD_ID, panel.id).await.unwrap();
+    assert_eq!(items.len(), 10);
+
+    let created = client.state.lock().unwrap().created_roles.clone();
+    assert_eq!(created.len(), 10);
+    for (_, role) in &created {
+        assert_eq!(role.permissions, 0);
+        assert_ne!(role.color, 0);
+    }
+
+    // Running it a second time is idempotent (reuses existing panel & roles, creates 0 new roles).
+    svc.handle_manager_component(client.clone(), seed_ix).await;
+    let created_after = client.state.lock().unwrap().created_roles.len();
+    assert_eq!(created_after, 10);
+    let items_after = repo.list_items(GUILD_ID, panel.id).await.unwrap();
+    assert_eq!(items_after.len(), 10);
 }

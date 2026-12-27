@@ -214,9 +214,21 @@ async fn item_crud_duplicate_role_scoped_lookup_and_max_limit() {
     assert!(matches!(dup, Err(StoreError::Validation(_))));
 
     // Scoped lookup rejects wrong panel or wrong guild
-    assert!(repo.get_item("g1", p2.id, first.id).await.unwrap().is_none());
-    assert!(repo.get_item("g2", p1.id, first.id).await.unwrap().is_none());
-    assert!(repo.get_item("g1", p1.id, first.id).await.unwrap().is_some());
+    assert!(repo
+        .get_item("g1", p2.id, first.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(repo
+        .get_item("g2", p1.id, first.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(repo
+        .get_item("g1", p1.id, first.id)
+        .await
+        .unwrap()
+        .is_some());
 
     // Update item
     let updated = repo
@@ -289,7 +301,11 @@ async fn role_links_crud_cycle_detection_and_limit() {
     let toggled = repo.set_link_sync_remove("g1", ab.id, false).await.unwrap();
     assert!(!toggled.sync_remove);
     assert_eq!(
-        repo.get_link("g1", ab.id).await.unwrap().unwrap().sync_remove,
+        repo.get_link("g1", ab.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .sync_remove,
         false
     );
     assert_eq!(repo.list_links("g1").await.unwrap().len(), 2);
@@ -365,7 +381,12 @@ async fn linked_targets_for_removal_preserves_shared_and_non_sync_targets() {
     assert_eq!(to_remove, vec!["E".to_string(), "F".to_string()]);
 
     // When B is NOT held, C should also be removed.
-    let remaining_no_b = vec!["C".to_string(), "D".to_string(), "E".to_string(), "F".to_string()];
+    let remaining_no_b = vec![
+        "C".to_string(),
+        "D".to_string(),
+        "E".to_string(),
+        "F".to_string(),
+    ];
     let to_remove_no_b = repo
         .linked_targets_for_removal("g1", "A", &remaining_no_b)
         .await
@@ -387,7 +408,9 @@ async fn linked_targets_for_removal_protects_shared_target_beyond_cap() {
             .await
             .unwrap();
     }
-    repo.add_link("g-shared-cap", "B", "S", false).await.unwrap();
+    repo.add_link("g-shared-cap", "B", "S", false)
+        .await
+        .unwrap();
     // Removed role A links to S with sync_remove = true.
     repo.add_link("g-shared-cap", "A", "S", true).await.unwrap();
 

@@ -300,8 +300,15 @@ impl ButtonRoleService {
         };
 
         if !has_role {
-            self.handle_toggle_on(client, interaction, &guild_id, &actor_id, &item.role_id, locale)
-                .await;
+            self.handle_toggle_on(
+                client,
+                interaction,
+                &guild_id,
+                &actor_id,
+                &item.role_id,
+                locale,
+            )
+            .await;
         } else {
             self.handle_toggle_off(
                 client,
@@ -334,7 +341,9 @@ impl ButtonRoleService {
             warn!(guild_id, actor_id, role_id = primary_role_id, error = %err, "failed to grant primary button role");
             let msg = match locale {
                 Locale::Tr => format!("<@&{primary_role_id}> rolü eklenemedi."),
-                Locale::De => format!("Rolle <@&{primary_role_id}> konnte nicht hinzugefügt werden."),
+                Locale::De => {
+                    format!("Rolle <@&{primary_role_id}> konnte nicht hinzugefügt werden.")
+                }
                 Locale::En => format!("Failed to add role <@&{primary_role_id}>."),
             };
             reply_ephemeral(client.as_ref(), &interaction, &msg).await;
@@ -638,15 +647,10 @@ pub fn register(
     );
 
     let svc_ui = svc.clone();
-    router.register_component_with_perm(
-        ROLE_MGR_UI_PREFIX,
-        0,
-        true,
-        move |client, interaction| {
-            let s = svc_ui.clone();
-            Box::pin(async move { s.handle_manager_component(client, interaction).await })
-        },
-    );
+    router.register_component_with_perm(ROLE_MGR_UI_PREFIX, 0, true, move |client, interaction| {
+        let s = svc_ui.clone();
+        Box::pin(async move { s.handle_manager_component(client, interaction).await })
+    });
 
     let svc_modal = svc.clone();
     router.register_modal_with_perm(

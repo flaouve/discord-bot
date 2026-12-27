@@ -38,8 +38,10 @@ fn setup_client() -> Arc<FakeClient> {
     st.guild_owners
         .insert(OTHER_GUILD_ID.to_string(), OWNER_ID.to_string());
 
-    st.member_permissions
-        .insert((GUILD_ID.to_string(), BOT_ID.to_string()), Ok(Permissions::MANAGE_ROLES));
+    st.member_permissions.insert(
+        (GUILD_ID.to_string(), BOT_ID.to_string()),
+        Ok(Permissions::MANAGE_ROLES),
+    );
     st.member_positions
         .insert((GUILD_ID.to_string(), BOT_ID.to_string()), Ok((10, false)));
 
@@ -56,7 +58,13 @@ fn setup_client() -> Arc<FakeClient> {
         (ROLE_C, "Role C", 1, 0, false),
         (ROLE_D, "Role D", 1, 0, false),
         (ROLE_MANAGED, "Bot Managed", 1, 0, true),
-        (ROLE_DANGEROUS, "Admin Role", 1, Permissions::ADMINISTRATOR, false),
+        (
+            ROLE_DANGEROUS,
+            "Admin Role",
+            1,
+            Permissions::ADMINISTRATOR,
+            false,
+        ),
         (ROLE_ABOVE_BOT, "High Role", 10, 0, false),
         (GUILD_ID, "@everyone", 0, 0, false),
     ] {
@@ -251,11 +259,7 @@ async fn public_button_toggle_on_grants_primary_and_transitive_linked_roles() {
     let ix = button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[], 0);
     svc.handle_public_button(client.clone(), ix).await;
 
-    let added: HashSet<String> = client
-        .role_adds()
-        .into_iter()
-        .map(|c| c.role_id)
-        .collect();
+    let added: HashSet<String> = client.role_adds().into_iter().map(|c| c.role_id).collect();
     assert!(added.contains(ROLE_A));
     assert!(added.contains(ROLE_B));
     assert!(added.contains(ROLE_C));
@@ -350,12 +354,11 @@ async fn public_button_runtime_recheck_refuses_role_that_became_dangerous() {
         button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[], 0),
     )
     .await;
-    let added: HashSet<String> = client
-        .role_adds()
-        .into_iter()
-        .map(|c| c.role_id)
-        .collect();
-    assert!(added.contains(ROLE_A), "safe primary role should be granted");
+    let added: HashSet<String> = client.role_adds().into_iter().map(|c| c.role_id).collect();
+    assert!(
+        added.contains(ROLE_A),
+        "safe primary role should be granted"
+    );
     assert!(
         !added.contains(ROLE_B),
         "linked role that became dangerous must be skipped"
@@ -459,7 +462,10 @@ async fn public_button_toggle_off_removes_primary_and_respects_sync_remove_and_s
         .map(|c| c.role_id)
         .collect();
     assert!(removed2.contains(ROLE_A));
-    assert!(removed2.contains(ROLE_C), "C should be removed when no other source held");
+    assert!(
+        removed2.contains(ROLE_C),
+        "C should be removed when no other source held"
+    );
     assert!(!removed2.contains(ROLE_D), "D has sync_remove = false");
 }
 
@@ -713,13 +719,12 @@ async fn linked_role_add_and_remove_skip_roles_already_present_or_absent() {
         button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[ROLE_B], 0),
     )
     .await;
-    let added: HashSet<String> = client
-        .role_adds()
-        .into_iter()
-        .map(|c| c.role_id)
-        .collect();
+    let added: HashSet<String> = client.role_adds().into_iter().map(|c| c.role_id).collect();
     assert!(added.contains(ROLE_A));
-    assert!(!added.contains(ROLE_B), "must not redundantly re-add ROLE_B");
+    assert!(
+        !added.contains(ROLE_B),
+        "must not redundantly re-add ROLE_B"
+    );
     assert!(added.contains(ROLE_C));
 
     // Toggle OFF when member holds ROLE_A and ROLE_C (but not ROLE_B).
@@ -743,6 +748,9 @@ async fn linked_role_add_and_remove_skip_roles_already_present_or_absent() {
         .map(|c| c.role_id)
         .collect();
     assert!(removed.contains(ROLE_A));
-    assert!(!removed.contains(ROLE_B), "must not redundantly remove absent ROLE_B");
+    assert!(
+        !removed.contains(ROLE_B),
+        "must not redundantly remove absent ROLE_B"
+    );
     assert!(removed.contains(ROLE_C));
 }

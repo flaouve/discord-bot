@@ -345,7 +345,9 @@ impl ButtonRoleRepo {
                     params![title, description, color_hex, now_ms, &gid, panel_id],
                 )?;
                 if changed == 0 {
-                    return Err(StoreError::Validation("button role panel not found".to_string()));
+                    return Err(StoreError::Validation(
+                        "button role panel not found".to_string(),
+                    ));
                 }
                 conn.query_row(
                     r#"
@@ -389,7 +391,9 @@ impl ButtonRoleRepo {
                     params![ch, msg, now_ms, gid, panel_id],
                 )?;
                 if changed == 0 {
-                    return Err(StoreError::Validation("button role panel not found".to_string()));
+                    return Err(StoreError::Validation(
+                        "button role panel not found".to_string(),
+                    ));
                 }
                 Ok(())
             })
@@ -414,10 +418,7 @@ impl ButtonRoleRepo {
             .await
     }
 
-    pub async fn add_item(
-        &self,
-        input: NewButtonRoleItem,
-    ) -> Result<ButtonRoleItem, StoreError> {
+    pub async fn add_item(&self, input: NewButtonRoleItem) -> Result<ButtonRoleItem, StoreError> {
         let guild_id = input.guild_id.trim().to_string();
         let role_id = input.role_id.trim().to_string();
         if guild_id.is_empty() || role_id.is_empty() {
@@ -592,7 +593,9 @@ impl ButtonRoleRepo {
                     params![label, style.as_str(), &gid, panel_id, item_id],
                 )?;
                 if changed == 0 {
-                    return Err(StoreError::Validation("button role item not found".to_string()));
+                    return Err(StoreError::Validation(
+                        "button role item not found".to_string(),
+                    ));
                 }
                 conn.query_row(
                     r#"
@@ -715,7 +718,11 @@ impl ButtonRoleRepo {
             .await
     }
 
-    pub async fn get_link(&self, guild_id: &str, link_id: i64) -> Result<Option<RoleLink>, StoreError> {
+    pub async fn get_link(
+        &self,
+        guild_id: &str,
+        link_id: i64,
+    ) -> Result<Option<RoleLink>, StoreError> {
         if guild_id.is_empty() {
             return Ok(None);
         }
@@ -744,9 +751,7 @@ impl ButtonRoleRepo {
             ));
         }
         let gid = guild_id.to_string();
-        self.db
-            .call(move |conn| load_guild_links(conn, &gid))
-            .await
+        self.db.call(move |conn| load_guild_links(conn, &gid)).await
     }
 
     pub async fn set_link_sync_remove(
@@ -843,12 +848,8 @@ impl ButtonRoleRepo {
                 let links = load_guild_links(conn, &gid)?;
                 let adjacency = build_adjacency(&links);
 
-                let candidates = bfs_links_with_cap(
-                    &adjacency,
-                    &removed,
-                    true,
-                    Some(MAX_RESOLVED_LINKED_ROLES),
-                );
+                let candidates =
+                    bfs_links_with_cap(&adjacency, &removed, true, Some(MAX_RESOLVED_LINKED_ROLES));
                 if candidates.is_empty() {
                     return Ok(Vec::new());
                 }
@@ -877,7 +878,10 @@ impl ButtonRoleRepo {
     }
 }
 
-fn load_guild_links(conn: &rusqlite::Connection, guild_id: &str) -> Result<Vec<RoleLink>, StoreError> {
+fn load_guild_links(
+    conn: &rusqlite::Connection,
+    guild_id: &str,
+) -> Result<Vec<RoleLink>, StoreError> {
     let mut stmt = conn.prepare(
         r#"
         SELECT id, guild_id, source_role_id, target_role_id, sync_remove, created_at_ms

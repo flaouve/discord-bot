@@ -52,12 +52,7 @@ fn slash_cmd_locale(locale: &str, name: &str) -> Interaction {
     inter
 }
 
-fn component_click(
-    user_id: &str,
-    perms: u64,
-    custom_id: &str,
-    values: Vec<String>,
-) -> Interaction {
+fn component_click(user_id: &str, perms: u64, custom_id: &str, values: Vec<String>) -> Interaction {
     Interaction {
         id: format!("comp-{custom_id}-{user_id}"),
         token: "tok".to_string(),

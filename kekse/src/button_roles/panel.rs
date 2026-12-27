@@ -6,9 +6,9 @@ use tracing::warn;
 use crate::bot::embed::{parse_hex_color, sanitize_embed_bounds, status_badge};
 use crate::bot::{
     apply_guild_theme, invoker_id, reply_ephemeral, truncate_runes, ActionRow, ButtonStyle,
-    ChannelType, Component, DiscordClient, Embed, EmbedField, Interaction, InteractionData,
-    InteractionResponse, InteractionResponseData, InteractionResponseType, MessageSend,
-    SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
+    ChannelType, Component, DiscordClient, Embed, EmbedField, GuildRoleSpec, Interaction,
+    InteractionData, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    MessageSend, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::i18n::{pick, Locale};
 use crate::store::{
@@ -16,11 +16,22 @@ use crate::store::{
     RoleLink, StoreError, MAX_BUTTONS_PER_PANEL, MAX_PANELS_PER_GUILD, MAX_ROLE_LINKS_PER_GUILD,
 };
 
-use super::{
-    ButtonRoleService, ROLE_BTN_TOGGLE_PREFIX, ROLE_MGR_MODAL_PREFIX, ROLE_MGR_UI_PREFIX,
-};
+use super::{ButtonRoleService, ROLE_BTN_TOGGLE_PREFIX, ROLE_MGR_MODAL_PREFIX, ROLE_MGR_UI_PREFIX};
 
 const BACK_TO_SETTINGS_ID: &str = "settings_ui:nav:overview";
+
+const DEFAULT_COLOR_ROLES: &[(&str, &str, &str, u32)] = &[
+    ("Red", "Kırmızı", "Rot", 0xE74C3C),
+    ("Orange", "Turuncu", "Orange", 0xE67E22),
+    ("Yellow", "Sarı", "Gelb", 0xF1C40F),
+    ("Green", "Yeşil", "Grün", 0x2ECC71),
+    ("Teal", "Turkuaz", "Türkis", 0x1ABC9C),
+    ("Blue", "Mavi", "Blau", 0x3498DB),
+    ("Indigo", "İndigo", "Indigo", 0x5865F2),
+    ("Purple", "Mor", "Lila", 0x9B59B6),
+    ("Pink", "Pembe", "Rosa", 0xE91E63),
+    ("White", "Beyaz", "Weiß", 0xECF0F1),
+];
 
 impl ButtonRoleService {
     /// Open or refresh the interactive Button Roles Manager panel (Overview view).
@@ -93,9 +104,7 @@ impl ButtonRoleService {
                         "linked roles"
                     }
                 )),
-                Locale::Tr => {
-                    desc.push_str(&format!("🟢 {pcount} panel • {lcount} bağlı rol\n"))
-                }
+                Locale::Tr => desc.push_str(&format!("🟢 {pcount} panel • {lcount} bağlı rol\n")),
                 Locale::De => desc.push_str(&format!(
                     "🟢 {pcount} {} • {lcount} {}\n",
                     if pcount == 1 { "Panel" } else { "Panels" },
@@ -208,10 +217,17 @@ impl ButtonRoleService {
                     url: None,
                 },
                 Component::Button {
+                    custom_id: format!("{ROLE_MGR_UI_PREFIX}preset:colors"),
+                    label: pick(locale, "Color Roles", "Renk Rolleri", "Farbrollen").to_string(),
+                    style: ButtonStyle::Primary,
+                    disabled: false,
+                    url: None,
+                },
+                Component::Button {
                     custom_id: format!("{ROLE_MGR_UI_PREFIX}nav:links"),
                     label: pick(locale, "Linked Roles", "Bağlı Roller", "Verknüpfte Rollen")
                         .to_string(),
-                    style: ButtonStyle::Primary,
+                    style: ButtonStyle::Secondary,
                     disabled: false,
                     url: None,
                 },
@@ -258,6 +274,11 @@ impl ButtonRoleService {
         }
         if action == "nav:links" {
             self.render_links_view(client.as_ref(), &interaction, 0, true, "")
+                .await;
+            return;
+        }
+        if action == "preset:colors" {
+            self.seed_color_roles_panel(client.as_ref(), &interaction)
                 .await;
             return;
         }
@@ -516,8 +537,12 @@ impl ButtonRoleService {
         }
         if action == "link:src_role" {
             let Some(source_role_id) = data.values.first() else {
-                reply_ephemeral(client.as_ref(), &interaction, "Please select a source role.")
-                    .await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    "Please select a source role.",
+                )
+                .await;
                 return;
             };
             if let Err(err) = self
@@ -533,8 +558,12 @@ impl ButtonRoleService {
         }
         if let Some(source_role_id) = action.strip_prefix("link:tgt_role:") {
             let Some(target_role_id) = data.values.first() else {
-                reply_ephemeral(client.as_ref(), &interaction, "Please select a target role.")
-                    .await;
+                reply_ephemeral(
+                    client.as_ref(),
+                    &interaction,
+                    "Please select a target role.",
+                )
+                .await;
                 return;
             };
             if let Err(err) = self
@@ -1618,9 +1647,19 @@ impl ButtonRoleService {
         let mut options = Vec::new();
         for link in page_links {
             let mode = if link.sync_remove {
-                pick(locale, "Sync remove", "Senkronize kaldır", "Synchron entfernen")
+                pick(
+                    locale,
+                    "Sync remove",
+                    "Senkronize kaldır",
+                    "Synchron entfernen",
+                )
             } else {
-                pick(locale, "Auto-grant only", "Yalnızca otomatik ver", "Nur automatisch vergeben")
+                pick(
+                    locale,
+                    "Auto-grant only",
+                    "Yalnızca otomatik ver",
+                    "Nur automatisch vergeben",
+                )
             };
             fields.push(EmbedField {
                 name: format!("Link #{}", link.id),
@@ -1710,8 +1749,13 @@ impl ButtonRoleService {
             components: vec![
                 Component::Button {
                     custom_id: format!("{ROLE_MGR_UI_PREFIX}link:add_src"),
-                    label: pick(locale, "Add Link", "Bağlantı Ekle", "Verknüpfung hinzufügen")
-                        .to_string(),
+                    label: pick(
+                        locale,
+                        "Add Link",
+                        "Bağlantı Ekle",
+                        "Verknüpfung hinzufügen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Success,
                     disabled: total >= MAX_ROLE_LINKS_PER_GUILD,
                     url: None,
@@ -1739,13 +1783,7 @@ impl ButtonRoleService {
     ) {
         let locale = Locale::from_interaction(interaction);
         let guild_id = &interaction.guild_id;
-        let Some(link) = self
-            .repo
-            .get_link(guild_id, link_id)
-            .await
-            .ok()
-            .flatten()
-        else {
+        let Some(link) = self.repo.get_link(guild_id, link_id).await.ok().flatten() else {
             self.render_links_view(
                 client,
                 interaction,
@@ -1764,9 +1802,19 @@ impl ButtonRoleService {
 
         let theme = self.guilds.get(guild_id).await.unwrap_or_default();
         let mode = if link.sync_remove {
-            pick(locale, "Sync remove", "Senkronize kaldır", "Synchron entfernen")
+            pick(
+                locale,
+                "Sync remove",
+                "Senkronize kaldır",
+                "Synchron entfernen",
+            )
         } else {
-            pick(locale, "Auto-grant only", "Yalnızca otomatik ver", "Nur automatisch vergeben")
+            pick(
+                locale,
+                "Auto-grant only",
+                "Yalnızca otomatik ver",
+                "Nur automatisch vergeben",
+            )
         };
 
         let mut desc = String::new();
@@ -1809,8 +1857,13 @@ impl ButtonRoleService {
                 },
                 Component::Button {
                     custom_id: format!("{ROLE_MGR_UI_PREFIX}link:delete:{link_id}"),
-                    label: pick(locale, "Delete Link", "Bağlantıyı Sil", "Verknüpfung löschen")
-                        .to_string(),
+                    label: pick(
+                        locale,
+                        "Delete Link",
+                        "Bağlantıyı Sil",
+                        "Verknüpfung löschen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Danger,
                     disabled: false,
                     url: None,
@@ -1918,7 +1971,9 @@ impl ButtonRoleService {
                 "Verknüpfung hinzufügen — Zielrolle",
             )
             .to_string(),
-            description: format!("Source: <@&{source_role_id}>\nSelect the target role to grant automatically."),
+            description: format!(
+                "Source: <@&{source_role_id}>\nSelect the target role to grant automatically."
+            ),
             ..Default::default()
         };
         apply_guild_theme(
@@ -1959,6 +2014,162 @@ impl ButtonRoleService {
         ];
 
         respond_panel(client, interaction, true, embed, components).await;
+    }
+
+    async fn seed_color_roles_panel(&self, client: &dyn DiscordClient, interaction: &Interaction) {
+        let locale = Locale::from_interaction(interaction);
+        let guild_id = interaction.guild_id.clone();
+
+        let panel = match self.repo.get_panel_by_slug(&guild_id, "colors").await {
+            Ok(Some(existing)) => existing,
+            Ok(None) => {
+                let input = NewButtonRolePanel {
+                    guild_id: guild_id.clone(),
+                    slug: "colors".to_string(),
+                    title: pick(locale, "Color Roles", "Renk Rolleri", "Farbrollen").to_string(),
+                    description: pick(
+                        locale,
+                        "Click a button below to pick or remove a color role.",
+                        "Bir renk rolü almak veya kaldırmak için aşağıdaki bir butona tıklayın.",
+                        "Klicke auf einen Button, um eine Farbrolle zu erhalten oder zu entfernen.",
+                    )
+                    .to_string(),
+                    color_hex: String::new(),
+                    created_by: invoker_id(interaction),
+                };
+                match self.repo.create_panel(input).await {
+                    Ok(created) => created,
+                    Err(err) => {
+                        let msg = user_store_error(locale, "seed_colors_create_panel", &err);
+                        reply_ephemeral(client, interaction, &msg).await;
+                        return;
+                    }
+                }
+            }
+            Err(err) => {
+                let msg = user_store_error(locale, "seed_colors_get_panel", &err);
+                reply_ephemeral(client, interaction, &msg).await;
+                return;
+            }
+        };
+
+        let existing_roles = match client.guild_roles_list(&guild_id).await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(guild_id = %guild_id, error = %err, "failed to list guild roles for color preset");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load server roles. Please verify bot permissions and try again.",
+                        "Sunucu rolleri yüklenemedi. Bot yetkilerini kontrol edip tekrar deneyin.",
+                        "Serverrollen konnten nicht geladen werden. Bitte Bot-Berechtigungen prüfen.",
+                    ),
+                )
+                .await;
+                return;
+            }
+        };
+
+        let existing_items = match self.repo.list_items(&guild_id, panel.id).await {
+            Ok(list) => list,
+            Err(err) => {
+                let msg = user_store_error(locale, "seed_colors_list_items", &err);
+                reply_ephemeral(client, interaction, &msg).await;
+                return;
+            }
+        };
+
+        let mut role_by_name: HashMap<String, String> = existing_roles
+            .into_iter()
+            .filter(|r| r.id != guild_id)
+            .map(|r| (r.name.to_lowercase(), r.id))
+            .collect();
+        let mut attached_roles: std::collections::HashSet<String> =
+            existing_items.into_iter().map(|i| i.role_id).collect();
+
+        let mut created_roles = 0usize;
+        let mut added_buttons = 0usize;
+        let mut skipped = 0usize;
+
+        for &(en, tr, de, color) in DEFAULT_COLOR_ROLES {
+            if attached_roles.len() >= MAX_BUTTONS_PER_PANEL {
+                break;
+            }
+            let label = pick(locale, en, tr, de);
+            let key = label.to_lowercase();
+
+            let role_id = if let Some(found_id) = role_by_name.get(&key).cloned() {
+                if self
+                    .validate_role_safe(client, &guild_id, &found_id)
+                    .await
+                    .is_ok()
+                {
+                    found_id
+                } else {
+                    skipped += 1;
+                    continue;
+                }
+            } else {
+                let spec = GuildRoleSpec {
+                    name: label.to_string(),
+                    color,
+                    hoist: false,
+                    mentionable: false,
+                    permissions: 0,
+                };
+                match client.guild_role_create(&guild_id, spec).await {
+                    Ok(role) => {
+                        created_roles += 1;
+                        role_by_name.insert(key, role.id.clone());
+                        role.id
+                    }
+                    Err(err) => {
+                        warn!(guild_id = %guild_id, role_name = label, error = %err, "failed to create default color role");
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            };
+
+            if attached_roles.contains(&role_id) {
+                continue;
+            }
+
+            let item_input = NewButtonRoleItem {
+                panel_id: panel.id,
+                guild_id: guild_id.clone(),
+                role_id: role_id.clone(),
+                label: label.to_string(),
+                style: ButtonRoleStyle::Secondary,
+            };
+            match self.repo.add_item(item_input).await {
+                Ok(_) => {
+                    attached_roles.insert(role_id);
+                    added_buttons += 1;
+                }
+                Err(err) => {
+                    warn!(guild_id = %guild_id, role_id = %role_id, error = %err, "failed to add default color button");
+                    skipped += 1;
+                }
+            }
+        }
+
+        let notice = match locale {
+            Locale::En => format!(
+                "Color roles ready: {created_roles} role(s) created, {added_buttons} button(s) added, {skipped} skipped. Click **Publish** to post the embed."
+            ),
+            Locale::Tr => format!(
+                "Renk rolleri hazır: {created_roles} rol oluşturuldu, {added_buttons} buton eklendi, {skipped} atlandı. Yayınlamak için **Yayınla** butonuna tıklayın."
+            ),
+            Locale::De => format!(
+                "Farbrollen bereit: {created_roles} Rolle(n) erstellt, {added_buttons} Button(s) hinzugefügt, {skipped} übersprungen. Klicke auf **Veröffentlichen**."
+            ),
+        };
+
+        self.render_panel_detail(client, interaction, panel.id, true, &notice)
+            .await;
     }
 }
 
@@ -2025,7 +2236,13 @@ async fn show_panel_modal(
         rows.push(ActionRow {
             components: vec![Component::TextInput {
                 custom_id: "slug".to_string(),
-                label: pick(locale, "Slug (a-z, 0-9, -, _)", "Slug (a-z, 0-9, -, _)", "Slug (a-z, 0-9, -, _)").to_string(),
+                label: pick(
+                    locale,
+                    "Slug (a-z, 0-9, -, _)",
+                    "Slug (a-z, 0-9, -, _)",
+                    "Slug (a-z, 0-9, -, _)",
+                )
+                .to_string(),
                 style: TextInputStyle::Short,
                 placeholder: "colors".to_string(),
                 value: String::new(),
@@ -2062,7 +2279,13 @@ async fn show_panel_modal(
     rows.push(ActionRow {
         components: vec![Component::TextInput {
             custom_id: "color".to_string(),
-            label: pick(locale, "Hex Color (optional)", "Hex Renk (isteğe bağlı)", "Hex-Farbe (optional)").to_string(),
+            label: pick(
+                locale,
+                "Hex Color (optional)",
+                "Hex Renk (isteğe bağlı)",
+                "Hex-Farbe (optional)",
+            )
+            .to_string(),
             style: TextInputStyle::Short,
             placeholder: "#5865F2".to_string(),
             value: existing.map(|p| p.color_hex.clone()).unwrap_or_default(),
@@ -2073,9 +2296,19 @@ async fn show_panel_modal(
     });
 
     let title = if existing.is_some() {
-        pick(locale, "Edit Role Panel", "Rol Panelini Düzenle", "Rollen-Panel bearbeiten")
+        pick(
+            locale,
+            "Edit Role Panel",
+            "Rol Panelini Düzenle",
+            "Rollen-Panel bearbeiten",
+        )
     } else {
-        pick(locale, "New Role Panel", "Yeni Rol Paneli", "Neues Rollen-Panel")
+        pick(
+            locale,
+            "New Role Panel",
+            "Yeni Rol Paneli",
+            "Neues Rollen-Panel",
+        )
     };
 
     let _ = client
