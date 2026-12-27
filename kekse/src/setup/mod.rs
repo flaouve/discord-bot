@@ -158,6 +158,11 @@ pub fn register_with_config(
                             ..Default::default()
                         },
                         CommandChoice {
+                            name: "Button Roles".to_string(),
+                            value: "roles".to_string(),
+                            ..Default::default()
+                        },
+                        CommandChoice {
                             name: "Feedback".to_string(),
                             value: "feedback".to_string(),
                             ..Default::default()

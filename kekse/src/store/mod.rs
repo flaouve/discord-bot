@@ -1,3 +1,4 @@
+pub mod button_role_repo;
 pub mod feedback_repo;
 pub mod fun_repo;
 pub mod guild_repo;
@@ -10,6 +11,11 @@ pub mod ticket_repo;
 pub mod timed_ban_repo;
 pub mod warning_repo;
 
+pub use button_role_repo::{
+    normalize_panel_slug, ButtonRoleItem, ButtonRolePanel, ButtonRoleRepo, ButtonRoleStyle,
+    NewButtonRoleItem, NewButtonRolePanel, RoleLink, MAX_BUTTONS_PER_PANEL, MAX_PANELS_PER_GUILD,
+    MAX_RESOLVED_LINKED_ROLES, MAX_ROLE_LINKS_PER_GUILD,
+};
 pub use feedback_repo::{FeedbackRecord, FeedbackRepo, FeedbackTarget, NewFeedback};
 pub use fun_repo::{
     ConfessionRecord, ConfessionSettings, FamilyInfo, FunRepo, GameOutcome, GameStats,
@@ -513,6 +519,45 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY (user_id, game)
     );"#,
+    r#"CREATE TABLE IF NOT EXISTS button_role_panels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        color_hex TEXT NOT NULL DEFAULT '',
+        channel_id TEXT NOT NULL DEFAULT '',
+        message_id TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_button_role_panels_slug ON button_role_panels(guild_id, slug);",
+    "CREATE INDEX IF NOT EXISTS idx_button_role_panels_guild ON button_role_panels(guild_id, id ASC);",
+    r#"CREATE TABLE IF NOT EXISTS button_role_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        panel_id INTEGER NOT NULL,
+        guild_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        style TEXT NOT NULL DEFAULT 'primary',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL,
+        FOREIGN KEY (panel_id) REFERENCES button_role_panels(id) ON DELETE CASCADE
+    );"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_button_role_items_panel_role ON button_role_items(panel_id, role_id);",
+    "CREATE INDEX IF NOT EXISTS idx_button_role_items_panel_sort ON button_role_items(panel_id, sort_order ASC, id ASC);",
+    r#"CREATE TABLE IF NOT EXISTS role_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        source_role_id TEXT NOT NULL,
+        target_role_id TEXT NOT NULL,
+        sync_remove INTEGER NOT NULL DEFAULT 1,
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_role_links_unique ON role_links(guild_id, source_role_id, target_role_id);",
+    "CREATE INDEX IF NOT EXISTS idx_role_links_source ON role_links(guild_id, source_role_id);",
+    "CREATE INDEX IF NOT EXISTS idx_role_links_target ON role_links(guild_id, target_role_id);",
 ];
 
 fn ensure_column(
