@@ -195,4 +195,63 @@ impl RuleRepo {
             })
             .await
     }
+
+    pub async fn replace_all(
+        &self,
+        guild_id: &str,
+        texts: &[String],
+    ) -> Result<Vec<Rule>, StoreError> {
+        if guild_id.is_empty() || texts.is_empty() {
+            return Err(StoreError::Validation(
+                "rule repo replace_all: guild_id and non-empty texts are required".to_string(),
+            ));
+        }
+
+        let mut trimmed = Vec::with_capacity(texts.len());
+        for text in texts {
+            let t = text.trim();
+            if t.is_empty() {
+                return Err(StoreError::Validation(
+                    "rule repo replace_all: rule text must not be empty".to_string(),
+                ));
+            }
+            trimmed.push(t.to_string());
+        }
+
+        let gid = guild_id.to_string();
+        self.db
+            .call_mut(move |conn| {
+                let tx = conn.transaction()?;
+                tx.execute("DELETE FROM rules WHERE guild_id = ?1", [&gid])?;
+
+                for (idx, text) in trimmed.iter().enumerate() {
+                    let rule_number = (idx + 1) as i64;
+                    tx.execute(
+                        "INSERT INTO rules (guild_id, rule_number, text) VALUES (?1, ?2, ?3)",
+                        rusqlite::params![&gid, rule_number, text],
+                    )?;
+                }
+
+                let mut out = Vec::with_capacity(trimmed.len());
+                {
+                    let mut stmt = tx.prepare(
+                        "SELECT guild_id, rule_number, text, created_at FROM rules WHERE guild_id = ?1 ORDER BY rule_number ASC",
+                    )?;
+                    let mut rows = stmt.query([&gid])?;
+                    while let Some(row) = rows.next()? {
+                        let raw_dt: String = row.get(3)?;
+                        let created_at = parse_sqlite_datetime(&raw_dt)?;
+                        out.push(Rule {
+                            guild_id: row.get(0)?,
+                            number: row.get(1)?,
+                            text: row.get(2)?,
+                            created_at,
+                        });
+                    }
+                }
+                tx.commit()?;
+                Ok(out)
+            })
+            .await
+    }
 }

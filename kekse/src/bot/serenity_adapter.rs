@@ -1374,6 +1374,24 @@ impl DiscordClient for SerenityAdapter {
             .map_err(|e| self.map_err(e))
     }
 
+    async fn guild_rules_channel_id(
+        &self,
+        guild_id: &str,
+    ) -> Result<Option<String>, DiscordError> {
+        if guild_id.is_empty() {
+            return Err(DiscordError::Api("guild ID is required".to_string()));
+        }
+        let gid = parse_guild_id(guild_id)?;
+        if let Some(cache) = &self.cache {
+            if let Some(guild) = cache.guild(gid) {
+                return Ok(guild.rules_channel_id.map(|c| c.get().to_string()));
+            }
+        }
+        let http = self.http()?;
+        let partial = http.get_guild(gid).await.map_err(|e| self.map_err(e))?;
+        Ok(partial.rules_channel_id.map(|c| c.get().to_string()))
+    }
+
     async fn fetch_discord_template(
         &self,
         code: &str,

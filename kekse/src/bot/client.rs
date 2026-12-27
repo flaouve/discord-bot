@@ -541,6 +541,13 @@ pub trait DiscordClient: Send + Sync {
             "set_guild_rules_channel not implemented".to_string(),
         ))
     }
+
+    async fn guild_rules_channel_id(
+        &self,
+        _guild_id: &str,
+    ) -> Result<Option<String>, DiscordError> {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
