@@ -115,9 +115,8 @@ pub fn register_with_color(
                 options: vec![CommandOptionDef {
                     kind: CommandOptionType::Channel,
                     name: "channel".to_string(),
-                    description:
-                        "Channel to sync rules from (defaults to Community rules channel)"
-                            .to_string(),
+                    description: "Channel to sync rules from (defaults to Community rules channel)"
+                        .to_string(),
                     description_localizations: tr_de_loc(
                         "Kuralların eşitleneceği kanal (varsayılan: Topluluk kurallar kanalı)",
                         "Kanal zum Synchronisieren der Regeln (Standard: Community-Regelkanal)",

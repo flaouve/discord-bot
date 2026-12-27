@@ -50,8 +50,8 @@ async fn router_dispatches_voice_state_update_to_multiple_handlers() {
 
     router.handle_voice_state_update(client, ev.clone()).await;
 
-    assert_eq!(seen_a.lock().unwrap().as_slice(), &[ev.clone()]);
-    assert_eq!(seen_b.lock().unwrap().as_slice(), &[ev]);
+    assert_eq!(seen_a.lock().unwrap().as_slice(), std::slice::from_ref(&ev));
+    assert_eq!(seen_b.lock().unwrap().as_slice(), std::slice::from_ref(&ev));
 }
 
 #[tokio::test]
@@ -108,10 +108,7 @@ async fn fake_client_tracks_voice_edits_moves_and_membership() {
 
     // Initially no members in voice
     assert_eq!(
-        client
-            .member_voice_channel_id("g-1", "u-1")
-            .await
-            .unwrap(),
+        client.member_voice_channel_id("g-1", "u-1").await.unwrap(),
         None
     );
     assert!(client
@@ -173,10 +170,7 @@ async fn fake_client_tracks_voice_edits_moves_and_membership() {
         .unwrap();
 
     assert_eq!(
-        client
-            .member_voice_channel_id("g-1", "u-1")
-            .await
-            .unwrap(),
+        client.member_voice_channel_id("g-1", "u-1").await.unwrap(),
         None
     );
     assert!(client

@@ -1007,7 +1007,12 @@ pub fn build_bypass_components_loc(
         )
     } else {
         (
-            pick(locale, "Filter Scope", "Kapsamı Filtrele", "Bereich filtern"),
+            pick(
+                locale,
+                "Filter Scope",
+                "Kapsamı Filtrele",
+                "Bereich filtern",
+            ),
             "scoped",
         )
     };
@@ -1045,7 +1050,7 @@ pub fn build_bypass_components_loc(
     vec![row1, row2, row3, row4, row5]
 }
 
-fn scope_desc_loc<'a>(scope: BypassScope, default_en: &'a str, locale: Locale) -> &'a str {
+fn scope_desc_loc(scope: BypassScope, default_en: &str, locale: Locale) -> &str {
     if locale == Locale::En {
         return default_en;
     }

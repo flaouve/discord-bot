@@ -429,7 +429,8 @@ impl QuarantineService {
             .map_err(|e| format!("Failed to inspect target member hierarchy: {e}"))?;
 
         if target_is_admin {
-            let err_en = "Target holds Administrator permission, which bypasses channel overwrites.";
+            let err_en =
+                "Target holds Administrator permission, which bypasses channel overwrites.";
             if !is_manual {
                 log_enforcement_error(
                     self.audit.as_ref(),

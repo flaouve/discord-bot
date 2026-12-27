@@ -59,10 +59,10 @@ fn finalize_rules(raw_rules: Vec<String>) -> Vec<String> {
 fn preprocess(raw: &str) -> String {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::with_capacity(normalized.len() + 32);
-    let mut chars = normalized.char_indices().peekable();
+    let chars = normalized.char_indices().peekable();
     let mut prev_char: Option<char> = None;
 
-    while let Some((idx, ch)) = chars.next() {
+    for (idx, ch) in chars {
         if ch == '>' && prev_char.is_some_and(|p| p != '\n' && p != '>') {
             let rest = &normalized[idx..];
             if starts_with_glued_blockquote(rest) {
@@ -306,7 +306,7 @@ fn extract_numbered_rules(lines: &[&str]) -> Vec<String> {
 
 fn strip_keycap_or_number_prefix(heading_text: &str) -> Option<String> {
     if let Some(rest) = strip_keycap_emoji(heading_text) {
-        let cleaned = rest.trim_start_matches(|c: char| matches!(c, '.' | ':' | '-' | '–' | '—')).trim();
+        let cleaned = rest.trim_start_matches(['.', ':', '-', '–', '—']).trim();
         if !cleaned.is_empty() {
             return Some(cleaned.to_string());
         }
@@ -368,7 +368,7 @@ fn strip_bold_number_outside(line: &str) -> Option<&str> {
     let inner = &after_open[..close_idx];
     let after_close = &after_open[close_idx + 2..];
 
-    let inner_digits = inner.trim_end_matches(|c| c == '.' || c == ')');
+    let inner_digits = inner.trim_end_matches(['.', ')']);
     if inner_digits.is_empty() || !inner_digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -376,13 +376,10 @@ fn strip_bold_number_outside(line: &str) -> Option<&str> {
     let inner_had_punct = inner_digits.len() < inner.len();
     let rest = if inner_had_punct {
         after_close
-    } else if let Some(after_punct) = after_close
-        .strip_prefix('.')
-        .or_else(|| after_close.strip_prefix(')'))
-    {
-        after_punct
     } else {
-        return None;
+        after_close
+            .strip_prefix('.')
+            .or_else(|| after_close.strip_prefix(')'))?
     };
 
     if rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t') {
@@ -394,7 +391,10 @@ fn strip_bold_number_outside(line: &str) -> Option<&str> {
 
 fn strip_bold_wrapped_number(line: &str) -> Option<String> {
     let after_open = line.strip_prefix("**")?;
-    let digit_len = after_open.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let digit_len = after_open
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     if digit_len == 0 {
         return None;
     }
@@ -425,7 +425,10 @@ fn strip_named_rule_prefix(line: &str) -> Option<&str> {
     }
     let after_hash = after_ws.strip_prefix('#').unwrap_or(after_ws).trim_start();
 
-    let digit_len = after_hash.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let digit_len = after_hash
+        .bytes()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
     if digit_len == 0 {
         return None;
     }

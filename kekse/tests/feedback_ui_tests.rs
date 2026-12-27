@@ -442,7 +442,16 @@ async fn server_feedback_modal_with_channel_persists_posts_embed_and_confirms() 
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(
         content.contains("Thank you for your feedback!"),
         "expected thank-you message, got: {content}"
@@ -488,7 +497,16 @@ async fn server_feedback_modal_without_channel_still_saves_and_notes_unconfigure
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(
         content.contains("Thank you for your feedback!"),
         "expected thank-you message, got: {content}"
@@ -533,7 +551,16 @@ async fn bot_feedback_modal_with_and_without_channel() {
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(
         content.contains("Thank you for your feedback!"),
         "expected thank-you message, got: {content}"
@@ -567,7 +594,16 @@ async fn bot_feedback_modal_with_and_without_channel() {
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp2.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content2 = h2.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content2 = h2
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(
         content2.contains("Thank you for your feedback!"),
         "expected thank-you message, got: {content2}"
@@ -637,7 +673,16 @@ async fn bot_feedback_dms_resolved_owner_with_embed() {
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(content.contains("Thank you for your feedback!"));
     assert!(content.to_lowercase().contains("kekse team"));
 }
@@ -745,7 +790,16 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
         InteractionResponseType::DeferredChannelMessageWithSource
     );
     assert_eq!(resp.data.unwrap().flags, EPHEMERAL_FLAG);
-    let content = h.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content = h
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(content.contains("Thank you for your feedback!"));
     assert!(content.to_lowercase().contains("saved"));
 
@@ -780,7 +834,16 @@ async fn bot_feedback_handles_owner_dm_failure_gracefully() {
         resp2.kind,
         InteractionResponseType::DeferredChannelMessageWithSource
     );
-    let content2 = h2.client.state.lock().unwrap().edits.last().unwrap().content.clone();
+    let content2 = h2
+        .client
+        .state
+        .lock()
+        .unwrap()
+        .edits
+        .last()
+        .unwrap()
+        .content
+        .clone();
     assert!(content2.contains("Thank you for your feedback!"));
     assert!(content2.to_lowercase().contains("kekse team"));
 }

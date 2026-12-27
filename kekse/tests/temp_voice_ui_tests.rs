@@ -4,13 +4,15 @@ use std::sync::Arc;
 
 use kekse_bot::bot::types::{
     ApplicationCommandData, CommandOption, CommandOptionValue, Component, Interaction,
-    InteractionData, InteractionResponseType, InteractionType, Member, ModalInputValue,
-    ModalSubmitData, MessageComponentData, Permissions, SelectMenuKind, User, EPHEMERAL_FLAG,
+    InteractionData, InteractionResponseType, InteractionType, Member, MessageComponentData,
+    ModalInputValue, ModalSubmitData, Permissions, SelectMenuKind, User, EPHEMERAL_FLAG,
 };
 use kekse_bot::bot::Router;
 use kekse_bot::i18n::Locale;
 use kekse_bot::store::{GuildRepo, TempVoiceChannel, TempVoiceRepo, TempVoiceSettings};
-use kekse_bot::tempvoice::{register, TempVoiceService, TEMPVOICE_MODAL_PREFIX, TEMPVOICE_UI_PREFIX};
+use kekse_bot::tempvoice::{
+    register, TempVoiceService, TEMPVOICE_MODAL_PREFIX, TEMPVOICE_UI_PREFIX,
+};
 
 use common::{open_memory_db, FakeClient};
 
@@ -64,12 +66,10 @@ async fn setup_ui() -> (
         created_at_ms: 1_700_000_000_000,
     };
     repo.create_channel(&room).await.unwrap();
-    client
-        .state
-        .lock()
-        .unwrap()
-        .voice_states
-        .insert((GUILD_ID.to_string(), OWNER_ID.to_string()), ROOM_ID.to_string());
+    client.state.lock().unwrap().voice_states.insert(
+        (GUILD_ID.to_string(), OWNER_ID.to_string()),
+        ROOM_ID.to_string(),
+    );
 
     (svc, repo, router, client)
 }
@@ -206,7 +206,12 @@ async fn control_panel_layout_and_localization() {
         .collect();
     assert_eq!(
         row2_ids,
-        vec!["tv_ui:claim", "tv_ui:kick", "tv_ui:transfer", "tv_ui:delete"]
+        vec![
+            "tv_ui:claim",
+            "tv_ui:kick",
+            "tv_ui:transfer",
+            "tv_ui:delete"
+        ]
     );
 
     match &msg_en.components[2].components[0] {
@@ -270,12 +275,10 @@ async fn modal_submits_update_room_and_block_non_owner() {
     let (_svc, repo, router, client) = setup_ui().await;
 
     // Non-owner rename is rejected without API mutation
-    client
-        .state
-        .lock()
-        .unwrap()
-        .voice_states
-        .insert((GUILD_ID.to_string(), OTHER_ID.to_string()), ROOM_ID.to_string());
+    client.state.lock().unwrap().voice_states.insert(
+        (GUILD_ID.to_string(), OTHER_ID.to_string()),
+        ROOM_ID.to_string(),
+    );
 
     let bad = make_modal_interaction(
         OTHER_ID,
@@ -310,7 +313,10 @@ async fn modal_submits_update_room_and_block_non_owner() {
     router
         .handle_interaction(Arc::clone(&client) as _, rename)
         .await;
-    assert_eq!(client.channel_edits().last().unwrap().name.as_deref(), Some("Chill Spot"));
+    assert_eq!(
+        client.channel_edits().last().unwrap().name.as_deref(),
+        Some("Chill Spot")
+    );
 
     // Owner limit succeeds
     let limit = make_modal_interaction(
@@ -322,7 +328,14 @@ async fn modal_submits_update_room_and_block_non_owner() {
     router
         .handle_interaction(Arc::clone(&client) as _, limit)
         .await;
-    assert_eq!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().user_limit, 12);
+    assert_eq!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .user_limit,
+        12
+    );
 
     // Owner bitrate succeeds
     let bitrate = make_modal_interaction(
@@ -334,7 +347,14 @@ async fn modal_submits_update_room_and_block_non_owner() {
     router
         .handle_interaction(Arc::clone(&client) as _, bitrate)
         .await;
-    assert_eq!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().bitrate_kbps, 80);
+    assert_eq!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .bitrate_kbps,
+        80
+    );
 }
 
 #[tokio::test]
@@ -348,7 +368,13 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
             make_component_interaction(OWNER_ID, 0, &format!("{TEMPVOICE_UI_PREFIX}lock"), vec![]),
         )
         .await;
-    assert!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().locked);
+    assert!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .locked
+    );
 
     // Hide toggle
     router
@@ -357,7 +383,13 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
             make_component_interaction(OWNER_ID, 0, &format!("{TEMPVOICE_UI_PREFIX}hide"), vec![]),
         )
         .await;
-    assert!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().hidden);
+    assert!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .hidden
+    );
 
     // Permit user
     router
@@ -374,15 +406,15 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
     assert!(client
         .overwrite_sets()
         .iter()
-        .any(|ow| ow.channel_id == ROOM_ID && ow.overwrite.id == OTHER_ID && ow.overwrite.allow != 0));
+        .any(|ow| ow.channel_id == ROOM_ID
+            && ow.overwrite.id == OTHER_ID
+            && ow.overwrite.allow != 0));
 
     // Reject user (also disconnects if inside)
-    client
-        .state
-        .lock()
-        .unwrap()
-        .voice_states
-        .insert((GUILD_ID.to_string(), OTHER_ID.to_string()), ROOM_ID.to_string());
+    client.state.lock().unwrap().voice_states.insert(
+        (GUILD_ID.to_string(), OTHER_ID.to_string()),
+        ROOM_ID.to_string(),
+    );
     router
         .handle_interaction(
             Arc::clone(&client) as _,
@@ -424,12 +456,10 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
     ));
 
     // Kick selected user
-    client
-        .state
-        .lock()
-        .unwrap()
-        .voice_states
-        .insert((GUILD_ID.to_string(), OTHER_ID.to_string()), ROOM_ID.to_string());
+    client.state.lock().unwrap().voice_states.insert(
+        (GUILD_ID.to_string(), OTHER_ID.to_string()),
+        ROOM_ID.to_string(),
+    );
     router
         .handle_interaction(
             Arc::clone(&client) as _,
@@ -455,7 +485,11 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
         )
         .await;
     assert_eq!(
-        repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().owner_id,
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_id,
         OTHER_ID
     );
 
@@ -473,7 +507,11 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
         )
         .await;
     assert_eq!(
-        repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().owner_id,
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_id,
         OWNER_ID
     );
 
@@ -481,7 +519,12 @@ async fn component_toggles_selects_claim_and_delete_work_end_to_end() {
     router
         .handle_interaction(
             Arc::clone(&client) as _,
-            make_component_interaction(OWNER_ID, 0, &format!("{TEMPVOICE_UI_PREFIX}delete"), vec![]),
+            make_component_interaction(
+                OWNER_ID,
+                0,
+                &format!("{TEMPVOICE_UI_PREFIX}delete"),
+                vec![],
+            ),
         )
         .await;
     assert!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().is_none());
@@ -595,7 +638,10 @@ async fn admin_subcommands_enforce_manage_guild_and_manage_panel() {
         .await;
     assert_eq!(client.state.lock().unwrap().complex_messages.len(), 1);
     assert_eq!(client.state.lock().unwrap().edited_messages.len(), 1);
-    assert_eq!(client.state.lock().unwrap().edited_messages[0].message_id, saved_msg_id);
+    assert_eq!(
+        client.state.lock().unwrap().edited_messages[0].message_id,
+        saved_msg_id
+    );
 
     // Admin status
     router
@@ -646,7 +692,10 @@ async fn slash_room_controls_work_end_to_end() {
             ),
         )
         .await;
-    assert_eq!(client.channel_edits().last().unwrap().name.as_deref(), Some("Duo Queue"));
+    assert_eq!(
+        client.channel_edits().last().unwrap().name.as_deref(),
+        Some("Duo Queue")
+    );
 
     // limit
     router
@@ -663,7 +712,14 @@ async fn slash_room_controls_work_end_to_end() {
             ),
         )
         .await;
-    assert_eq!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().user_limit, 2);
+    assert_eq!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .user_limit,
+        2
+    );
 
     // lock / unlock
     router
@@ -672,7 +728,13 @@ async fn slash_room_controls_work_end_to_end() {
             make_cmd_interaction(OWNER_ID, 0, "lock", vec![]),
         )
         .await;
-    assert!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().locked);
+    assert!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .locked
+    );
 
     router
         .handle_interaction(
@@ -680,7 +742,14 @@ async fn slash_room_controls_work_end_to_end() {
             make_cmd_interaction(OWNER_ID, 0, "unlock", vec![]),
         )
         .await;
-    assert!(!repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().locked);
+    assert!(
+        !repo
+            .get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .locked
+    );
 
     // claim after owner leaves
     client
@@ -689,12 +758,10 @@ async fn slash_room_controls_work_end_to_end() {
         .unwrap()
         .voice_states
         .remove(&(GUILD_ID.to_string(), OWNER_ID.to_string()));
-    client
-        .state
-        .lock()
-        .unwrap()
-        .voice_states
-        .insert((GUILD_ID.to_string(), OTHER_ID.to_string()), ROOM_ID.to_string());
+    client.state.lock().unwrap().voice_states.insert(
+        (GUILD_ID.to_string(), OTHER_ID.to_string()),
+        ROOM_ID.to_string(),
+    );
     router
         .handle_interaction(
             Arc::clone(&client) as _,
@@ -702,7 +769,11 @@ async fn slash_room_controls_work_end_to_end() {
         )
         .await;
     assert_eq!(
-        repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().owner_id,
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_id,
         OTHER_ID
     );
 
@@ -743,7 +814,11 @@ async fn invalid_modal_integers_return_ephemeral_error_without_mutation() {
     assert_eq!(limit_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
     assert!(limit_data.content.contains("0") && limit_data.content.contains("99"));
     assert_eq!(
-        repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().user_limit,
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .user_limit,
         6
     );
 
@@ -873,10 +948,7 @@ async fn setup_without_interface_does_not_publish_panel() {
     initial.interface_channel_id.clear();
     initial.interface_message_id.clear();
     repo.upsert_settings(&initial).await.unwrap();
-    seed_tempvoice_channels(
-        &client,
-        &[("901", kekse_bot::bot::ChannelType::GuildVoice)],
-    );
+    seed_tempvoice_channels(&client, &[("901", kekse_bot::bot::ChannelType::GuildVoice)]);
 
     router
         .handle_interaction(
@@ -997,7 +1069,11 @@ async fn setup_changing_interface_channel_clears_message_id_and_sends_new_panel(
             ),
         )
         .await;
-    let first_msg_id = repo.get_settings(GUILD_ID).await.unwrap().interface_message_id;
+    let first_msg_id = repo
+        .get_settings(GUILD_ID)
+        .await
+        .unwrap()
+        .interface_message_id;
     assert!(!first_msg_id.is_empty());
 
     router

@@ -76,7 +76,9 @@ pub fn tempvoice_command_def() -> CommandDef {
                     CommandOptionDef {
                         kind: CommandOptionType::String,
                         name: "template".to_string(),
-                        description: "Room name template (supports {user}, {username}, {display_name})".to_string(),
+                        description:
+                            "Room name template (supports {user}, {username}, {display_name})"
+                                .to_string(),
                         description_localizations: tr_de_loc(
                             "Oda adi sablonu ({user}, {username}, {display_name})",
                             "Raumnamen-Vorlage ({user}, {username}, {display_name})",
@@ -113,7 +115,8 @@ pub fn tempvoice_command_def() -> CommandDef {
             CommandOptionDef {
                 kind: CommandOptionType::SubCommand,
                 name: "panel".to_string(),
-                description: "Post or refresh the TempVoice control panel (Manage Server)".to_string(),
+                description: "Post or refresh the TempVoice control panel (Manage Server)"
+                    .to_string(),
                 description_localizations: tr_de_loc(
                     "TempVoice kontrol panelini gonder veya yenile (Sunucuyu Yonet)",
                     "TempVoice-Bedienfeld posten oder aktualisieren (Server verwalten)",
@@ -123,7 +126,8 @@ pub fn tempvoice_command_def() -> CommandDef {
             CommandOptionDef {
                 kind: CommandOptionType::SubCommand,
                 name: "status".to_string(),
-                description: "Show TempVoice settings and active room count (Manage Server)".to_string(),
+                description: "Show TempVoice settings and active room count (Manage Server)"
+                    .to_string(),
                 description_localizations: tr_de_loc(
                     "TempVoice ayarlarini ve aktif oda sayisini goster (Sunucuyu Yonet)",
                     "TempVoice-Einstellungen und aktive Raumzahl anzeigen (Server verwalten)",
@@ -221,10 +225,7 @@ pub fn tempvoice_command_def() -> CommandDef {
                 kind: CommandOptionType::SubCommand,
                 name: "unlock".to_string(),
                 description: "Unlock your room".to_string(),
-                description_localizations: tr_de_loc(
-                    "Odanin kilidini ac",
-                    "Entsperre deinen Raum",
-                ),
+                description_localizations: tr_de_loc("Odanin kilidini ac", "Entsperre deinen Raum"),
                 ..Default::default()
             },
             CommandOptionDef {
@@ -322,10 +323,7 @@ pub fn tempvoice_command_def() -> CommandDef {
                     kind: CommandOptionType::User,
                     name: "user".to_string(),
                     description: "New room owner".to_string(),
-                    description_localizations: tr_de_loc(
-                        "Yeni oda sahibi",
-                        "Neuer Raumbesitzer",
-                    ),
+                    description_localizations: tr_de_loc("Yeni oda sahibi", "Neuer Raumbesitzer"),
                     required: true,
                     ..Default::default()
                 }],
@@ -437,11 +435,7 @@ fn build_user_picker_response(
 }
 
 impl TempVoiceService {
-    pub async fn build_control_panel_message(
-        &self,
-        guild_id: &str,
-        locale: Locale,
-    ) -> MessageSend {
+    pub async fn build_control_panel_message(&self, guild_id: &str, locale: Locale) -> MessageSend {
         let settings = match self.repo.get_settings(guild_id).await {
             Ok(s) => s,
             Err(err) => {
@@ -458,7 +452,13 @@ impl TempVoiceService {
         };
 
         let creator_value = if settings.creator_channel_id.is_empty() {
-            pick(locale, "⚪ Not configured", "⚪ Ayarlanmadı", "⚪ Nicht eingerichtet").to_string()
+            pick(
+                locale,
+                "⚪ Not configured",
+                "⚪ Ayarlanmadı",
+                "⚪ Nicht eingerichtet",
+            )
+            .to_string()
         } else {
             format!("🟢 <#{}>", settings.creator_channel_id)
         };
@@ -468,9 +468,18 @@ impl TempVoiceService {
             settings.default_user_limit.to_string()
         };
         let defaults_value = match locale {
-            Locale::En => format!("Limit: {limit_value} • {} kbps", settings.default_bitrate_kbps),
-            Locale::Tr => format!("Sınır: {limit_value} • {} kbps", settings.default_bitrate_kbps),
-            Locale::De => format!("Limit: {limit_value} • {} kbps", settings.default_bitrate_kbps),
+            Locale::En => format!(
+                "Limit: {limit_value} • {} kbps",
+                settings.default_bitrate_kbps
+            ),
+            Locale::Tr => format!(
+                "Sınır: {limit_value} • {} kbps",
+                settings.default_bitrate_kbps
+            ),
+            Locale::De => format!(
+                "Limit: {limit_value} • {} kbps",
+                settings.default_bitrate_kbps
+            ),
         };
 
         let mut embed = Embed {
@@ -717,7 +726,10 @@ impl TempVoiceService {
 
     pub async fn handle_command(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
-        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+        if !self
+            .require_guild(client.as_ref(), &interaction, locale)
+            .await
+        {
             return;
         }
         let Some(data) = interaction.application_command_data() else {
@@ -743,7 +755,10 @@ impl TempVoiceService {
 
         match sub {
             "setup" => {
-                if !self.require_manage_guild(client.as_ref(), &interaction, locale).await {
+                if !self
+                    .require_manage_guild(client.as_ref(), &interaction, locale)
+                    .await
+                {
                     return;
                 }
                 let Some(creator_id) = get_sub_channel_id(sub_opts, "creator") else {
@@ -765,7 +780,12 @@ impl TempVoiceService {
                     Ok(s) => s,
                     Err(err) => {
                         warn!(guild_id, error = %err, "tempvoice: setup load failed");
-                        reply_ephemeral(client.as_ref(), &interaction, &RoomError::DbError.user_message(locale)).await;
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            &RoomError::DbError.user_message(locale),
+                        )
+                        .await;
                         return;
                     }
                 };
@@ -788,7 +808,8 @@ impl TempVoiceService {
                         }
                     }
                 }
-                if let Some(raw_tpl) = ApplicationCommandData::get_sub_string(sub_opts, "template") {
+                if let Some(raw_tpl) = ApplicationCommandData::get_sub_string(sub_opts, "template")
+                {
                     match sanitize_channel_name(raw_tpl) {
                         Some(tpl) => settings.name_template = tpl,
                         None => {
@@ -810,7 +831,7 @@ impl TempVoiceService {
 
                 let deferred = defer_ephemeral(&client, &interaction).await;
 
-                if !verify_tempvoice_channel_guild(client.as_ref(), creator_id, &guild_id).await {
+                if !verify_tempvoice_channel_guild(client.as_ref(), creator_id, guild_id).await {
                     reply_or_edit(
                         &client,
                         &interaction,
@@ -828,7 +849,7 @@ impl TempVoiceService {
                 settings.enabled = true;
                 settings.creator_channel_id = creator_id.to_string();
                 if let Some(cat_id) = get_sub_channel_id(sub_opts, "category") {
-                    if !verify_tempvoice_channel_guild(client.as_ref(), cat_id, &guild_id).await {
+                    if !verify_tempvoice_channel_guild(client.as_ref(), cat_id, guild_id).await {
                         reply_or_edit(
                             &client,
                             &interaction,
@@ -846,7 +867,7 @@ impl TempVoiceService {
                     settings.category_id = cat_id.to_string();
                 }
                 if let Some(iface_id) = get_sub_channel_id(sub_opts, "interface") {
-                    if !verify_tempvoice_channel_guild(client.as_ref(), iface_id, &guild_id).await {
+                    if !verify_tempvoice_channel_guild(client.as_ref(), iface_id, guild_id).await {
                         reply_or_edit(
                             &client,
                             &interaction,
@@ -901,7 +922,10 @@ impl TempVoiceService {
                 };
 
                 if !settings.interface_channel_id.is_empty() {
-                    match self.publish_control_panel(client.as_ref(), guild_id, locale).await {
+                    match self
+                        .publish_control_panel(client.as_ref(), guild_id, locale)
+                        .await
+                    {
                         Ok(_) => {
                             let panel_note = match locale {
                                 Locale::En => format!(
@@ -943,10 +967,16 @@ impl TempVoiceService {
                 reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             "panel" => {
-                if !self.require_manage_guild(client.as_ref(), &interaction, locale).await {
+                if !self
+                    .require_manage_guild(client.as_ref(), &interaction, locale)
+                    .await
+                {
                     return;
                 }
-                match self.publish_control_panel(client.as_ref(), guild_id, locale).await {
+                match self
+                    .publish_control_panel(client.as_ref(), guild_id, locale)
+                    .await
+                {
                     Ok(_) => {
                         reply_ephemeral(
                             client.as_ref(),
@@ -967,7 +997,10 @@ impl TempVoiceService {
                 }
             }
             "status" => {
-                if !self.require_manage_guild(client.as_ref(), &interaction, locale).await {
+                if !self
+                    .require_manage_guild(client.as_ref(), &interaction, locale)
+                    .await
+                {
                     return;
                 }
                 let settings = match self.repo.get_settings(guild_id).await {
@@ -1031,7 +1064,10 @@ impl TempVoiceService {
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             }
             "disable" => {
-                if !self.require_manage_guild(client.as_ref(), &interaction, locale).await {
+                if !self
+                    .require_manage_guild(client.as_ref(), &interaction, locale)
+                    .await
+                {
                     return;
                 }
                 let mut settings = match self.repo.get_settings(guild_id).await {
@@ -1076,13 +1112,23 @@ impl TempVoiceService {
                     .rename_room(client.as_ref(), guild_id, actor_id, actor_perms, name)
                     .await
                 {
-                    Ok(_) => reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        pick(locale, "Room renamed.", "Oda yeniden adlandirildi.", "Raum umbenannt."),
-                    )
-                    .await,
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Ok(_) => {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Room renamed.",
+                                "Oda yeniden adlandirildi.",
+                                "Raum umbenannt.",
+                            ),
+                        )
+                        .await
+                    }
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             "limit" => {
@@ -1107,12 +1153,20 @@ impl TempVoiceService {
                     Ok(ch) => {
                         let msg = match locale {
                             Locale::En => format!("Room user limit set to **{}**.", ch.user_limit),
-                            Locale::Tr => format!("Oda kullanici siniri **{}** olarak ayarlandi.", ch.user_limit),
-                            Locale::De => format!("Benutzerlimit auf **{}** gesetzt.", ch.user_limit),
+                            Locale::Tr => format!(
+                                "Oda kullanici siniri **{}** olarak ayarlandi.",
+                                ch.user_limit
+                            ),
+                            Locale::De => {
+                                format!("Benutzerlimit auf **{}** gesetzt.", ch.user_limit)
+                            }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             "bitrate" => {
@@ -1136,13 +1190,23 @@ impl TempVoiceService {
                 {
                     Ok(ch) => {
                         let msg = match locale {
-                            Locale::En => format!("Room bitrate set to **{} kbps**.", ch.bitrate_kbps),
-                            Locale::Tr => format!("Oda bit hizi **{} kbps** olarak ayarlandi.", ch.bitrate_kbps),
-                            Locale::De => format!("Bitrate auf **{} kbps** gesetzt.", ch.bitrate_kbps),
+                            Locale::En => {
+                                format!("Room bitrate set to **{} kbps**.", ch.bitrate_kbps)
+                            }
+                            Locale::Tr => format!(
+                                "Oda bit hizi **{} kbps** olarak ayarlandi.",
+                                ch.bitrate_kbps
+                            ),
+                            Locale::De => {
+                                format!("Bitrate auf **{} kbps** gesetzt.", ch.bitrate_kbps)
+                            }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             "lock" => {
@@ -1200,8 +1264,16 @@ impl TempVoiceService {
                     .await;
                     return;
                 };
-                self.exec_permit(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_permit(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "reject" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
@@ -1218,8 +1290,16 @@ impl TempVoiceService {
                     .await;
                     return;
                 };
-                self.exec_reject(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_reject(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "kick" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
@@ -1236,8 +1316,16 @@ impl TempVoiceService {
                     .await;
                     return;
                 };
-                self.exec_kick(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_kick(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "transfer" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
@@ -1254,16 +1342,38 @@ impl TempVoiceService {
                     .await;
                     return;
                 };
-                self.exec_transfer(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_transfer(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "claim" => {
-                self.exec_claim(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms)
-                    .await;
+                self.exec_claim(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                )
+                .await;
             }
             "delete" => {
-                self.exec_delete(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms)
-                    .await;
+                self.exec_delete(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                )
+                .await;
             }
             _ => {
                 reply_ephemeral(
@@ -1283,7 +1393,10 @@ impl TempVoiceService {
 
     pub async fn handle_component(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
-        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+        if !self
+            .require_guild(client.as_ref(), &interaction, locale)
+            .await
+        {
             return;
         }
         let Some(data) = interaction.message_component_data() else {
@@ -1313,7 +1426,12 @@ impl TempVoiceService {
             "limit" => {
                 let resp = build_single_input_modal(
                     &format!("{TEMPVOICE_MODAL_PREFIX}limit"),
-                    pick(locale, "Set User Limit", "Kullanici Siniri", "Benutzerlimit"),
+                    pick(
+                        locale,
+                        "Set User Limit",
+                        "Kullanici Siniri",
+                        "Benutzerlimit",
+                    ),
                     "limit",
                     pick(
                         locale,
@@ -1333,7 +1451,12 @@ impl TempVoiceService {
                     &format!("{TEMPVOICE_MODAL_PREFIX}bitrate"),
                     pick(locale, "Set Bitrate", "Bit Hizi", "Bitrate festlegen"),
                     "bitrate",
-                    pick(locale, "Bitrate (kbps)", "Bit hizi (kbps)", "Bitrate (kbps)"),
+                    pick(
+                        locale,
+                        "Bitrate (kbps)",
+                        "Bit hizi (kbps)",
+                        "Bitrate (kbps)",
+                    ),
                     "8-96",
                     2,
                 );
@@ -1362,12 +1485,26 @@ impl TempVoiceService {
                 .await;
             }
             "claim" => {
-                self.exec_claim(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms)
-                    .await;
+                self.exec_claim(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                )
+                .await;
             }
             "delete" => {
-                self.exec_delete(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms)
-                    .await;
+                self.exec_delete(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                )
+                .await;
             }
             "kick" => {
                 let resp = build_user_picker_response(
@@ -1378,7 +1515,12 @@ impl TempVoiceService {
                         "Odandan cikarilacak uyeyi sec.",
                         "Waehle ein Mitglied zum Trennen aus deinem Raum.",
                     ),
-                    pick(locale, "Select a member to kick", "Cikarilacak uyeyi sec", "Mitglied zum Kicken waehlen"),
+                    pick(
+                        locale,
+                        "Select a member to kick",
+                        "Cikarilacak uyeyi sec",
+                        "Mitglied zum Kicken waehlen",
+                    ),
                 );
                 if let Err(err) = client.interaction_respond(&interaction, resp).await {
                     warn!(guild_id, error = %err, "tempvoice: failed to open kick picker");
@@ -1409,52 +1551,104 @@ impl TempVoiceService {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                        pick(
+                            locale,
+                            "No member selected.",
+                            "Uye secilmedi.",
+                            "Kein Mitglied ausgewaehlt.",
+                        ),
                     )
                     .await;
                     return;
                 };
-                self.exec_permit(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_permit(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "reject" => {
                 let Some(target) = data.values.first() else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                        pick(
+                            locale,
+                            "No member selected.",
+                            "Uye secilmedi.",
+                            "Kein Mitglied ausgewaehlt.",
+                        ),
                     )
                     .await;
                     return;
                 };
-                self.exec_reject(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_reject(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "kick_sel" => {
                 let Some(target) = data.values.first() else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                        pick(
+                            locale,
+                            "No member selected.",
+                            "Uye secilmedi.",
+                            "Kein Mitglied ausgewaehlt.",
+                        ),
                     )
                     .await;
                     return;
                 };
-                self.exec_kick(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_kick(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             "transfer_sel" => {
                 let Some(target) = data.values.first() else {
                     reply_ephemeral(
                         client.as_ref(),
                         &interaction,
-                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                        pick(
+                            locale,
+                            "No member selected.",
+                            "Uye secilmedi.",
+                            "Kein Mitglied ausgewaehlt.",
+                        ),
                     )
                     .await;
                     return;
                 };
-                self.exec_transfer(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
-                    .await;
+                self.exec_transfer(
+                    client.as_ref(),
+                    &interaction,
+                    locale,
+                    guild_id,
+                    actor_id,
+                    actor_perms,
+                    target,
+                )
+                .await;
             }
             _ => {
                 reply_ephemeral(
@@ -1474,7 +1668,10 @@ impl TempVoiceService {
 
     pub async fn handle_modal(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
-        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+        if !self
+            .require_guild(client.as_ref(), &interaction, locale)
+            .await
+        {
             return;
         }
         let Some(data) = interaction.modal_submit_data() else {
@@ -1494,13 +1691,23 @@ impl TempVoiceService {
                     .rename_room(client.as_ref(), guild_id, actor_id, actor_perms, raw)
                     .await
                 {
-                    Ok(_) => reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        pick(locale, "Room renamed.", "Oda yeniden adlandirildi.", "Raum umbenannt."),
-                    )
-                    .await,
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Ok(_) => {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Room renamed.",
+                                "Oda yeniden adlandirildi.",
+                                "Raum umbenannt.",
+                            ),
+                        )
+                        .await
+                    }
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             "limit" => {
@@ -1526,12 +1733,20 @@ impl TempVoiceService {
                     Ok(ch) => {
                         let msg = match locale {
                             Locale::En => format!("Room user limit set to **{}**.", ch.user_limit),
-                            Locale::Tr => format!("Oda kullanici siniri **{}** olarak ayarlandi.", ch.user_limit),
-                            Locale::De => format!("Benutzerlimit auf **{}** gesetzt.", ch.user_limit),
+                            Locale::Tr => format!(
+                                "Oda kullanici siniri **{}** olarak ayarlandi.",
+                                ch.user_limit
+                            ),
+                            Locale::De => {
+                                format!("Benutzerlimit auf **{}** gesetzt.", ch.user_limit)
+                            }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             "bitrate" => {
@@ -1556,13 +1771,23 @@ impl TempVoiceService {
                 {
                     Ok(ch) => {
                         let msg = match locale {
-                            Locale::En => format!("Room bitrate set to **{} kbps**.", ch.bitrate_kbps),
-                            Locale::Tr => format!("Oda bit hizi **{} kbps** olarak ayarlandi.", ch.bitrate_kbps),
-                            Locale::De => format!("Bitrate auf **{} kbps** gesetzt.", ch.bitrate_kbps),
+                            Locale::En => {
+                                format!("Room bitrate set to **{} kbps**.", ch.bitrate_kbps)
+                            }
+                            Locale::Tr => format!(
+                                "Oda bit hizi **{} kbps** olarak ayarlandi.",
+                                ch.bitrate_kbps
+                            ),
+                            Locale::De => {
+                                format!("Bitrate auf **{} kbps** gesetzt.", ch.bitrate_kbps)
+                            }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                     }
-                    Err(e) => reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale)).await,
+                    Err(e) => {
+                        reply_ephemeral(client.as_ref(), &interaction, &e.user_message(locale))
+                            .await
+                    }
                 }
             }
             _ => {
@@ -1639,7 +1864,12 @@ impl TempVoiceService {
                 let msg = if ch.locked {
                     pick(locale, "Room locked.", "Oda kilitlendi.", "Raum gesperrt.")
                 } else {
-                    pick(locale, "Room unlocked.", "Odanin kilidi acildi.", "Raum entsperrt.")
+                    pick(
+                        locale,
+                        "Room unlocked.",
+                        "Odanin kilidi acildi.",
+                        "Raum entsperrt.",
+                    )
                 };
                 reply_ephemeral(client, interaction, msg).await;
             }
@@ -1659,7 +1889,12 @@ impl TempVoiceService {
                 let msg = if ch.hidden {
                     pick(locale, "Room hidden.", "Oda gizlendi.", "Raum versteckt.")
                 } else {
-                    pick(locale, "Room is now visible.", "Oda tekrar gorunur.", "Raum ist wieder sichtbar.")
+                    pick(
+                        locale,
+                        "Room is now visible.",
+                        "Oda tekrar gorunur.",
+                        "Raum ist wieder sichtbar.",
+                    )
                 };
                 reply_ephemeral(client, interaction, msg).await;
             }

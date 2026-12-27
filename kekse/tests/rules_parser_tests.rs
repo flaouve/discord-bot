@@ -402,7 +402,10 @@ fn heading_with_do_not_and_info_does_not_skip_bullet_rules() {
     let info_heading = r#"## Server Info and Guidelines
 - Stay polite
 - Keep it clean"#;
-    assert_eq!(parse_rules(info_heading), vec!["Stay polite", "Keep it clean"]);
+    assert_eq!(
+        parse_rules(info_heading),
+        vec!["Stay polite", "Keep it clean"]
+    );
 
     let turkish_important = r#"## Rules
 - Be nice

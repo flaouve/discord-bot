@@ -1180,7 +1180,11 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
     for (locale, title_expected, add_btn_expected) in [
         ("", "Support Tickets — Manager", "Add Category"),
         ("tr", "Destek Biletleri — Yönetici", "Kategori Ekle"),
-        ("de-AT", "Support-Tickets — Verwaltung", "Kategorie hinzufügen"),
+        (
+            "de-AT",
+            "Support-Tickets — Verwaltung",
+            "Kategorie hinzufügen",
+        ),
     ] {
         clear_responses(&h.client);
         h.ticket_svc
@@ -1195,7 +1199,11 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
                 ),
             )
             .await;
-        assert_eq!(last_embed_title(&h.client), title_expected, "panel {locale}");
+        assert_eq!(
+            last_embed_title(&h.client),
+            title_expected,
+            "panel {locale}"
+        );
         let labels = button_labels(&h.client);
         assert!(
             labels.iter().any(|l| l == add_btn_expected),
@@ -1208,7 +1216,11 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
     h.ticket_svc
         .handle_component(
             h.client.clone(),
-            comp_ix(&format!("{TICKET_MGR_UI_PREFIX}seed_defaults"), "de-AT", vec![]),
+            comp_ix(
+                &format!("{TICKET_MGR_UI_PREFIX}seed_defaults"),
+                "de-AT",
+                vec![],
+            ),
         )
         .await;
     assert!(
@@ -1238,9 +1250,21 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
 
     // Public component empty select & unknown modal in tr and de-AT
     for (locale, expected_select, expected_modal) in [
-        ("", "Please select a ticket category.", "Unknown ticket form."),
-        ("tr", "Lütfen bir destek bileti kategorisi seçin.", "Bilinmeyen destek bileti formu."),
-        ("de-AT", "Bitte wähle eine Ticket-Kategorie aus.", "Unbekanntes Ticket-Formular."),
+        (
+            "",
+            "Please select a ticket category.",
+            "Unknown ticket form.",
+        ),
+        (
+            "tr",
+            "Lütfen bir destek bileti kategorisi seçin.",
+            "Bilinmeyen destek bileti formu.",
+        ),
+        (
+            "de-AT",
+            "Bitte wähle eine Ticket-Kategorie aus.",
+            "Unbekanntes Ticket-Formular.",
+        ),
     ] {
         clear_responses(&h.client);
         h.ticket_svc
@@ -1253,10 +1277,7 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
 
         clear_responses(&h.client);
         h.ticket_svc
-            .handle_modal(
-                h.client.clone(),
-                modal_ix("unknown_modal", locale, vec![]),
-            )
+            .handle_modal(h.client.clone(), modal_ix("unknown_modal", locale, vec![]))
             .await;
         assert_eq!(last_reply_content(&h.client), expected_modal);
     }
@@ -1264,7 +1285,10 @@ async fn ticket_panel_modals_and_components_localize_en_tr_de_at() {
     // Manager modal validation in tr and de-AT
     for (locale, expected) in [
         ("tr", "Hem kısa ad hem de görünen ad zorunludur."),
-        ("de-AT", "Sowohl Slug als auch Anzeigename sind erforderlich."),
+        (
+            "de-AT",
+            "Sowohl Slug als auch Anzeigename sind erforderlich.",
+        ),
     ] {
         clear_responses(&h.client);
         h.ticket_svc
@@ -1309,7 +1333,9 @@ async fn snapshot_commands_panel_and_modals_localize_en_tr_de_at() {
     let security = Arc::new(SecurityRepo::new(db.clone()));
     let tickets = Arc::new(TicketRepo::new(db.clone()));
     let snapshots = Arc::new(SnapshotRepo::new(db.clone()));
-    let confirmations = Arc::new(ConfirmationService::new(Arc::new(ConfirmationRepo::new(db))));
+    let confirmations = Arc::new(ConfirmationService::new(Arc::new(ConfirmationRepo::new(
+        db,
+    ))));
     let queue = Arc::new(ApiQueue::for_tests());
     let suppression = Arc::new(ActiveOperationGuard::new());
     let (snap_svc, _) = kekse_bot::snapshot::register(
@@ -1333,7 +1359,18 @@ async fn snapshot_commands_panel_and_modals_localize_en_tr_de_at() {
     ] {
         clear_responses(&h.client);
         snap_svc
-            .open_panel(h.client.as_ref(), &cmd_ix("snapshot", ADMIN_ID, Permissions::ADMINISTRATOR, locale, vec![]), false, "")
+            .open_panel(
+                h.client.as_ref(),
+                &cmd_ix(
+                    "snapshot",
+                    ADMIN_ID,
+                    Permissions::ADMINISTRATOR,
+                    locale,
+                    vec![],
+                ),
+                false,
+                "",
+            )
             .await;
         assert!(
             last_embed_title(&h.client).starts_with(title_prefix),
@@ -1394,7 +1431,12 @@ async fn snapshot_commands_panel_and_modals_localize_en_tr_de_at() {
                 modal_ix(
                     &format!("{SNAPSHOT_MODAL_PREFIX}quotas"),
                     locale,
-                    vec![("hourly", "abc"), ("daily", "0"), ("weekly", "0"), ("yearly", "0")],
+                    vec![
+                        ("hourly", "abc"),
+                        ("daily", "0"),
+                        ("weekly", "0"),
+                        ("yearly", "0"),
+                    ],
                 ),
             )
             .await;
@@ -1408,8 +1450,16 @@ async fn snapshot_commands_panel_and_modals_localize_en_tr_de_at() {
     // Via router: /snapshot unknown subcommand + /snapshot create + /snapshot restore missing
     for (locale, unknown_msg, create_sub) in [
         ("", "Unknown snapshot subcommand.", "created (`my-snap`):"),
-        ("tr", "Bilinmeyen anlık görüntü alt komutu.", "oluşturuldu (`my-snap`):"),
-        ("de-AT", "Unbekannter Snapshot-Unterbefehl.", "erstellt (`my-snap`):"),
+        (
+            "tr",
+            "Bilinmeyen anlık görüntü alt komutu.",
+            "oluşturuldu (`my-snap`):",
+        ),
+        (
+            "de-AT",
+            "Unbekannter Snapshot-Unterbefehl.",
+            "erstellt (`my-snap`):",
+        ),
     ] {
         clear_responses(&h.client);
         router
@@ -1451,14 +1501,28 @@ async fn template_commands_gallery_and_modals_localize_en_tr_de_at() {
     // Gallery panel in EN, TR, DE-AT
     for (locale, title_prefix, custom_btn) in [
         ("", "Available Server Templates (", "Custom Template (Link)"),
-        ("tr", "Kullanılabilir Sunucu Şablonları (", "Özel Şablon (Bağlantı)"),
-        ("de-AT", "Verfügbare Server-Vorlagen (", "Eigene Vorlage (Link)"),
+        (
+            "tr",
+            "Kullanılabilir Sunucu Şablonları (",
+            "Özel Şablon (Bağlantı)",
+        ),
+        (
+            "de-AT",
+            "Verfügbare Server-Vorlagen (",
+            "Eigene Vorlage (Link)",
+        ),
     ] {
         clear_responses(&h.client);
         h.tpl_svc
             .open_panel(
                 h.client.as_ref(),
-                &cmd_ix("template", ADMIN_ID, Permissions::ADMINISTRATOR, locale, vec![]),
+                &cmd_ix(
+                    "template",
+                    ADMIN_ID,
+                    Permissions::ADMINISTRATOR,
+                    locale,
+                    vec![],
+                ),
                 false,
                 "",
             )
@@ -1485,7 +1549,11 @@ async fn template_commands_gallery_and_modals_localize_en_tr_de_at() {
         h.tpl_svc
             .handle_template_component(
                 h.client.clone(),
-                comp_ix(&format!("{TEMPLATE_UI_PREFIX}select"), locale, vec!["community"]),
+                comp_ix(
+                    &format!("{TEMPLATE_UI_PREFIX}select"),
+                    locale,
+                    vec!["community"],
+                ),
             )
             .await;
         assert!(
@@ -1520,7 +1588,10 @@ async fn template_commands_gallery_and_modals_localize_en_tr_de_at() {
 
     // Unknown template apply error via apply button
     for (locale, expected) in [
-        ("", "Unknown template `nope`. Use `/template list` to view available templates."),
+        (
+            "",
+            "Unknown template `nope`. Use `/template list` to view available templates.",
+        ),
         ("tr", "Bilinmeyen şablon `nope`."),
         ("de-AT", "Unbekannte Vorlage `nope`."),
     ] {

@@ -702,7 +702,10 @@ async fn rules_manage_sync_non_community_prompts_then_select_syncs() {
 
     let responses = client.responses();
     assert_eq!(responses.len(), 2);
-    assert_eq!(responses[1].resp.kind, InteractionResponseType::UpdateMessage);
+    assert_eq!(
+        responses[1].resp.kind,
+        InteractionResponseType::UpdateMessage
+    );
     let desc = &responses[1].resp.data.as_ref().unwrap().embeds[0].description;
     assert!(desc.contains("<#chan-manual>"));
 }
@@ -796,7 +799,10 @@ async fn rules_manage_panel_sync_button_triggers_sync() {
             )
         })
     });
-    assert!(has_sync_btn, "expected rules_ui:sync button in manage panel");
+    assert!(
+        has_sync_btn,
+        "expected rules_ui:sync button in manage panel"
+    );
 
     // Click rules_ui:sync
     router
@@ -812,7 +818,10 @@ async fn rules_manage_panel_sync_button_triggers_sync() {
 
     let responses = client.responses();
     assert_eq!(responses.len(), 2);
-    assert_eq!(responses[1].resp.kind, InteractionResponseType::UpdateMessage);
+    assert_eq!(
+        responses[1].resp.kind,
+        InteractionResponseType::UpdateMessage
+    );
 }
 
 #[tokio::test]
@@ -970,7 +979,9 @@ async fn rules_manage_sync_turkish_localization() {
 #[tokio::test]
 async fn rules_manage_sync_rejects_foreign_guild_channel_and_unverified_channel() {
     let (router, repo, _, client) = setup_test_env();
-    repo.set("guild-1", 1, "Existing guild-1 rule").await.unwrap();
+    repo.set("guild-1", 1, "Existing guild-1 rule")
+        .await
+        .unwrap();
     let t1 = Utc.with_ymd_and_hms(2026, 8, 1, 10, 0, 0).unwrap();
     {
         let mut st = client.state.lock().unwrap();
@@ -1075,8 +1086,7 @@ async fn rules_manage_sync_rejects_foreign_guild_channel_and_unverified_channel(
     );
     let err_desc = &responses[2].resp.data.as_ref().unwrap().embeds[0].description;
     assert!(
-        err_desc.to_lowercase().contains("verify")
-            || err_desc.to_lowercase().contains("access"),
+        err_desc.to_lowercase().contains("verify") || err_desc.to_lowercase().contains("access"),
         "expected verification failure notice, got {err_desc:?}"
     );
 }

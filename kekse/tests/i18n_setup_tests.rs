@@ -6,9 +6,9 @@ use common::{open_memory_db, FakeClient};
 use kekse_bot::bot::router::Router;
 use kekse_bot::bot::types::{
     ActionRow, ApplicationCommandData, ButtonStyle, CommandOption, CommandOptionValue, Component,
-    Embed, Interaction, InteractionData, InteractionResponse,
-    InteractionResponseType, InteractionType, Member, Message, MessageComponentData,
-    ModalSubmitData, Permissions, RoleInfo, User,
+    Embed, Interaction, InteractionData, InteractionResponse, InteractionResponseType,
+    InteractionType, Member, Message, MessageComponentData, ModalSubmitData, Permissions, RoleInfo,
+    User,
 };
 use kekse_bot::feedback::FeedbackService;
 use kekse_bot::onboarding;
@@ -287,7 +287,13 @@ async fn i18n_rules_manage_panel_modals_and_view_refresh() {
     router
         .handle_interaction(
             client.clone(),
-            comp_interaction("de-AT", Permissions::MANAGE_GUILD, "rules_ui:view", &[], None),
+            comp_interaction(
+                "de-AT",
+                Permissions::MANAGE_GUILD,
+                "rules_ui:view",
+                &[],
+                None,
+            ),
         )
         .await;
     let de_view = last_embed(&client);
@@ -306,7 +312,13 @@ async fn i18n_rules_manage_panel_modals_and_view_refresh() {
     router
         .handle_interaction(
             client.clone(),
-            comp_interaction("tr", Permissions::MANAGE_GUILD, "rules_ui:add_modal", &[], None),
+            comp_interaction(
+                "tr",
+                Permissions::MANAGE_GUILD,
+                "rules_ui:add_modal",
+                &[],
+                None,
+            ),
         )
         .await;
     let tr_modal = last_response(&client);
@@ -651,7 +663,10 @@ async fn i18n_setup_wizard_and_settings_panels() {
                 "tr",
                 Permissions::MANAGE_GUILD,
                 "embed",
-                vec![str_opt("title", "Merhaba"), str_opt("description", "İçerik")],
+                vec![
+                    str_opt("title", "Merhaba"),
+                    str_opt("description", "İçerik"),
+                ],
             ),
         )
         .await;

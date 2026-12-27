@@ -962,7 +962,9 @@ fn build_coin_response(
             match locale {
                 Locale::En => format!("🪙 **{name}** flipped a coin and got **{label}**!"),
                 Locale::Tr => format!("🪙 **{name}** yazı tura attı ve **{label}** geldi!"),
-                Locale::De => format!("🪙 **{name}** hat eine Münze geworfen und **{label}** erhalten!"),
+                Locale::De => {
+                    format!("🪙 **{name}** hat eine Münze geworfen und **{label}** erhalten!")
+                }
             },
             COLOR_NEUTRAL,
         ),

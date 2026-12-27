@@ -8,8 +8,9 @@ use crate::bot::embed::{apply_guild_theme, truncate_runes, DEFAULT_EMBED_COLOR};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
     ActionRow, ButtonStyle, ChannelType, CommandOption, CommandOptionValue, Component, Embed,
-    EmbedFooter, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
-    Permissions, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
+    EmbedFooter, Interaction, InteractionResponse, InteractionResponseData,
+    InteractionResponseType, Permissions, SelectMenuKind, SelectOption, TextInputStyle,
+    EPHEMERAL_FLAG,
 };
 use crate::i18n::{pick, Locale};
 use crate::store::{GuildRepo, GuildSettings, Rule, RuleRepo, StoreError};
@@ -147,7 +148,11 @@ impl RulesService {
             match self.rules.get(&interaction.guild_id, num).await {
                 Ok(rule) => {
                     let mut embed = Embed {
-                        title: format!("{} #{}", pick(locale, "Rule", "Kural", "Regel"), rule.number),
+                        title: format!(
+                            "{} #{}",
+                            pick(locale, "Rule", "Kural", "Regel"),
+                            rule.number
+                        ),
                         description: rule.text,
                         ..Default::default()
                     };
@@ -294,11 +299,7 @@ impl RulesService {
                 self.handle_sync(client, interaction, &[], true).await;
             }
             "sync_channel" => {
-                let channel_id = data
-                    .values
-                    .first()
-                    .map(|s| s.trim())
-                    .unwrap_or_default();
+                let channel_id = data.values.first().map(|s| s.trim()).unwrap_or_default();
                 if channel_id.is_empty() {
                     self.prompt_sync_channel(
                         client,
@@ -521,7 +522,9 @@ impl RulesService {
                     Ok(rule) => {
                         let notice = match locale {
                             Locale::En => format!("Saved rule **#{}**.", rule.number),
-                            Locale::Tr => format!("**#{}** numaralı kural kaydedildi.", rule.number),
+                            Locale::Tr => {
+                                format!("**#{}** numaralı kural kaydedildi.", rule.number)
+                            }
                             Locale::De => format!("Regel **#{}** gespeichert.", rule.number),
                         };
                         self.open_manage_panel(client, interaction, true, &notice)
@@ -676,7 +679,12 @@ impl RulesService {
         let locale = Locale::from_interaction(interaction);
         let theme = self.load_theme(&interaction.guild_id).await;
         let title = rules_title_localized(&theme, locale);
-        let suffix = pick(locale, "Sync Rules", "Kuralları Eşitle", "Regeln synchronisieren");
+        let suffix = pick(
+            locale,
+            "Sync Rules",
+            "Kuralları Eşitle",
+            "Regeln synchronisieren",
+        );
 
         let mut body = pick(
             locale,
@@ -1017,7 +1025,13 @@ fn manage_shortcut_row(locale: Locale) -> Vec<ActionRow> {
     vec![ActionRow {
         components: vec![Component::Button {
             custom_id: format!("{RULES_UI_PREFIX}manage"),
-            label: pick(locale, "Manage Rules", "Kuralları Yönet", "Regeln verwalten").to_string(),
+            label: pick(
+                locale,
+                "Manage Rules",
+                "Kuralları Yönet",
+                "Regeln verwalten",
+            )
+            .to_string(),
             style: ButtonStyle::Secondary,
             disabled: false,
             url: None,

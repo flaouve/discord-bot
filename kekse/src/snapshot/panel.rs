@@ -283,7 +283,9 @@ impl SnapshotService {
             Err(err) => {
                 let msg = match locale {
                     Locale::En => format!("Failed to load snapshot #{snapshot_id}: {err}"),
-                    Locale::Tr => format!("#{snapshot_id} numaralı anlık görüntü yüklenemedi: {err}"),
+                    Locale::Tr => {
+                        format!("#{snapshot_id} numaralı anlık görüntü yüklenemedi: {err}")
+                    }
                     Locale::De => {
                         format!("Snapshot #{snapshot_id} konnte nicht geladen werden: {err}")
                     }
@@ -618,10 +620,14 @@ impl SnapshotService {
                             format!("Invalid `{key}` quota: must be a non-negative integer.")
                         }
                         Locale::Tr => {
-                            format!("Geçersiz `{key}` kotası: negatif olmayan bir tam sayı olmalıdır.")
+                            format!(
+                                "Geçersiz `{key}` kotası: negatif olmayan bir tam sayı olmalıdır."
+                            )
                         }
                         Locale::De => {
-                            format!("Ungültiges `{key}`-Limit: muss eine nicht-negative Ganzzahl sein.")
+                            format!(
+                                "Ungültiges `{key}`-Limit: muss eine nicht-negative Ganzzahl sein."
+                            )
                         }
                     })?;
                     if v < 0 {
@@ -920,16 +926,8 @@ impl TemplateService {
                     tpl.roles.len(),
                     tpl.channels.len()
                 ),
-                Locale::Tr => format!(
-                    "{} rol • {} kanal",
-                    tpl.roles.len(),
-                    tpl.channels.len()
-                ),
-                Locale::De => format!(
-                    "{} Rollen • {} Kanäle",
-                    tpl.roles.len(),
-                    tpl.channels.len()
-                ),
+                Locale::Tr => format!("{} rol • {} kanal", tpl.roles.len(), tpl.channels.len()),
+                Locale::De => format!("{} Rollen • {} Kanäle", tpl.roles.len(), tpl.channels.len()),
             };
             options.push(SelectOption {
                 label: truncate_runes(tpl.name, 100),
@@ -1142,13 +1140,8 @@ impl TemplateService {
                 },
                 Component::Button {
                     custom_id: format!("{TEMPLATE_UI_PREFIX}list"),
-                    label: pick(
-                        locale,
-                        "All Templates",
-                        "Tüm Şablonlar",
-                        "Alle Vorlagen",
-                    )
-                    .to_string(),
+                    label: pick(locale, "All Templates", "Tüm Şablonlar", "Alle Vorlagen")
+                        .to_string(),
                     style: ButtonStyle::Secondary,
                     url: None,
                     disabled: false,
@@ -1551,13 +1544,8 @@ impl TemplateService {
                 },
                 Component::Button {
                     custom_id: format!("{TEMPLATE_UI_PREFIX}list"),
-                    label: pick(
-                        locale,
-                        "All Templates",
-                        "Tüm Şablonlar",
-                        "Alle Vorlagen",
-                    )
-                    .to_string(),
+                    label: pick(locale, "All Templates", "Tüm Şablonlar", "Alle Vorlagen")
+                        .to_string(),
                     style: ButtonStyle::Secondary,
                     url: None,
                     disabled: false,
@@ -1642,10 +1630,14 @@ impl TemplateService {
                     }
                     Err(err) => {
                         let msg = match locale {
-                            Locale::En => format!("Failed to load Discord template `{code}`: {err}"),
+                            Locale::En => {
+                                format!("Failed to load Discord template `{code}`: {err}")
+                            }
                             Locale::Tr => format!("Discord şablonu `{code}` yüklenemedi: {err}"),
                             Locale::De => {
-                                format!("Discord-Vorlage `{code}` konnte nicht geladen werden: {err}")
+                                format!(
+                                    "Discord-Vorlage `{code}` konnte nicht geladen werden: {err}"
+                                )
                             }
                         };
                         reply_ephemeral(client.as_ref(), &interaction, &msg).await;

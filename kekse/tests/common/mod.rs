@@ -1365,10 +1365,7 @@ impl DiscordClient for FakeClient {
         Ok(())
     }
 
-    async fn guild_rules_channel_id(
-        &self,
-        guild_id: &str,
-    ) -> Result<Option<String>, DiscordError> {
+    async fn guild_rules_channel_id(&self, guild_id: &str) -> Result<Option<String>, DiscordError> {
         let st = self.state.lock().unwrap();
         if let Some(err) = &st.guild_rules_channel_error {
             return Err(err.clone());

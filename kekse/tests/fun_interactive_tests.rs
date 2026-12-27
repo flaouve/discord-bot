@@ -734,8 +734,8 @@ async fn reaction_button_authorization_and_actions() {
         kind: InteractionResponseType::ChannelMessageWithSource,
         data: Some(cry_data),
     })[0]
-    .0
-    .clone();
+        .0
+        .clone();
 
     h.router
         .handle_interaction(h.client.clone(), component_ix(ALICE_ID, "", &cry_btn_id))
@@ -785,8 +785,8 @@ async fn reaction_button_authorization_and_actions() {
         kind: InteractionResponseType::ChannelMessageWithSource,
         data: Some(dance_data),
     })[0]
-    .0
-    .clone();
+        .0
+        .clone();
 
     h.router
         .handle_interaction(h.client.clone(), component_ix(ALICE_ID, "", &dance_btn_id))
