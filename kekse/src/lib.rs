@@ -15,6 +15,7 @@ pub mod security;
 pub mod setup;
 pub mod snapshot;
 pub mod store;
+pub mod tempvoice;
 pub mod tickets;
 
 use std::path::Path;
@@ -44,8 +45,10 @@ use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
     ButtonRoleRepo, ConfirmationRepo, EscalationRepo, FeedbackRepo, FunRepo, GuildRepo, LogRepo,
-    RuleRepo, SecurityRepo, SnapshotRepo, SqliteDb, TicketRepo, TimedBanRepo, WarningRepo,
+    RuleRepo, SecurityRepo, SnapshotRepo, SqliteDb, TempVoiceRepo, TicketRepo, TimedBanRepo,
+    WarningRepo,
 };
+use crate::tempvoice::TempVoiceService;
 use crate::tickets::TicketService;
 
 pub const DEFAULT_BAN_EXPIRY_INTERVAL: Duration = Duration::from_secs(15);
@@ -84,6 +87,7 @@ pub struct WiredApp {
     pub feedback_repo: Arc<FeedbackRepo>,
     pub button_roles_repo: Arc<ButtonRoleRepo>,
     pub fun_repo: Arc<FunRepo>,
+    pub temp_voice_repo: Arc<TempVoiceRepo>,
     pub api_queue: Arc<ApiQueue>,
     pub suppression: Arc<ActiveOperationGuard>,
     pub log_svc: Arc<LoggingService>,
@@ -98,6 +102,7 @@ pub struct WiredApp {
     pub feedback_svc: Arc<FeedbackService>,
     pub button_roles_svc: Arc<ButtonRoleService>,
     pub fun_svc: Arc<FunService>,
+    pub temp_voice_svc: Arc<TempVoiceService>,
     pub session_max_messages: usize,
 }
 
@@ -178,6 +183,7 @@ pub fn build_app_with_config(
     let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
     let feedback_repo = Arc::new(FeedbackRepo::new(db.clone()));
     let button_roles_repo = Arc::new(ButtonRoleRepo::new(db.clone()));
+    let temp_voice_repo = Arc::new(TempVoiceRepo::new(db.clone()));
     let fun_repo = Arc::new(FunRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::default());
@@ -276,6 +282,13 @@ pub fn build_app_with_config(
         crate::bot::DEFAULT_EMBED_COLOR,
     );
     let fun_svc = fun::register(&router, fun_repo.clone(), crate::bot::DEFAULT_EMBED_COLOR);
+    let temp_voice_svc = tempvoice::register(
+        &router,
+        temp_voice_repo.clone(),
+        guilds.clone(),
+        Some(suppression.clone()),
+        crate::bot::DEFAULT_EMBED_COLOR,
+    );
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -288,6 +301,8 @@ pub fn build_app_with_config(
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
         feedback_svc: Some(feedback_svc.clone()),
+        temp_voice_repo: Some(temp_voice_repo.clone()),
+        temp_voice_svc: Some(temp_voice_svc.clone()),
         button_roles_repo: Some(button_roles_repo.clone()),
         button_roles_svc: Some(button_roles_svc.clone()),
     });
@@ -307,6 +322,7 @@ pub fn build_app_with_config(
         feedback_repo,
         button_roles_repo,
         fun_repo,
+        temp_voice_repo,
         api_queue,
         suppression,
         log_svc,
@@ -321,6 +337,7 @@ pub fn build_app_with_config(
         feedback_svc,
         button_roles_svc,
         fun_svc,
+        temp_voice_svc,
         session_max_messages: effective_max_messages,
     }
 }
@@ -347,6 +364,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
     let tickets_repo = Arc::new(TicketRepo::new(db.clone()));
     let feedback_repo = Arc::new(FeedbackRepo::new(db.clone()));
     let button_roles_repo = Arc::new(ButtonRoleRepo::new(db.clone()));
+    let temp_voice_repo = Arc::new(TempVoiceRepo::new(db.clone()));
     let fun_repo = Arc::new(FunRepo::new(db));
 
     let api_queue = Arc::new(ApiQueue::with_runtime_config(
@@ -493,6 +511,13 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         cfg.discord.default_embed_color,
     );
     let fun_svc = fun::register(&router, fun_repo.clone(), cfg.discord.default_embed_color);
+    let temp_voice_svc = tempvoice::register(
+        &router,
+        temp_voice_repo.clone(),
+        guilds.clone(),
+        Some(suppression.clone()),
+        cfg.discord.default_embed_color,
+    );
 
     setup_svc.attach_features(setup::SetupFeatureDeps {
         security_repo: Some(security_repo.clone()),
@@ -505,6 +530,8 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         snapshot_svc: Some(snapshot_svc.clone()),
         template_svc: Some(template_svc.clone()),
         feedback_svc: Some(feedback_svc.clone()),
+        temp_voice_repo: Some(temp_voice_repo.clone()),
+        temp_voice_svc: Some(temp_voice_svc.clone()),
         button_roles_repo: Some(button_roles_repo.clone()),
         button_roles_svc: Some(button_roles_svc.clone()),
     });
@@ -524,6 +551,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         feedback_repo,
         button_roles_repo,
         fun_repo,
+        temp_voice_repo,
         api_queue,
         suppression,
         log_svc,
@@ -538,6 +566,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         feedback_svc,
         button_roles_svc,
         fun_svc,
+        temp_voice_svc,
         session_max_messages: effective_max_messages,
     }
 }

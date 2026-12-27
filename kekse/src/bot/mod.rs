@@ -46,7 +46,7 @@ pub use types::{
     InteractionResponseType, InteractionType, Member, Message, MessageComponentData, MessageSend,
     ModalInputValue, ModalSubmitData, PermissionOverwriteData, Permissions, ResolvedUser,
     RoleDeleteEvent, RoleInfo, RolePositionUpdate, SelectMenuKind, SelectOption, TextInputStyle,
-    User, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
+    User, VoiceStateUpdateEvent, WebhookInfo, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 #[async_trait]

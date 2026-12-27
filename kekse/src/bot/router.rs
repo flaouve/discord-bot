@@ -11,7 +11,7 @@ use super::types::{
     GuildMemberAdd, GuildMemberRemoveEvent, GuildMessageEvent, GuildMessageUpdateEvent,
     Interaction, InteractionContextType, InteractionData, InteractionResponse,
     InteractionResponseData, InteractionResponseType, InteractionType, Member, Permissions,
-    RoleDeleteEvent, WebhookUpdateEvent, EPHEMERAL_FLAG,
+    RoleDeleteEvent, VoiceStateUpdateEvent, WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 use crate::i18n::{pick, Locale};
 
@@ -47,6 +47,9 @@ pub type MemberRemoveHandler = Arc<
 >;
 pub type AuditLogEntryHandler =
     Arc<dyn Fn(Arc<dyn DiscordClient>, AuditLogEntryInfo) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type VoiceStateUpdateHandler = Arc<
+    dyn Fn(Arc<dyn DiscordClient>, VoiceStateUpdateEvent) -> BoxFuture<'static, ()> + Send + Sync,
+>;
 
 #[derive(Clone)]
 struct CommandEntry {
@@ -95,6 +98,7 @@ struct RouterState {
     guild_ban_add: Vec<GuildBanAddHandler>,
     member_remove: Vec<MemberRemoveHandler>,
     audit_log_entry: Vec<AuditLogEntryHandler>,
+    voice_state_update: Vec<VoiceStateUpdateHandler>,
 }
 
 pub struct Router {
@@ -396,6 +400,17 @@ impl Router {
     {
         let mut st = self.write_state();
         st.audit_log_entry.push(Arc::new(handler));
+    }
+
+    pub fn register_voice_state_update<F>(&self, handler: F)
+    where
+        F: Fn(Arc<dyn DiscordClient>, VoiceStateUpdateEvent) -> BoxFuture<'static, ()>
+            + Send
+            + Sync
+            + 'static,
+    {
+        let mut st = self.write_state();
+        st.voice_state_update.push(Arc::new(handler));
     }
 
     pub fn commands(&self) -> Vec<CommandDef> {
@@ -714,6 +729,18 @@ impl Router {
     ) {
         let handlers = { self.read_state().audit_log_entry.clone() };
         dispatch_concurrent(handlers, client, event, "audit_log_entry", |e| &e.guild_id).await;
+    }
+
+    pub async fn handle_voice_state_update(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        event: VoiceStateUpdateEvent,
+    ) {
+        let handlers = { self.read_state().voice_state_update.clone() };
+        dispatch_concurrent(handlers, client, event, "voice_state_update", |e| {
+            &e.guild_id
+        })
+        .await;
     }
 }
 

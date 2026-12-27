@@ -167,6 +167,11 @@ pub fn register_with_config(
                             value: "feedback".to_string(),
                             ..Default::default()
                         },
+                        CommandChoice {
+                            name: "TempVoice".to_string(),
+                            value: "tempvoice".to_string(),
+                            ..Default::default()
+                        },
                     ],
                     ..Default::default()
                 }],

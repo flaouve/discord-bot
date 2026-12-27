@@ -173,6 +173,21 @@ pub struct RecordedNickname {
     pub nickname: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct RecordedChannelEdit {
+    pub channel_id: String,
+    pub name: Option<String>,
+    pub user_limit: Option<u16>,
+    pub bitrate: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecordedMemberMove {
+    pub guild_id: String,
+    pub user_id: String,
+    pub channel_id: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct FakeClientState {
     pub bot_user_id: String,
@@ -251,6 +266,9 @@ pub struct FakeClientState {
     pub role_adds: Vec<RecordedRoleChange>,
     pub role_removes: Vec<RecordedRoleChange>,
     pub nicknames: Vec<RecordedNickname>,
+    pub voice_states: HashMap<(String, String), String>,
+    pub channel_edits: Vec<RecordedChannelEdit>,
+    pub member_moves: Vec<RecordedMemberMove>,
 }
 
 impl FakeClientState {
@@ -382,6 +400,14 @@ impl FakeClient {
 
     pub fn nicknames(&self) -> Vec<RecordedNickname> {
         self.state.lock().unwrap().nicknames.clone()
+    }
+
+    pub fn channel_edits(&self) -> Vec<RecordedChannelEdit> {
+        self.state.lock().unwrap().channel_edits.clone()
+    }
+
+    pub fn member_moves(&self) -> Vec<RecordedMemberMove> {
+        self.state.lock().unwrap().member_moves.clone()
     }
 }
 
@@ -1005,7 +1031,95 @@ impl DiscordClient for FakeClient {
         for chs in st.channels.values_mut() {
             chs.retain(|c| c.id != channel_id);
         }
+        st.voice_states.retain(|_, cid| cid != channel_id);
         Ok(())
+    }
+
+    async fn guild_channel_edit_voice(
+        &self,
+        channel_id: &str,
+        name: Option<&str>,
+        user_limit: Option<u16>,
+        bitrate: Option<u32>,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.channel_edits.push(RecordedChannelEdit {
+            channel_id: channel_id.to_string(),
+            name: name.map(ToString::to_string),
+            user_limit,
+            bitrate,
+        });
+        if let Some(n) = name {
+            st.channel_names
+                .insert(channel_id.to_string(), n.to_string());
+        }
+        for chs in st.channels.values_mut() {
+            if let Some(ch) = chs.iter_mut().find(|c| c.id == channel_id) {
+                if let Some(n) = name {
+                    ch.name = n.to_string();
+                }
+                if let Some(ul) = user_limit {
+                    ch.user_limit = ul;
+                }
+                if let Some(br) = bitrate {
+                    ch.bitrate = br;
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    async fn guild_member_move_voice(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        channel_id: Option<&str>,
+    ) -> Result<(), DiscordError> {
+        let mut st = self.state.lock().unwrap();
+        st.member_moves.push(RecordedMemberMove {
+            guild_id: guild_id.to_string(),
+            user_id: user_id.to_string(),
+            channel_id: channel_id.map(ToString::to_string),
+        });
+        let key = (guild_id.to_string(), user_id.to_string());
+        match channel_id {
+            Some(cid) => {
+                st.voice_states.insert(key, cid.to_string());
+            }
+            None => {
+                st.voice_states.remove(&key);
+            }
+        }
+        Ok(())
+    }
+
+    async fn voice_channel_members(
+        &self,
+        guild_id: &str,
+        channel_id: &str,
+    ) -> Result<Vec<String>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        let mut members: Vec<String> = st
+            .voice_states
+            .iter()
+            .filter(|((gid, _), cid)| gid == guild_id && cid.as_str() == channel_id)
+            .map(|((_, uid), _)| uid.clone())
+            .collect();
+        members.sort();
+        Ok(members)
+    }
+
+    async fn member_voice_channel_id(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        Ok(st
+            .voice_states
+            .get(&(guild_id.to_string(), user_id.to_string()))
+            .cloned())
     }
 
     async fn channel_permission_overwrite_set(

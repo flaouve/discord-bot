@@ -14,8 +14,9 @@ use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
     ButtonRoleRepo, EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings,
-    SecurityRepo, SnapshotRepo, TicketRepo,
+    SecurityRepo, SnapshotRepo, TempVoiceRepo, TicketRepo,
 };
+use crate::tempvoice::TempVoiceService;
 use crate::tickets::TicketService;
 
 #[derive(Clone, Default)]
@@ -30,6 +31,8 @@ pub struct SetupFeatureDeps {
     pub snapshot_svc: Option<Arc<SnapshotService>>,
     pub template_svc: Option<Arc<TemplateService>>,
     pub feedback_svc: Option<Arc<FeedbackService>>,
+    pub temp_voice_repo: Option<Arc<TempVoiceRepo>>,
+    pub temp_voice_svc: Option<Arc<TempVoiceService>>,
     pub button_roles_repo: Option<Arc<ButtonRoleRepo>>,
     pub button_roles_svc: Option<Arc<ButtonRoleService>>,
 }

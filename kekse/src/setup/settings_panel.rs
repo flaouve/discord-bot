@@ -14,7 +14,10 @@ use crate::bot::types::{
 };
 use crate::i18n::{pick, Locale};
 use crate::snapshot::templates::all_templates;
-use crate::store::{all_categories, GuildSettings, LogSettings};
+use crate::store::{all_categories, GuildSettings, LogSettings, TempVoiceSettings};
+use crate::tempvoice::{
+    sanitize_channel_name, validate_bitrate_kbps, validate_user_limit,
+};
 
 use super::service::{
     category_effective_enabled, sanitize_embed_bounds, truncate_summary, SetupService,
@@ -364,6 +367,176 @@ impl SetupService {
                 )
                 .await;
             }
+            "tv_creator" | "tv_category" | "tv_interface" => {
+                let Some(tv_repo) = self.features().and_then(|d| d.temp_voice_repo.clone()) else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "TempVoice module is not configured.",
+                            "TempVoice modülü yapılandırılmamış.",
+                            "TempVoice-Modul ist nicht eingerichtet.",
+                        ),
+                    )
+                    .await;
+                    return;
+                };
+                if let Some(ch_id) = data
+                    .values
+                    .first()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                {
+                    let _guard = self.guild_lock(&interaction.guild_id);
+                    let _lock = _guard.lock().await;
+                    let mut tv = match tv_repo.get_settings(&interaction.guild_id).await {
+                        Ok(s) => s,
+                        Err(err) => {
+                            error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to load settings");
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Failed to update TempVoice settings.",
+                                    "TempVoice ayarları güncellenemedi.",
+                                    "TempVoice-Einstellungen konnten nicht aktualisiert werden.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                    };
+                    match action {
+                        "tv_creator" => tv.creator_channel_id = ch_id,
+                        "tv_category" => tv.category_id = ch_id,
+                        "tv_interface" => tv.interface_channel_id = ch_id,
+                        _ => {}
+                    }
+                    if let Err(err) = tv_repo.upsert_settings(&tv).await {
+                        error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to save settings");
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Failed to save TempVoice settings.",
+                                "TempVoice ayarları kaydedilemedi.",
+                                "TempVoice-Einstellungen konnten nicht gespeichert werden.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "tempvoice",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
+            "tv_toggle" => {
+                let Some(tv_repo) = self.features().and_then(|d| d.temp_voice_repo.clone()) else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "TempVoice module is not configured.",
+                            "TempVoice modülü yapılandırılmamış.",
+                            "TempVoice-Modul ist nicht eingerichtet.",
+                        ),
+                    )
+                    .await;
+                    return;
+                };
+                {
+                    let _guard = self.guild_lock(&interaction.guild_id);
+                    let _lock = _guard.lock().await;
+                    let mut tv = match tv_repo.get_settings(&interaction.guild_id).await {
+                        Ok(s) => s,
+                        Err(err) => {
+                            error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to load settings for toggle");
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Failed to update TempVoice settings.",
+                                    "TempVoice ayarları güncellenemedi.",
+                                    "TempVoice-Einstellungen konnten nicht aktualisiert werden.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                    };
+                    tv.enabled = !tv.enabled;
+                    if let Err(err) = tv_repo.upsert_settings(&tv).await {
+                        error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to save toggled settings");
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Failed to save TempVoice settings.",
+                                "TempVoice ayarları kaydedilemedi.",
+                                "TempVoice-Einstellungen konnten nicht gespeichert werden.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "tempvoice",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
+            "tv_defaults" => {
+                self.open_tempvoice_defaults_modal(
+                    client.as_ref(),
+                    &interaction,
+                    &format!("{SETTINGS_MODAL_PREFIX}tv_defaults"),
+                )
+                .await;
+            }
+            "tv_panel" => {
+                let Some(tv_svc) = self.features().and_then(|d| d.temp_voice_svc.clone()) else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "TempVoice module is not configured.",
+                            "TempVoice modülü yapılandırılmamış.",
+                            "TempVoice-Modul ist nicht eingerichtet.",
+                        ),
+                    )
+                    .await;
+                    return;
+                };
+                if let Err(err) = tv_svc
+                    .publish_control_panel(client.as_ref(), &interaction.guild_id, locale)
+                    .await
+                {
+                    reply_ephemeral(client.as_ref(), &interaction, &err.user_message(locale)).await;
+                    return;
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "tempvoice",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
             _ => {
                 reply_ephemeral(
                     client.as_ref(),
@@ -456,6 +629,21 @@ impl SetupService {
                     client,
                     &interaction,
                     "profile",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
+            "tv_defaults" => {
+                if !self
+                    .apply_tempvoice_defaults_modal(client.as_ref(), &interaction, &fields)
+                    .await
+                {
+                    return;
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "tempvoice",
                     InteractionResponseType::UpdateMessage,
                 )
                 .await;
@@ -1077,6 +1265,10 @@ impl SetupService {
             "onboarding" => self.build_settings_onboarding(&cfg, locale),
             "appearance" => self.build_settings_appearance(&cfg, locale),
             "profile" => self.build_settings_profile(&cfg, locale),
+            "tempvoice" => {
+                self.build_settings_tempvoice(&interaction.guild_id, locale)
+                    .await
+            }
             _ => {
                 self.build_settings_overview(
                     client.as_ref(),
@@ -1400,6 +1592,33 @@ impl SetupService {
                 ),
                 inline: true,
             });
+            if let Some(tv_repo) = deps.temp_voice_repo.as_ref() {
+                let tv_cfg = tv_repo
+                    .get_settings(guild_id)
+                    .await
+                    .unwrap_or_else(|_| TempVoiceSettings::default_for(guild_id));
+                let active_rooms = tv_repo
+                    .list_channels(guild_id)
+                    .await
+                    .map(|c| c.len())
+                    .unwrap_or(0);
+                let creator_str = if tv_cfg.creator_channel_id.is_empty() {
+                    not_set.to_string()
+                } else {
+                    format!("🟢 <#{}>", tv_cfg.creator_channel_id)
+                };
+                fields.push(EmbedField {
+                    name: "TempVoice".to_string(),
+                    value: format!(
+                        "{}: {} | {}: **{active_rooms}**\n{}: {creator_str}",
+                        pick(locale, "Status", "Durum", "Status"),
+                        status_badge(tv_cfg.enabled),
+                        pick(locale, "Active Rooms", "Aktif Odalar", "Aktive Räume"),
+                        pick(locale, "Creator", "Oluşturma", "Ersteller")
+                    ),
+                    inline: true,
+                });
+            }
             if let Some(br_repo) = deps.button_roles_repo.as_ref() {
                 let panel_count = br_repo
                     .list_panels(guild_id)
@@ -1616,6 +1835,18 @@ impl SetupService {
                                 "Configure feedback channel and review recent submissions",
                                 "Geri bildirim kanalını ayarla ve son gönderimleri incele",
                                 "Feedback-Kanal einrichten und Einsendungen prüfen",
+                            )
+                            .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: "TempVoice".to_string(),
+                            value: "tempvoice".to_string(),
+                            description: pick(
+                                locale,
+                                "Configure Join-to-Create voice channels and control panel",
+                                "Katıl-Oluştur ses kanallarını ve kontrol panelini ayarla",
+                                "Join-to-Create Sprachkanäle und Bedienfeld einrichten",
                             )
                             .to_string(),
                             default: false,
@@ -2138,6 +2369,480 @@ impl SetupService {
 
         (embed, components)
     }
+
+    async fn build_settings_tempvoice(
+        &self,
+        guild_id: &str,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
+        let (tv_cfg, active_rooms) = if let Some(tv_repo) =
+            self.features().and_then(|d| d.temp_voice_repo.as_ref())
+        {
+            let cfg = tv_repo
+                .get_settings(guild_id)
+                .await
+                .unwrap_or_else(|_| TempVoiceSettings::default_for(guild_id));
+            let active = tv_repo
+                .list_channels(guild_id)
+                .await
+                .map(|c| c.len())
+                .unwrap_or(0);
+            (cfg, active)
+        } else {
+            (TempVoiceSettings::default_for(guild_id), 0)
+        };
+
+        let creator_str = if tv_cfg.creator_channel_id.is_empty() {
+            not_set.to_string()
+        } else {
+            format!("🟢 <#{}>", tv_cfg.creator_channel_id)
+        };
+        let category_str = if tv_cfg.category_id.is_empty() {
+            not_set.to_string()
+        } else {
+            format!("🟢 <#{}>", tv_cfg.category_id)
+        };
+        let interface_str = if tv_cfg.interface_channel_id.is_empty() {
+            not_set.to_string()
+        } else {
+            format!("🟢 <#{}>", tv_cfg.interface_channel_id)
+        };
+        let limit_str = if tv_cfg.default_user_limit == 0 {
+            pick(locale, "Unlimited", "Sınırsız", "Unbegrenzt").to_string()
+        } else {
+            tv_cfg.default_user_limit.to_string()
+        };
+
+        let embed = Embed {
+            title: match locale {
+                Locale::En => format!("{} Settings — TempVoice", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — TempVoice", self.bot_name),
+                Locale::De => format!("{} Einstellungen — TempVoice", self.bot_name),
+            },
+            description: pick(
+                locale,
+                "Configure Join-to-Create temporary voice channels, default room settings, and the persistent control panel.",
+                "Katıl-Oluştur geçici ses kanallarını, varsayılan oda ayarlarını ve kalıcı kontrol panelini yapılandırın.",
+                "Konfiguriere temporäre Join-to-Create Sprachkanäle, Standard-Raumeinstellungen und das dauerhafte Bedienfeld.",
+            )
+            .to_string(),
+            fields: vec![
+                EmbedField {
+                    name: pick(locale, "Status", "Durum", "Status").to_string(),
+                    value: status_badge(tv_cfg.enabled).to_string(),
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(locale, "Active Rooms", "Aktif Odalar", "Aktive Räume").to_string(),
+                    value: format!("**{active_rooms}**"),
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(
+                        locale,
+                        "Creator Channel",
+                        "Oluşturma Kanalı",
+                        "Erstellungs-Kanal",
+                    )
+                    .to_string(),
+                    value: creator_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(locale, "Target Category", "Hedef Kategori", "Zielkategorie")
+                        .to_string(),
+                    value: category_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(
+                        locale,
+                        "Interface Channel",
+                        "Arayüz Kanalı",
+                        "Bedienfeld-Kanal",
+                    )
+                    .to_string(),
+                    value: interface_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(locale, "Name Template", "İsim Şablonu", "Namensvorlage")
+                        .to_string(),
+                    value: format!("`{}`", tv_cfg.name_template),
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(locale, "Default Limit", "Varsayılan Sınır", "Standard-Limit")
+                        .to_string(),
+                    value: limit_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(
+                        locale,
+                        "Default Bitrate",
+                        "Varsayılan Bit Hızı",
+                        "Standard-Bitrate",
+                    )
+                    .to_string(),
+                    value: format!("{} kbps", tv_cfg.default_bitrate_kbps),
+                    inline: true,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let toggle_label = if tv_cfg.enabled {
+            pick(locale, "Disable", "Devre Dışı Bırak", "Deaktivieren")
+        } else {
+            pick(locale, "Enable", "Etkinleştir", "Aktivieren")
+        };
+        let toggle_style = if tv_cfg.enabled {
+            ButtonStyle::Danger
+        } else {
+            ButtonStyle::Success
+        };
+
+        let components = vec![
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}tv_creator"),
+                    placeholder: pick(
+                        locale,
+                        "Select Join-to-Create voice channel",
+                        "Katıl-Oluştur ses kanalını seçin",
+                        "Join-to-Create Sprachkanal auswählen",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildVoice],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}tv_category"),
+                    placeholder: pick(
+                        locale,
+                        "Select target category for temp rooms",
+                        "Geçici odalar için hedef kategoriyi seçin",
+                        "Zielkategorie für temporäre Räume auswählen",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildCategory],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}tv_interface"),
+                    placeholder: pick(
+                        locale,
+                        "Select text channel for control panel",
+                        "Kontrol paneli için metin kanalını seçin",
+                        "Textkanal für Bedienfeld auswählen",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildText],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![
+                    Component::Button {
+                        label: toggle_label.to_string(),
+                        style: toggle_style,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}tv_toggle"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: pick(
+                            locale,
+                            "Configure Defaults",
+                            "Varsayılanları Ayarla",
+                            "Standards konfigurieren",
+                        )
+                        .to_string(),
+                        style: ButtonStyle::Primary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}tv_defaults"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: pick(locale, "Post Panel", "Paneli Gönder", "Panel posten")
+                            .to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}tv_panel"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: pick(
+                            locale,
+                            "Back to Overview",
+                            "Genel Bakışa Dön",
+                            "Zurück zur Übersicht",
+                        )
+                        .to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
+                        disabled: false,
+                        url: None,
+                    },
+                ],
+            },
+        ];
+
+        (embed, components)
+    }
+
+    async fn open_tempvoice_defaults_modal(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        custom_id: &str,
+    ) {
+        let locale = Locale::from_interaction(interaction);
+        let Some(tv_repo) = self.features().and_then(|d| d.temp_voice_repo.as_ref()) else {
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "TempVoice module is not configured.",
+                    "TempVoice modülü yapılandırılmamış.",
+                    "TempVoice-Modul ist nicht eingerichtet.",
+                ),
+            )
+            .await;
+            return;
+        };
+        let tv = match tv_repo.get_settings(&interaction.guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to load settings for modal");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load TempVoice settings.",
+                        "TempVoice ayarları yüklenemedi.",
+                        "TempVoice-Einstellungen konnten nicht geladen werden.",
+                    ),
+                )
+                .await;
+                return;
+            }
+        };
+
+        self.respond_modal(
+            client,
+            interaction,
+            custom_id,
+            pick(
+                locale,
+                "TempVoice Defaults",
+                "TempVoice Varsayılanları",
+                "TempVoice-Standards",
+            ),
+            vec![
+                ActionRow {
+                    components: vec![Component::TextInput {
+                        custom_id: "template".to_string(),
+                        label: pick(
+                            locale,
+                            "Room Name Template ({user}, {username})",
+                            "Oda Adı Şablonu ({user}, {username})",
+                            "Raumnamen-Vorlage ({user}, {username})",
+                        )
+                        .to_string(),
+                        style: TextInputStyle::Short,
+                        placeholder: "{user}'s Room".to_string(),
+                        value: tv.name_template,
+                        required: true,
+                        min_length: Some(1),
+                        max_length: Some(100),
+                    }],
+                },
+                ActionRow {
+                    components: vec![Component::TextInput {
+                        custom_id: "limit".to_string(),
+                        label: pick(
+                            locale,
+                            "Default User Limit (0-99, 0 = unlimited)",
+                            "Varsayılan Kullanıcı Sınırı (0-99)",
+                            "Standard-Benutzerlimit (0-99)",
+                        )
+                        .to_string(),
+                        style: TextInputStyle::Short,
+                        placeholder: "0".to_string(),
+                        value: tv.default_user_limit.to_string(),
+                        required: true,
+                        min_length: Some(1),
+                        max_length: Some(2),
+                    }],
+                },
+                ActionRow {
+                    components: vec![Component::TextInput {
+                        custom_id: "bitrate".to_string(),
+                        label: pick(
+                            locale,
+                            "Default Bitrate in kbps (8-96)",
+                            "Varsayılan Bit Hızı kbps (8-96)",
+                            "Standard-Bitrate in kbps (8-96)",
+                        )
+                        .to_string(),
+                        style: TextInputStyle::Short,
+                        placeholder: "64".to_string(),
+                        value: tv.default_bitrate_kbps.to_string(),
+                        required: true,
+                        min_length: Some(1),
+                        max_length: Some(3),
+                    }],
+                },
+            ],
+        )
+        .await;
+    }
+
+    async fn apply_tempvoice_defaults_modal(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        fields: &HashMap<String, String>,
+    ) -> bool {
+        let locale = Locale::from_interaction(interaction);
+        let Some(tv_repo) = self.features().and_then(|d| d.temp_voice_repo.as_ref()) else {
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "TempVoice module is not configured.",
+                    "TempVoice modülü yapılandırılmamış.",
+                    "TempVoice-Modul ist nicht eingerichtet.",
+                ),
+            )
+            .await;
+            return false;
+        };
+
+        let raw_tpl = fields.get("template").map(String::as_str).unwrap_or("");
+        let Some(tpl) = sanitize_channel_name(raw_tpl) else {
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Name template cannot be empty.",
+                    "Oda adı şablonu boş olamaz.",
+                    "Die Namensvorlage darf nicht leer sein.",
+                ),
+            )
+            .await;
+            return false;
+        };
+
+        let raw_limit = fields
+            .get("limit")
+            .map(|s| s.trim())
+            .unwrap_or("")
+            .parse::<i64>();
+        let limit = match raw_limit.ok().and_then(|v| validate_user_limit(v).ok()) {
+            Some(v) => v,
+            None => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "User limit must be a number between 0 and 99.",
+                        "Kullanıcı sınırı 0 ile 99 arasında bir sayı olmalıdır.",
+                        "Das Benutzerlimit muss eine Zahl zwischen 0 und 99 sein.",
+                    ),
+                )
+                .await;
+                return false;
+            }
+        };
+
+        let raw_bitrate = fields
+            .get("bitrate")
+            .map(|s| s.trim())
+            .unwrap_or("")
+            .parse::<i64>();
+        let bitrate = match raw_bitrate.ok().and_then(|v| validate_bitrate_kbps(v).ok()) {
+            Some(v) => v,
+            None => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Bitrate must be a number between 8 and 96 kbps.",
+                        "Bit hızı 8 ile 96 kbps arasında bir sayı olmalıdır.",
+                        "Die Bitrate muss eine Zahl zwischen 8 und 96 kbps sein.",
+                    ),
+                )
+                .await;
+                return false;
+            }
+        };
+
+        let _guard = self.guild_lock(&interaction.guild_id);
+        let _lock = _guard.lock().await;
+        let mut tv = match tv_repo.get_settings(&interaction.guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to load settings for modal submit");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to update TempVoice settings.",
+                        "TempVoice ayarları güncellenemedi.",
+                        "TempVoice-Einstellungen konnten nicht aktualisiert werden.",
+                    ),
+                )
+                .await;
+                return false;
+            }
+        };
+        tv.name_template = tpl;
+        tv.default_user_limit = limit;
+        tv.default_bitrate_kbps = bitrate;
+        if let Err(err) = tv_repo.upsert_settings(&tv).await {
+            error!(guild_id = %interaction.guild_id, error = %err, "tempvoice: failed to save defaults modal");
+            reply_ephemeral(
+                client,
+                interaction,
+                pick(
+                    locale,
+                    "Failed to save TempVoice settings.",
+                    "TempVoice ayarları kaydedilemedi.",
+                    "TempVoice-Einstellungen konnten nicht gespeichert werden.",
+                ),
+            )
+            .await;
+            return false;
+        }
+        true
+    }
 }
 
 fn is_feature_section(section: &str) -> bool {
@@ -2157,7 +2862,13 @@ fn is_feature_section(section: &str) -> bool {
 fn is_valid_settings_section(section: &str) -> bool {
     matches!(
         section,
-        "overview" | "moderation" | "onboarding" | "appearance" | "profile" | "logging"
+        "overview"
+            | "moderation"
+            | "onboarding"
+            | "appearance"
+            | "profile"
+            | "logging"
+            | "tempvoice"
     ) || is_feature_section(section)
 }
 

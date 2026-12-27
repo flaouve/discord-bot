@@ -7,6 +7,7 @@ pub mod log_types;
 pub mod rule_repo;
 pub mod security_repo;
 pub mod snapshot_repo;
+pub mod temp_voice_repo;
 pub mod ticket_repo;
 pub mod timed_ban_repo;
 pub mod warning_repo;
@@ -38,6 +39,10 @@ pub use security_repo::{
 pub use snapshot_repo::{
     NewSnapshot, SnapshotPeriod, SnapshotQuota, SnapshotRecord, SnapshotRepo, SnapshotSummary,
     GLOBAL_SNAPSHOT_LIMIT,
+};
+pub use temp_voice_repo::{
+    TempVoiceChannel, TempVoiceRepo, TempVoiceSettings, DEFAULT_BITRATE_KBPS,
+    DEFAULT_NAME_TEMPLATE, DEFAULT_USER_LIMIT,
 };
 pub use ticket_repo::{NewTicketCategory, TicketCategory, TicketRecord, TicketRepo};
 pub use timed_ban_repo::{TimedBan, TimedBanRepo};
@@ -519,6 +524,28 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         updated_at_ms INTEGER NOT NULL,
         PRIMARY KEY (user_id, game)
     );"#,
+    r#"CREATE TABLE IF NOT EXISTS temp_voice_settings (
+        guild_id TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        creator_channel_id TEXT NOT NULL DEFAULT '',
+        category_id TEXT NOT NULL DEFAULT '',
+        interface_channel_id TEXT NOT NULL DEFAULT '',
+        interface_message_id TEXT NOT NULL DEFAULT '',
+        name_template TEXT NOT NULL DEFAULT '{user}''s Room',
+        default_user_limit INTEGER NOT NULL DEFAULT 0,
+        default_bitrate_kbps INTEGER NOT NULL DEFAULT 64
+    );"#,
+    r#"CREATE TABLE IF NOT EXISTS temp_voice_channels (
+        channel_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        locked INTEGER NOT NULL DEFAULT 0,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        user_limit INTEGER NOT NULL DEFAULT 0,
+        bitrate_kbps INTEGER NOT NULL DEFAULT 64,
+        created_at_ms INTEGER NOT NULL
+    );"#,
+    "CREATE INDEX IF NOT EXISTS idx_temp_voice_channels_guild_owner ON temp_voice_channels(guild_id, owner_id);",
     r#"CREATE TABLE IF NOT EXISTS button_role_panels (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id TEXT NOT NULL,

@@ -411,6 +411,45 @@ pub trait DiscordClient: Send + Sync {
 
     async fn guild_channel_delete(&self, channel_id: &str) -> Result<(), DiscordError>;
 
+    async fn guild_channel_edit_voice(
+        &self,
+        _channel_id: &str,
+        _name: Option<&str>,
+        _user_limit: Option<u16>,
+        _bitrate: Option<u32>,
+    ) -> Result<(), DiscordError> {
+        Err(DiscordError::Api(
+            "guild_channel_edit_voice not implemented".to_string(),
+        ))
+    }
+
+    async fn guild_member_move_voice(
+        &self,
+        _guild_id: &str,
+        _user_id: &str,
+        _channel_id: Option<&str>,
+    ) -> Result<(), DiscordError> {
+        Err(DiscordError::Api(
+            "guild_member_move_voice not implemented".to_string(),
+        ))
+    }
+
+    async fn voice_channel_members(
+        &self,
+        _guild_id: &str,
+        _channel_id: &str,
+    ) -> Result<Vec<String>, DiscordError> {
+        Ok(Vec::new())
+    }
+
+    async fn member_voice_channel_id(
+        &self,
+        _guild_id: &str,
+        _user_id: &str,
+    ) -> Result<Option<String>, DiscordError> {
+        Ok(None)
+    }
+
     async fn channel_permission_overwrite_set(
         &self,
         channel_id: &str,

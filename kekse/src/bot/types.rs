@@ -21,6 +21,9 @@ impl Permissions {
     pub const ATTACH_FILES: u64 = 1 << 15;
     pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
     pub const MENTION_EVERYONE: u64 = 1 << 17;
+    pub const CONNECT: u64 = 1 << 20;
+    pub const SPEAK: u64 = 1 << 21;
+    pub const MOVE_MEMBERS: u64 = 1 << 24;
     pub const MANAGE_ROLES: u64 = 1 << 28;
     pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
     pub const MODERATE_MEMBERS: u64 = 1 << 40;
@@ -614,6 +617,17 @@ pub struct ChannelDeleteEvent {
 pub struct RoleDeleteEvent {
     pub guild_id: String,
     pub role_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VoiceStateUpdateEvent {
+    pub guild_id: String,
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub old_channel_id: Option<String>,
+    pub new_channel_id: Option<String>,
+    pub is_bot: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

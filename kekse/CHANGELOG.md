@@ -5,6 +5,19 @@ All notable changes to **Kekse** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-27
+
+### Added
+- **TempVoice (`tempvoice`)**: Join-to-Create temporary voice channels with configurable creator channel, target category, interface channel, name template (`{user}`, `{username}`, `{display_name}`), default user limit (`0..=99`), default bitrate (`8..=96` kbps), and per-user anti-spam creation cooldown.
+- **Persistent Control Panel & `/tempvoice` Command**: Interactive themed Discord embed control panel (`tv_ui:*`, `tv_modal:*`, EN/TR/DE) with Rename, Limit, Bitrate, Lock/Unlock, Hide/Unhide, Permit/Trust, Reject/Block, Kick, Transfer, Claim, and Delete controls, plus `/tempvoice` slash command subcommands (`setup`, `panel`, `status`, `disable`, and all room controls).
+- **Unified `/settings` Integration**: Added `tempvoice` section and live overview summary to `/settings` (`settings_ui:tv_*`, `settings_modal:tv_defaults`).
+- **Voice State Router Dispatch**: Added `VoiceStateUpdateEvent`, `Permissions::{CONNECT, SPEAK, MOVE_MEMBERS}`, `DiscordClient` voice helpers, and panic-isolated `Router::handle_voice_state_update` dispatch.
+
+### Security
+- Enforced strict room ownership (or `MANAGE_CHANNELS` / `ADMINISTRATOR`) on all room-mutation actions, owner-absence check on `claim`, and `MANAGE_GUILD` on all admin config actions.
+- Revoked previous owner's channel permission overwrite on `transfer_ownership` and `claim_room`.
+- Added early `guild_id.is_empty()` guards, UTF-8 safe input sanitization, bounds validation, parameterized guild-scoped SQLite queries, `ActiveOperationGuard` suppression for bot-managed deletes, and sanitized localized error messages.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added
