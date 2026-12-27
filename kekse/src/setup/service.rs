@@ -6,14 +6,15 @@ use crate::bot::embed::{apply_guild_theme, parse_hex_color, truncate_runes, DEFA
 use crate::bot::permissions::invoker_id;
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{Embed, Interaction, InteractionResponseType, MessageSend, Permissions};
+use crate::button_roles::ButtonRoleService;
 use crate::escalation::EscalationService;
 use crate::feedback::FeedbackService;
 use crate::i18n::{pick, Locale};
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings, SecurityRepo,
-    SnapshotRepo, TempVoiceRepo, TicketRepo,
+    ButtonRoleRepo, EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings,
+    SecurityRepo, SnapshotRepo, TempVoiceRepo, TicketRepo,
 };
 use crate::tempvoice::TempVoiceService;
 use crate::tickets::TicketService;
@@ -32,6 +33,8 @@ pub struct SetupFeatureDeps {
     pub feedback_svc: Option<Arc<FeedbackService>>,
     pub temp_voice_repo: Option<Arc<TempVoiceRepo>>,
     pub temp_voice_svc: Option<Arc<TempVoiceService>>,
+    pub button_roles_repo: Option<Arc<ButtonRoleRepo>>,
+    pub button_roles_svc: Option<Arc<ButtonRoleService>>,
 }
 
 #[derive(Clone)]

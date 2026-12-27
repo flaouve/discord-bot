@@ -609,8 +609,8 @@ async fn settings_overview_live_summary_counts_update_after_db_edits() {
         "expected snapshot count 1/ in {snap_val:?}"
     );
     assert!(
-        snap_val.contains("11"),
-        "expected 11 templates in {snap_val:?}"
+        snap_val.contains("13"),
+        "expected 13 templates in {snap_val:?}"
     );
 }
 

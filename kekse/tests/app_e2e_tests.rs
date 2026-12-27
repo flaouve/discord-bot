@@ -261,7 +261,7 @@ fn build_app_registers_expected_commands_and_no_mute() {
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 55);
+    assert_eq!(cmds.len(), 56);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);

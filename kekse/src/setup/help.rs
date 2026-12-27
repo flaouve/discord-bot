@@ -44,7 +44,7 @@ impl SetupService {
                 },
                 EmbedField {
                     name: pick(locale, "Onboarding & Roles", "Karşılama ve Roller", "Begrüßung & Rollen").to_string(),
-                    value: "`/rolemenu`".to_string(),
+                    value: "`/rolemenu` `/roles`".to_string(),
                     inline: false,
                 },
                 EmbedField {
