@@ -1,5 +1,6 @@
 pub mod antinuke;
 pub mod bot;
+pub mod button_roles;
 pub mod config;
 pub mod escalation;
 pub mod feedback;
