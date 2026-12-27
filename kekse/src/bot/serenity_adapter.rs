@@ -15,7 +15,8 @@ use serenity::all::{
     CreateInputText, CreateInteractionResponse, CreateInteractionResponseFollowup,
     CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateSelectMenu,
     CreateSelectMenuKind, CreateSelectMenuOption, CreateThread, CurrentUser,
-    EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji, EmojiId, EventHandler,
+    EditGuild, EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji, EmojiId,
+    EventHandler,
     GetMessages, Guild, GuildChannel, GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
     GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
     GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, InstallationContext,
@@ -1228,6 +1229,20 @@ impl DiscordClient for SerenityAdapter {
                 }
             })
             .collect())
+    }
+
+    async fn set_guild_rules_channel(
+        &self,
+        guild_id: &str,
+        channel_id: &str,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let cid = parse_channel_id(channel_id)?;
+        gid.edit(http, EditGuild::new().rules_channel_id(Some(cid)))
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
     }
 
     async fn fetch_discord_template(

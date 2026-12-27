@@ -555,7 +555,7 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     let client = setup_client();
     let c_dyn: Arc<dyn kekse_bot::bot::DiscordClient> = client.clone();
 
-    // 1. /template list preserves 11 fields and adds tpl_ui:select + Back to Settings
+    // 1. /template list preserves 13 fields and adds tpl_ui:select + Back to Settings
     app.router
         .handle_interaction(
             c_dyn.clone(),
@@ -570,7 +570,7 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     let list_data = last_data(&client);
     assert_eq!(list_data.flags, EPHEMERAL_FLAG);
     assert_discord_bounds(&list_data, false);
-    assert_eq!(list_data.embeds[0].fields.len(), 11);
+    assert_eq!(list_data.embeds[0].fields.len(), 13);
     assert_eq!(list_data.embeds[0].color, Some(0xABCDEF));
     assert_eq!(
         list_data.embeds[0].footer.as_ref().unwrap().text,
@@ -580,7 +580,7 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     let (kind, opts) =
         find_select(&list_data.components, "tpl_ui:select").expect("tpl_ui:select must be present");
     assert_eq!(kind, SelectMenuKind::String);
-    assert_eq!(opts.len(), 11);
+    assert_eq!(opts.len(), 13);
     let list_btns = collect_buttons(&list_data.components);
     assert!(list_btns
         .iter()
@@ -641,7 +641,7 @@ async fn template_gallery_list_preview_apply_and_bounds() {
         .iter()
         .any(|(id, _, _)| id.starts_with(CANCEL_PREFIX)));
 
-    // 4. All Templates button returns to 11-field list
+    // 4. All Templates button returns to 13-field list
     app.router
         .handle_interaction(
             c_dyn.clone(),
@@ -652,7 +652,7 @@ async fn template_gallery_list_preview_apply_and_bounds() {
     assert_eq!(back_list.kind, InteractionResponseType::UpdateMessage);
     let back_list_data = back_list.data.unwrap();
     assert_discord_bounds(&back_list_data, false);
-    assert_eq!(back_list_data.embeds[0].fields.len(), 11);
+    assert_eq!(back_list_data.embeds[0].fields.len(), 13);
 }
 
 #[tokio::test]

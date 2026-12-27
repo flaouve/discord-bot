@@ -1020,7 +1020,7 @@ async fn template_list_and_apply_all_11_templates_and_test_template_wiring() {
     let app: WiredApp = build_app(db.clone(), "Kekse");
     let client = setup_client();
 
-    // /template list via Router returns all 11 templates
+    // /template list via Router returns all 13 templates
     app.router
         .handle_interaction(
             client.clone(),
@@ -1033,7 +1033,7 @@ async fn template_list_and_apply_all_11_templates_and_test_template_wiring() {
         )
         .await;
     let list_resp = client.responses().pop().unwrap().resp.data.unwrap();
-    assert_eq!(list_resp.embeds[0].fields.len(), 11);
+    assert_eq!(list_resp.embeds[0].fields.len(), 13);
 
     // /template apply prompts confirmation
     app.router
@@ -1094,9 +1094,9 @@ async fn template_list_and_apply_all_11_templates_and_test_template_wiring() {
         .contains("Pre-apply safety snapshot failed"));
     assert!(client.deleted_channels().is_empty());
 
-    // Apply all 11 templates cleanly; each takes a pre-apply safety snapshot before wiping!
+    // Apply all 13 templates cleanly; each takes a pre-apply safety snapshot before wiping!
     let templates = all_templates();
-    assert_eq!(templates.len(), 11);
+    assert_eq!(templates.len(), 13);
     for tpl in &templates {
         let snaps_before = app.snapshots_repo.list(GUILD_ID).await.unwrap().len();
         let summary = fast_tpl
@@ -1132,7 +1132,9 @@ async fn template_list_and_apply_all_11_templates_and_test_template_wiring() {
     for expected in [
         "rules",
         "mod-log",
+        "security-log",
         "welcome",
+        "roles",
         "general",
         "honeypot",
         "quarantine-room",
@@ -1141,10 +1143,12 @@ async fn template_list_and_apply_all_11_templates_and_test_template_wiring() {
         "tickets-logs",
         "file-filter-test",
         "link-filter-test",
+        "feedback",
+        "confessions",
         "bot-commands",
     ] {
         assert!(
-            ch_names.contains(&expected),
+            ch_names.iter().any(|n| n.contains(expected)),
             "test_template missing channel #{expected}"
         );
     }

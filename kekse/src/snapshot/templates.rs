@@ -30,6 +30,51 @@ use super::{
 
 pub const TEMPLATE_CONFIRM_ACTION: &str = "template_apply";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateStyle {
+    #[default]
+    Emoji,
+    Plain,
+    Ascii,
+}
+
+impl TemplateStyle {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Emoji => "emoji",
+            Self::Plain => "plain",
+            Self::Ascii => "ascii",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        self.display_name_loc(Locale::En)
+    }
+
+    pub fn display_name_loc(self, locale: Locale) -> &'static str {
+        match self {
+            Self::Emoji => pick(locale, "Emoji", "Emoji (Emojili)", "Emoji"),
+            Self::Plain => pick(locale, "Plain", "Sade (Emojisiz)", "Schlicht (Ohne Emoji)"),
+            Self::Ascii => pick(
+                locale,
+                "ASCII (Tagged)",
+                "ASCII Art (Sembol)",
+                "ASCII (Mit Kürzel)",
+            ),
+        }
+    }
+
+    pub fn from_str_opt(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "emoji" | "emojili" => Some(Self::Emoji),
+            "plain" | "emojisiz" | "sade" => Some(Self::Plain),
+            "ascii" | "ascii_art" | "sembol" => Some(Self::Ascii),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TemplateId {
     GameStudio,
@@ -42,6 +87,8 @@ pub enum TemplateId {
     Education,
     SaasSupport,
     EventTournament,
+    Labs,
+    CybersecLab,
     TestTemplate,
 }
 
@@ -58,6 +105,8 @@ impl TemplateId {
             Self::Education => "education",
             Self::SaasSupport => "saas_support",
             Self::EventTournament => "event_tournament",
+            Self::Labs => "labs",
+            Self::CybersecLab => "cybersec_lab",
             Self::TestTemplate => "test_template",
         }
     }
@@ -74,6 +123,8 @@ impl TemplateId {
             Self::Education => "Eğitim / Ders & Çalışma",
             Self::SaasSupport => "Yazılım / Ürün Destek (Support & SaaS)",
             Self::EventTournament => "Etkinlik / Turnuva",
+            Self::Labs => "LABS (Google Labs — Deneysel Projeler)",
+            Self::CybersecLab => "CyberSec Lab (CTF & Bug Bounty)",
             Self::TestTemplate => "Test Şablonu (Test Template)",
         }
     }
@@ -90,6 +141,10 @@ impl TemplateId {
             "education" | "egitim" | "eğitim" => Some(Self::Education),
             "saas_support" | "saas" | "support" => Some(Self::SaasSupport),
             "event_tournament" | "event" | "tournament" | "turnuva" => Some(Self::EventTournament),
+            "labs" | "google_labs" | "google labs" | "lab" => Some(Self::Labs),
+            "cybersec_lab" | "cybersec" | "cyber" | "ctf" | "bug_bounty" | "bug bounty" => {
+                Some(Self::CybersecLab)
+            }
             "test_template" | "test template" | "test" | "test şablonu" | "test sablonu" => {
                 Some(Self::TestTemplate)
             }
@@ -122,9 +177,10 @@ pub struct TemplateRoleSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateChannelSpec {
-    pub name: &'static str,
+    pub base_name: &'static str,
+    pub name: String,
     pub kind: ChannelType,
-    pub category: Option<&'static str>,
+    pub category: Option<String>,
     pub topic: &'static str,
     pub nsfw: bool,
     pub overwrites: Vec<TemplateOverwriteSpec>,
@@ -136,15 +192,18 @@ pub struct TemplateDefinition {
     pub key: &'static str,
     pub name: &'static str,
     pub description: &'static str,
+    pub style: TemplateStyle,
     /// Ordered bottom-up (lowest role first, highest role last).
     pub roles: Vec<TemplateRoleSpec>,
-    pub categories: Vec<&'static str>,
+    pub categories: Vec<String>,
     pub channels: Vec<TemplateChannelSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateApplyPayload {
     pub template_key: String,
+    #[serde(default)]
+    pub style: TemplateStyle,
     #[serde(default)]
     pub custom_code: Option<String>,
     #[serde(default)]
@@ -376,8 +435,17 @@ impl TemplateService {
         opts: &[CommandOption],
     ) {
         let raw_name = sub_string(opts, "name").unwrap_or("");
-        self.prompt_apply_by_key(client.as_ref(), interaction, actor_id, raw_name)
-            .await;
+        let style = sub_string(opts, "style")
+            .and_then(TemplateStyle::from_str_opt)
+            .unwrap_or_default();
+        self.prompt_apply_by_key_with_style(
+            client.as_ref(),
+            interaction,
+            actor_id,
+            raw_name,
+            style,
+        )
+        .await;
     }
 
     /// Parses and fetches a custom Discord template link/code, then sends a confirmation prompt.
@@ -414,6 +482,7 @@ impl TemplateService {
 
         let payload_json = match serde_json::to_string(&TemplateApplyPayload {
             template_key: format!("custom:{code}"),
+            style: TemplateStyle::Plain,
             custom_code: Some(code.clone()),
             custom_template: Some(template.clone()),
         }) {
@@ -647,7 +716,13 @@ impl TemplateService {
             .await;
 
         match self
-            .apply_template(client.clone(), &conf.guild_id, tpl.id, &conf.user_id)
+            .apply_template_with_style(
+                client.clone(),
+                &conf.guild_id,
+                tpl.id,
+                payload.style,
+                &conf.user_id,
+            )
             .await
         {
             Ok(summary) => {
@@ -836,7 +911,25 @@ impl TemplateService {
         template_id: TemplateId,
         actor_id: &str,
     ) -> Result<TemplateApplySummary, String> {
-        let tpl = build_template(template_id);
+        self.apply_template_with_style(
+            client,
+            guild_id,
+            template_id,
+            TemplateStyle::Emoji,
+            actor_id,
+        )
+        .await
+    }
+
+    pub async fn apply_template_with_style(
+        &self,
+        client: Arc<dyn DiscordClient>,
+        guild_id: &str,
+        template_id: TemplateId,
+        style: TemplateStyle,
+        actor_id: &str,
+    ) -> Result<TemplateApplySummary, String> {
+        let tpl = build_template_with_style(template_id, style);
         let safety_label = format!("pre-template-{}", tpl.key);
         let (_guard, safety_snap) = self
             .prepare_template_apply(&client, guild_id, &safety_label, actor_id)
@@ -920,7 +1013,7 @@ impl TemplateService {
             }
 
             let spec = CreateChannelSpec {
-                name: (*cat_name).to_string(),
+                name: cat_name.clone(),
                 kind: ChannelType::GuildCategory,
                 parent_id: None,
                 position: Some(idx as i64),
@@ -935,7 +1028,7 @@ impl TemplateService {
                 .await
             {
                 Ok(ch) => {
-                    category_ids.insert((*cat_name).to_string(), ch.id.clone());
+                    category_ids.insert(cat_name.clone(), ch.id.clone());
                     created_channels.push(ch);
                 }
                 Err(err) => {
@@ -945,15 +1038,16 @@ impl TemplateService {
         }
 
         // Create channels under categories.
-        let mut channel_ids_by_name: HashMap<String, String> = HashMap::new();
+        let mut channel_ids_by_base_name: HashMap<String, String> = HashMap::new();
         for (idx, ch_spec) in tpl.channels.iter().enumerate() {
             let parent_id = ch_spec
                 .category
+                .as_ref()
                 .and_then(|cat_name| category_ids.get(cat_name).cloned());
 
             let overwrites = resolve_template_overwrites(&ch_spec.overwrites, guild_id, &role_map);
             let spec = CreateChannelSpec {
-                name: ch_spec.name.to_string(),
+                name: ch_spec.name.clone(),
                 kind: ch_spec.kind,
                 parent_id,
                 position: Some(idx as i64),
@@ -980,12 +1074,34 @@ impl TemplateService {
                 .await
             {
                 Ok(ch) => {
-                    channel_ids_by_name.insert(ch_spec.name.to_string(), ch.id.clone());
+                    channel_ids_by_base_name.insert(ch_spec.base_name.to_string(), ch.id.clone());
                     created_channels.push(ch);
                 }
                 Err(err) => {
                     warnings.push(format!("Failed to create channel #{}: {err}", ch_spec.name));
                 }
+            }
+        }
+
+        // Best-effort: configure Discord's native Community rules channel.
+        if let Some(rules_ch_id) = channel_ids_by_base_name.get("rules") {
+            if let Err(err) = self
+                .queue
+                .run(guild_id, || {
+                    client.set_guild_rules_channel(guild_id, rules_ch_id)
+                })
+                .await
+            {
+                tracing::warn!(
+                    guild_id,
+                    channel_id = %rules_ch_id,
+                    error = %err,
+                    "failed to set Discord native rules channel"
+                );
+                warnings.push(
+                    "Could not set Discord native rules channel (requires Community enabled and Manage Server permission)."
+                        .to_string(),
+                );
             }
         }
 
@@ -995,7 +1111,7 @@ impl TemplateService {
                 actor_id,
                 &role_map,
                 &category_ids,
-                &channel_ids_by_name,
+                &channel_ids_by_base_name,
                 &mut warnings,
             )
             .await;
@@ -1316,7 +1432,12 @@ impl TemplateService {
             .get_settings(guild_id)
             .await
             .unwrap_or_else(|_| SecuritySettings::default_for(guild_id));
-        sec.security_log_channel_id = modlog_id.clone();
+        let security_log_id = channel_ids
+            .get("security-log")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| modlog_id.clone());
+        sec.security_log_channel_id = security_log_id;
         sec.honeypot_channel_id = honeypot_id;
         sec.quarantine_role_id = quarantined_role_id;
         sec.quarantine_channel_ids = if quarantine_room_id.is_empty() {
@@ -1360,8 +1481,9 @@ impl TemplateService {
             .filter(|id| !id.is_empty())
             .collect();
         let parent_cat = category_ids
-            .get("🔒 Restricted & Tickets")
-            .cloned()
+            .iter()
+            .find(|(k, _)| k.contains("restricted-and-tickets"))
+            .map(|(_, v)| v.clone())
             .unwrap_or_default();
         let now_ms = Utc::now().timestamp_millis();
         let defaults = [
@@ -1535,10 +1657,9 @@ impl TemplateService {
                 return Some(settings.modlog_channel_id);
             }
         }
-        if let Some(ch) = created_channels
-            .iter()
-            .find(|c| c.kind == ChannelType::GuildText && c.name.eq_ignore_ascii_case("mod-log"))
-        {
+        if let Some(ch) = created_channels.iter().find(|c| {
+            c.kind == ChannelType::GuildText && c.name.to_ascii_lowercase().contains("mod-log")
+        }) {
             return Some(ch.id.clone());
         }
         created_channels
@@ -1609,18 +1730,24 @@ fn resolve_template_overwrites(
 }
 
 pub fn all_templates() -> Vec<TemplateDefinition> {
+    all_templates_with_style(TemplateStyle::Emoji)
+}
+
+pub fn all_templates_with_style(style: TemplateStyle) -> Vec<TemplateDefinition> {
     vec![
-        build_template(TemplateId::GameStudio),
-        build_template(TemplateId::Community),
-        build_template(TemplateId::OpenSource),
-        build_template(TemplateId::Foundation),
-        build_template(TemplateId::GamingClan),
-        build_template(TemplateId::Roleplay),
-        build_template(TemplateId::CreatorHub),
-        build_template(TemplateId::Education),
-        build_template(TemplateId::SaasSupport),
-        build_template(TemplateId::EventTournament),
-        build_template(TemplateId::TestTemplate),
+        build_template_with_style(TemplateId::GameStudio, style),
+        build_template_with_style(TemplateId::Community, style),
+        build_template_with_style(TemplateId::OpenSource, style),
+        build_template_with_style(TemplateId::Foundation, style),
+        build_template_with_style(TemplateId::GamingClan, style),
+        build_template_with_style(TemplateId::Roleplay, style),
+        build_template_with_style(TemplateId::CreatorHub, style),
+        build_template_with_style(TemplateId::Education, style),
+        build_template_with_style(TemplateId::SaasSupport, style),
+        build_template_with_style(TemplateId::EventTournament, style),
+        build_template_with_style(TemplateId::Labs, style),
+        build_template_with_style(TemplateId::CybersecLab, style),
+        build_template_with_style(TemplateId::TestTemplate, style),
     ]
 }
 
@@ -1637,6 +1764,35 @@ fn template_command_def() -> CommandDef {
             ..Default::default()
         })
         .collect();
+    let style_choices = vec![
+        CommandChoice {
+            name: TemplateStyle::Emoji.display_name().to_string(),
+            name_localizations: tr_de_loc(
+                TemplateStyle::Emoji.display_name_loc(Locale::Tr),
+                TemplateStyle::Emoji.display_name_loc(Locale::De),
+            ),
+            value: TemplateStyle::Emoji.key().to_string(),
+            ..Default::default()
+        },
+        CommandChoice {
+            name: TemplateStyle::Plain.display_name().to_string(),
+            name_localizations: tr_de_loc(
+                TemplateStyle::Plain.display_name_loc(Locale::Tr),
+                TemplateStyle::Plain.display_name_loc(Locale::De),
+            ),
+            value: TemplateStyle::Plain.key().to_string(),
+            ..Default::default()
+        },
+        CommandChoice {
+            name: TemplateStyle::Ascii.display_name().to_string(),
+            name_localizations: tr_de_loc(
+                TemplateStyle::Ascii.display_name_loc(Locale::Tr),
+                TemplateStyle::Ascii.display_name_loc(Locale::De),
+            ),
+            value: TemplateStyle::Ascii.key().to_string(),
+            ..Default::default()
+        },
+    ];
 
     CommandDef {
         name: "template".to_string(),
@@ -1651,7 +1807,11 @@ fn template_command_def() -> CommandDef {
             CommandOptionDef {
                 kind: CommandOptionType::SubCommand,
                 name: "list".to_string(),
-                description: "List all 11 built-in server templates".to_string(),
+                description: "List all 13 built-in server templates".to_string(),
+                description_localizations: tr_de_loc(
+                    "13 hazır sunucu şablonunu listele",
+                    "Alle 13 integrierten Server-Vorlagen auflisten",
+                ),
                 ..Default::default()
             },
             CommandOptionDef {
@@ -1659,14 +1819,28 @@ fn template_command_def() -> CommandDef {
                 name: "apply".to_string(),
                 description: "Apply a built-in server template (takes safety snapshot first)"
                     .to_string(),
-                options: vec![CommandOptionDef {
-                    kind: CommandOptionType::String,
-                    name: "name".to_string(),
-                    description: "Template to apply".to_string(),
-                    required: true,
-                    choices,
-                    ..Default::default()
-                }],
+                options: vec![
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "name".to_string(),
+                        description: "Template to apply".to_string(),
+                        required: true,
+                        choices,
+                        ..Default::default()
+                    },
+                    CommandOptionDef {
+                        kind: CommandOptionType::String,
+                        name: "style".to_string(),
+                        description: "Naming style: emoji, plain, or ascii".to_string(),
+                        description_localizations: tr_de_loc(
+                            "İsimlendirme stili: emoji, sade veya ascii",
+                            "Namensstil: Emoji, Schlicht oder ASCII",
+                        ),
+                        required: false,
+                        choices: style_choices,
+                        ..Default::default()
+                    },
+                ],
                 ..Default::default()
             },
             CommandOptionDef {
@@ -1737,435 +1911,846 @@ fn role_spec(name: &'static str, color: u32, hoist: bool, permissions: u64) -> T
     }
 }
 
-fn ch(
-    name: &'static str,
+pub fn find_template_with_style(
+    key_or_name: &str,
+    style: TemplateStyle,
+) -> Option<TemplateDefinition> {
+    TemplateId::from_str_opt(key_or_name).map(|id| build_template_with_style(id, style))
+}
+
+struct CategoryDraft {
+    emoji: &'static str,
+    ascii_tag: &'static str,
+    plain: &'static str,
+    channels: Vec<ChannelDraft>,
+}
+
+struct ChannelDraft {
+    emoji: &'static str,
+    ascii_tag: &'static str,
+    base_name: &'static str,
     kind: ChannelType,
-    category: &'static str,
     topic: &'static str,
     overwrites: Vec<TemplateOverwriteSpec>,
-) -> TemplateChannelSpec {
-    TemplateChannelSpec {
-        name,
-        kind,
-        category: Some(category),
-        topic,
-        nsfw: false,
-        overwrites,
+}
+
+impl CategoryDraft {
+    fn new(emoji: &'static str, ascii_tag: &'static str, plain: &'static str) -> Self {
+        Self {
+            emoji,
+            ascii_tag,
+            plain,
+            channels: Vec::new(),
+        }
+    }
+
+    fn ch(
+        mut self,
+        emoji: &'static str,
+        ascii_tag: &'static str,
+        base_name: &'static str,
+        kind: ChannelType,
+        topic: &'static str,
+        overwrites: Vec<TemplateOverwriteSpec>,
+    ) -> Self {
+        self.channels.push(ChannelDraft {
+            emoji,
+            ascii_tag,
+            base_name,
+            kind,
+            topic,
+            overwrites,
+        });
+        self
     }
 }
 
-pub fn build_template(id: TemplateId) -> TemplateDefinition {
-    match id {
-        TemplateId::GameStudio => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Game development studio with devlogs, QA feedback, internal engineering, and playtest channels.",
-            roles: vec![
-                role_spec("Community", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Playtester", 0x1ABC9C, true, BASIC_TEXT_PERMS),
-                role_spec("QA Tester", 0x3498DB, true, BASIC_TEXT_PERMS),
-                role_spec("Artist / Audio", 0x9B59B6, true, BASIC_TEXT_PERMS),
-                role_spec("Developer", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Producer / Mod", 0xE67E22, true, MOD_PERMS),
-                role_spec("Studio Lead", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📢 Studio",
-                "💬 Community",
-                "🛠️ Studio Internal",
-                "🔊 Voice",
-            ],
-            channels: vec![
-                ch("announcements", ChannelType::GuildNews, "📢 Studio", "Official studio announcements", read_only_for_everyone()),
-                ch("devlogs", ChannelType::GuildNews, "📢 Studio", "Development updates & patch notes", read_only_for_everyone()),
-                ch("rules", ChannelType::GuildText, "📢 Studio", "Studio & community rules", read_only_for_everyone()),
-                ch("roadmap", ChannelType::GuildText, "📢 Studio", "Upcoming milestones", read_only_for_everyone()),
-                ch("general", ChannelType::GuildText, "💬 Community", "General community chat", vec![]),
-                ch("feedback", ChannelType::GuildForum, "💬 Community", "Gameplay & feature feedback", vec![]),
-                ch("bug-reports", ChannelType::GuildForum, "💬 Community", "Report bugs with repro steps", vec![]),
-                ch("showcase", ChannelType::GuildText, "💬 Community", "Fan creations and screenshots", vec![]),
-                ch("team-chat", ChannelType::GuildText, "🛠️ Studio Internal", "Internal studio discussions", staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio", "QA Tester"])),
-                ch("build-updates", ChannelType::GuildText, "🛠️ Studio Internal", "CI & nightly build notifications", staff_only(&["Studio Lead", "Producer / Mod", "Developer", "QA Tester"])),
-                ch("mod-log", ChannelType::GuildText, "🛠️ Studio Internal", "Moderation & security logs", staff_only(&["Studio Lead", "Producer / Mod"])),
-                ch("Community Lounge", ChannelType::GuildVoice, "🔊 Voice", "", vec![]),
-                ch("Dev Standup", ChannelType::GuildVoice, "🔊 Voice", "", staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio"])),
-                ch("Playtest Stage", ChannelType::GuildStageVoice, "🔊 Voice", "", vec![]),
-            ],
-        },
-        TemplateId::Community => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "General community server with welcome, announcements, media, voice lounge, and moderation logs.",
-            roles: vec![
-                role_spec("Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("VIP / Supporter", 0xF1C40F, true, BASIC_TEXT_PERMS),
-                role_spec("Moderator", 0x3498DB, true, MOD_PERMS),
-                role_spec("Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec!["📌 Information", "💬 General", "🎙️ Voice", "🛡️ Moderation"],
-            channels: vec![
-                ch("rules", ChannelType::GuildText, "📌 Information", "Community rules", read_only_for_everyone()),
-                ch("announcements", ChannelType::GuildNews, "📌 Information", "Server news", read_only_for_everyone()),
-                ch("welcome", ChannelType::GuildText, "📌 Information", "Welcome new members", read_only_for_everyone()),
-                ch("roles", ChannelType::GuildText, "📌 Information", "Self-assignable role menus", read_only_for_everyone()),
-                ch("general", ChannelType::GuildText, "💬 General", "General chat", vec![]),
-                ch("media", ChannelType::GuildText, "💬 General", "Images and clips", vec![]),
-                ch("memes", ChannelType::GuildText, "💬 General", "Off-topic fun", vec![]),
-                ch("bot-commands", ChannelType::GuildText, "💬 General", "Bot usage channel", vec![]),
-                ch("Lounge", ChannelType::GuildVoice, "🎙️ Voice", "", vec![]),
-                ch("Music", ChannelType::GuildVoice, "🎙️ Voice", "", vec![]),
-                ch("Community Stage", ChannelType::GuildStageVoice, "🎙️ Voice", "", vec![]),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Moderation", "Security & moderation logs", staff_only(&["Admin", "Moderator"])),
-                ch("staff-chat", ChannelType::GuildText, "🛡️ Moderation", "Private staff room", staff_only(&["Admin", "Moderator"])),
-            ],
-        },
-        TemplateId::OpenSource => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Open-source & engineering team hub with RFC forums, PR/CI channels, triage, and security reports.",
-            roles: vec![
-                role_spec("User", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Triage", 0x1ABC9C, true, BASIC_TEXT_PERMS),
-                role_spec("Contributor", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Core Team", 0x3498DB, true, MOD_PERMS),
-                role_spec("Maintainer", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec!["📖 Project", "💻 Engineering", "🛡️ Maintainers", "🔊 Calls"],
-            channels: vec![
-                ch("announcements", ChannelType::GuildNews, "📖 Project", "Project announcements", read_only_for_everyone()),
-                ch("releases", ChannelType::GuildNews, "📖 Project", "Version releases & changelogs", read_only_for_everyone()),
-                ch("rules", ChannelType::GuildText, "📖 Project", "Code of conduct", read_only_for_everyone()),
-                ch("contributing", ChannelType::GuildText, "📖 Project", "Contribution guide", read_only_for_everyone()),
-                ch("general-dev", ChannelType::GuildText, "💻 Engineering", "Engineering discussion", vec![]),
-                ch("help-and-support", ChannelType::GuildForum, "💻 Engineering", "Community Q&A", vec![]),
-                ch("architecture-rfc", ChannelType::GuildForum, "💻 Engineering", "RFCs and design proposals", vec![]),
-                ch("ci-alerts", ChannelType::GuildText, "💻 Engineering", "Build & test status", read_only_for_everyone()),
-                ch("core-internal", ChannelType::GuildText, "🛡️ Maintainers", "Maintainer coordination", staff_only(&["Maintainer", "Core Team"])),
-                ch("security-reports", ChannelType::GuildText, "🛡️ Maintainers", "Vulnerability triage", staff_only(&["Maintainer", "Core Team"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Maintainers", "Moderation & security logs", staff_only(&["Maintainer", "Core Team"])),
-                ch("Office Hours", ChannelType::GuildVoice, "🔊 Calls", "", vec![]),
-                ch("Pairing Room", ChannelType::GuildVoice, "🔊 Calls", "", vec![]),
-            ],
-        },
-        TemplateId::Foundation => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Foundation & non-profit organization layout with board rooms, volunteer coordination, and general assembly.",
-            roles: vec![
-                role_spec("Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Donor / Destekçi", 0xF1C40F, true, BASIC_TEXT_PERMS),
-                role_spec("Volunteer / Gönüllü", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Coordinator", 0x3498DB, true, MOD_PERMS),
-                role_spec("Board / Yönetim", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "🏛️ Kurumsal (Official)",
-                "🤝 Topluluk & Gönüllüler",
-                "🗂️ Yönetim",
-                "🎙️ Toplantı",
-            ],
-            channels: vec![
-                ch("duyurular", ChannelType::GuildNews, "🏛️ Kurumsal (Official)", "Resmi vakıf duyuruları", read_only_for_everyone()),
-                ch("tüzük-ve-kurallar", ChannelType::GuildText, "🏛️ Kurumsal (Official)", "Vakıf kuralları ve tüzük", read_only_for_everyone()),
-                ch("etkinlik-takvimi", ChannelType::GuildText, "🏛️ Kurumsal (Official)", "Yaklaşan etkinlikler", read_only_for_everyone()),
-                ch("genel-sohbet", ChannelType::GuildText, "🤝 Topluluk & Gönüllüler", "Topluluk sohbeti", vec![]),
-                ch("gönüllü-koordinasyon", ChannelType::GuildText, "🤝 Topluluk & Gönüllüler", "Gönüllü görev dağılımı", vec![]),
-                ch("projeler", ChannelType::GuildForum, "🤝 Topluluk & Gönüllüler", "Aktif vakıf projeleri", vec![]),
-                ch("yönetim-kurulu", ChannelType::GuildText, "🗂️ Yönetim", "Yönetim kurulu kanalı", staff_only(&["Board / Yönetim", "Coordinator"])),
-                ch("finans-ve-sponsorluk", ChannelType::GuildText, "🗂️ Yönetim", "Bütçe ve sponsorluk", staff_only(&["Board / Yönetim"])),
-                ch("mod-log", ChannelType::GuildText, "🗂️ Yönetim", "Güvenlik ve moderasyon kayıtları", staff_only(&["Board / Yönetim", "Coordinator"])),
-                ch("Genel Kurul", ChannelType::GuildStageVoice, "🎙️ Toplantı", "", vec![]),
-                ch("Çalışma Odası", ChannelType::GuildVoice, "🎙️ Toplantı", "", vec![]),
-            ],
-        },
-        TemplateId::GamingClan => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Gaming clan & esports server with LFG, scrim planning, tactical forums, and team voice lobbies.",
-            roles: vec![
-                role_spec("Clan Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Academy", 0x1ABC9C, true, BASIC_TEXT_PERMS),
-                role_spec("Pro Roster", 0x9B59B6, true, BASIC_TEXT_PERMS),
-                role_spec("Officer / Coach", 0x3498DB, true, MOD_PERMS),
-                role_spec("Clan Leader", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "🏆 Klan & Duyurular",
-                "🎮 Oyun & LFG",
-                "🛡️ Yönetim",
-                "🔊 Ses Kanalları",
-            ],
-            channels: vec![
-                ch("duyurular", ChannelType::GuildNews, "🏆 Klan & Duyurular", "Klan ve turnuva duyuruları", read_only_for_everyone()),
-                ch("turnuva-sonuçları", ChannelType::GuildText, "🏆 Klan & Duyurular", "Maç skorları", read_only_for_everyone()),
-                ch("kurallar", ChannelType::GuildText, "🏆 Klan & Duyurular", "Klan kuralları", read_only_for_everyone()),
-                ch("genel-sohbet", ChannelType::GuildText, "🎮 Oyun & LFG", "Genel sohbet", vec![]),
-                ch("takım-arama-lfg", ChannelType::GuildText, "🎮 Oyun & LFG", "Oyuncu ve takım arama", vec![]),
-                ch("klipler-ve-highlights", ChannelType::GuildText, "🎮 Oyun & LFG", "En iyi anlar", vec![]),
-                ch("taktik-analiz", ChannelType::GuildForum, "🎮 Oyun & LFG", "Harita ve strateji tartışmaları", vec![]),
-                ch("officer-chat", ChannelType::GuildText, "🛡️ Yönetim", "Yönetici ve koç kanalı", staff_only(&["Clan Leader", "Officer / Coach"])),
-                ch("scrim-planlama", ChannelType::GuildText, "🛡️ Yönetim", "Antrenman maçı takvimi", staff_only(&["Clan Leader", "Officer / Coach", "Pro Roster"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Yönetim", "Moderasyon kayıtları", staff_only(&["Clan Leader", "Officer / Coach"])),
-                ch("Lobby 1", ChannelType::GuildVoice, "🔊 Ses Kanalları", "", vec![]),
-                ch("Scrim Room A", ChannelType::GuildVoice, "🔊 Ses Kanalları", "", vec![]),
-                ch("Scrim Room B", ChannelType::GuildVoice, "🔊 Ses Kanalları", "", vec![]),
-                ch("Watch Party", ChannelType::GuildStageVoice, "🔊 Ses Kanalları", "", vec![]),
-            ],
-        },
-        TemplateId::Roleplay => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Roleplay & world-building server with Lore, IC/OOC separation, character approval forums, and GM rooms.",
-            roles: vec![
-                role_spec("Wanderer", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Verified Character", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Storyteller", 0x9B59B6, true, BASIC_TEXT_PERMS),
-                role_spec("Lorekeeper / Mod", 0x3498DB, true, MOD_PERMS),
-                role_spec("Game Master / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📜 Evren & Kurallar",
-                "🗺️ In-Character (IC)",
-                "💭 Out-of-Character (OOC)",
-                "🛡️ GM Alanı",
-                "🎙️ Ses",
-            ],
-            channels: vec![
-                ch("lore-announcements", ChannelType::GuildNews, "📜 Evren & Kurallar", "Evren güncellemeleri", read_only_for_everyone()),
-                ch("rp-kuralları", ChannelType::GuildText, "📜 Evren & Kurallar", "Roleplay kuralları", read_only_for_everyone()),
-                ch("dünya-tarihi", ChannelType::GuildText, "📜 Evren & Kurallar", "Evren kronolojisi", read_only_for_everyone()),
-                ch("karakter-onay", ChannelType::GuildForum, "📜 Evren & Kurallar", "Karakter başvuruları", vec![]),
-                ch("başkent-meydanı", ChannelType::GuildText, "🗺️ In-Character (IC)", "IC ana meydan", vec![]),
-                ch("han-taverna", ChannelType::GuildText, "🗺️ In-Character (IC)", "IC han sohbeti", vec![]),
-                ch("orman-sınırı", ChannelType::GuildText, "🗺️ In-Character (IC)", "Keşif bölgesi", vec![]),
-                ch("ooc-sohbet", ChannelType::GuildText, "💭 Out-of-Character (OOC)", "Karakter dışı sohbet", vec![]),
-                ch("sanat-ve-haritalar", ChannelType::GuildText, "💭 Out-of-Character (OOC)", "Karakter çizimleri ve haritalar", vec![]),
-                ch("gm-planlama", ChannelType::GuildText, "🛡️ GM Alanı", "Senaryo planlama", staff_only(&["Game Master / Admin", "Lorekeeper / Mod", "Storyteller"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ GM Alanı", "Moderasyon kayıtları", staff_only(&["Game Master / Admin", "Lorekeeper / Mod"])),
-                ch("RP Masa 1", ChannelType::GuildVoice, "🎙️ Ses", "", vec![]),
-                ch("OOC Lounge", ChannelType::GuildVoice, "🎙️ Ses", "", vec![]),
-            ],
-        },
-        TemplateId::CreatorHub => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Streamer & content creator hub with live alerts, subscriber lounge, fan-art, and Q&A stage.",
-            roles: vec![
-                role_spec("Follower", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("VIP", 0xE91E63, true, BASIC_TEXT_PERMS),
-                role_spec("Subscriber / Abone", 0x9B59B6, true, BASIC_TEXT_PERMS),
-                role_spec("Mod Ekibi", 0x3498DB, true, MOD_PERMS),
-                role_spec("Creator / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📺 Yayın & Sosyal",
-                "💬 Topluluk",
-                "⭐ Abone Özel",
-                "🛡️ Moderatör",
-                "🔊 Ses",
-            ],
-            channels: vec![
-                ch("canlı-yayın-bildirim", ChannelType::GuildNews, "📺 Yayın & Sosyal", "Yayın açıldığında bildirimler", read_only_for_everyone()),
-                ch("duyurular", ChannelType::GuildNews, "📺 Yayın & Sosyal", "Kanal duyuruları", read_only_for_everyone()),
-                ch("kurallar", ChannelType::GuildText, "📺 Yayın & Sosyal", "Sunucu kuralları", read_only_for_everyone()),
-                ch("sohbet", ChannelType::GuildText, "💬 Topluluk", "Genel sohbet", vec![]),
-                ch("yayın-önerileri", ChannelType::GuildForum, "💬 Topluluk", "İçerik fikirleri", vec![]),
-                ch("fan-art", ChannelType::GuildText, "💬 Topluluk", "Topluluk çizimleri", vec![]),
-                ch("klipler", ChannelType::GuildText, "💬 Topluluk", "Yayın klipleri", vec![]),
-                ch("abone-sohbet", ChannelType::GuildText, "⭐ Abone Özel", "Abone ve VIP alanı", staff_only(&["Creator / Admin", "Mod Ekibi", "Subscriber / Abone", "VIP"])),
-                ch("mod-odası", ChannelType::GuildText, "🛡️ Moderatör", "Moderatör iletişimi", staff_only(&["Creator / Admin", "Mod Ekibi"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Moderatör", "Moderasyon kayıtları", staff_only(&["Creator / Admin", "Mod Ekibi"])),
-                ch("Yayın Bekleme", ChannelType::GuildVoice, "🔊 Ses", "", vec![]),
-                ch("Topluluk Sohbet", ChannelType::GuildVoice, "🔊 Ses", "", vec![]),
-                ch("Stage Q&A", ChannelType::GuildStageVoice, "🔊 Ses", "", vec![]),
-            ],
-        },
-        TemplateId::Education => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Education & study server with curriculum announcements, Q&A forums, silent Pomodoro & group study rooms.",
-            roles: vec![
-                role_spec("Öğrenci", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Mentor", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Asistan / Mod", 0x3498DB, true, MOD_PERMS),
-                role_spec("Eğitmen / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📚 Duyuru & Müfredat",
-                "✏️ Ders & Soru-Cevap",
-                "🛡️ Eğitmen Odası",
-                "🎧 Çalışma Odaları",
-            ],
-            channels: vec![
-                ch("ders-duyuruları", ChannelType::GuildNews, "📚 Duyuru & Müfredat", "Ders saatleri ve duyurular", read_only_for_everyone()),
-                ch("kurallar", ChannelType::GuildText, "📚 Duyuru & Müfredat", "Çalışma kuralları", read_only_for_everyone()),
-                ch("kaynaklar", ChannelType::GuildText, "📚 Duyuru & Müfredat", "Ders notları ve bağlantılar", read_only_for_everyone()),
-                ch("genel-çalışma", ChannelType::GuildText, "✏️ Ders & Soru-Cevap", "Genel sohbet", vec![]),
-                ch("soru-cevap", ChannelType::GuildForum, "✏️ Ders & Soru-Cevap", "Ders soruları", vec![]),
-                ch("proje-paylaşımı", ChannelType::GuildText, "✏️ Ders & Soru-Cevap", "Öğrenci projeleri", vec![]),
-                ch("eğitmen-sohbet", ChannelType::GuildText, "🛡️ Eğitmen Odası", "Eğitmen ve asistan odası", staff_only(&["Eğitmen / Admin", "Asistan / Mod", "Mentor"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Eğitmen Odası", "Moderasyon ve güvenlik kayıtları", staff_only(&["Eğitmen / Admin", "Asistan / Mod"])),
-                ch("Sessiz Çalışma (Pomodoro)", ChannelType::GuildVoice, "🎧 Çalışma Odaları", "", vec![]),
-                ch("Grup Çalışması 1", ChannelType::GuildVoice, "🎧 Çalışma Odaları", "", vec![]),
-                ch("Seminer Salonu", ChannelType::GuildStageVoice, "🎧 Çalışma Odaları", "", vec![]),
-            ],
-        },
-        TemplateId::SaasSupport => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "SaaS & product support server with status updates, forum help/feature requests, and support triage.",
-            roles: vec![
-                role_spec("User", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Customer / Pro", 0xF1C40F, true, BASIC_TEXT_PERMS),
-                role_spec("Support Engineer", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Support Lead", 0x3498DB, true, MOD_PERMS),
-                role_spec("Founder / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📣 Ürün & Durum",
-                "🛟 Destek & Geri Bildirim",
-                "🔧 Support Internal",
-                "🔊 Calls",
-            ],
-            channels: vec![
-                ch("product-updates", ChannelType::GuildNews, "📣 Ürün & Durum", "Release notes & updates", read_only_for_everyone()),
-                ch("status-and-incidents", ChannelType::GuildNews, "📣 Ürün & Durum", "Service status alerts", read_only_for_everyone()),
-                ch("rules", ChannelType::GuildText, "📣 Ürün & Durum", "Support guidelines", read_only_for_everyone()),
-                ch("general", ChannelType::GuildText, "🛟 Destek & Geri Bildirim", "General product chat", vec![]),
-                ch("community-help", ChannelType::GuildForum, "🛟 Destek & Geri Bildirim", "Peer & staff help forum", vec![]),
-                ch("feature-requests", ChannelType::GuildForum, "🛟 Destek & Geri Bildirim", "Vote & suggest features", vec![]),
-                ch("bug-reports", ChannelType::GuildForum, "🛟 Destek & Geri Bildirim", "Report defects", vec![]),
-                ch("triage-queue", ChannelType::GuildText, "🔧 Support Internal", "Internal triage queue", staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"])),
-                ch("mod-log", ChannelType::GuildText, "🔧 Support Internal", "Security & moderation logs", staff_only(&["Founder / Admin", "Support Lead"])),
-                ch("Customer Office Hours", ChannelType::GuildStageVoice, "🔊 Calls", "", vec![]),
-                ch("Support Sync", ChannelType::GuildVoice, "🔊 Calls", "", staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"])),
-            ],
-        },
-        TemplateId::EventTournament => TemplateDefinition {
-            id,
-            key: id.key(),
-            name: id.display_name(),
-            description: "Event & tournament server with brackets, check-in, team captain comms, referee room, and match stages.",
-            roles: vec![
-                role_spec("Spectator", 0x95A5A6, false, BASIC_TEXT_PERMS),
-                role_spec("Competitor", 0x2ECC71, true, BASIC_TEXT_PERMS),
-                role_spec("Team Captain", 0xF1C40F, true, BASIC_TEXT_PERMS),
-                role_spec("Referee / Hakem", 0x3498DB, true, MOD_PERMS),
-                role_spec("Organizer / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
-            ],
-            categories: vec![
-                "📣 Turnuva Merkezi",
-                "⚔️ Katılımcı Alanı",
-                "🛡️ Hakem & Organizasyon",
-                "🎙️ Sahne & Maç Odaları",
-            ],
-            channels: vec![
-                ch("duyurular", ChannelType::GuildNews, "📣 Turnuva Merkezi", "Turnuva duyuruları", read_only_for_everyone()),
-                ch("turnuva-kuralları", ChannelType::GuildText, "📣 Turnuva Merkezi", "Resmi kurallar", read_only_for_everyone()),
-                ch("fikstür-ve-bracket", ChannelType::GuildText, "📣 Turnuva Merkezi", "Eşleşmeler ve program", read_only_for_everyone()),
-                ch("sonuçlar", ChannelType::GuildText, "📣 Turnuva Merkezi", "Resmi maç sonuçları", read_only_for_everyone()),
-                ch("genel-sohbet", ChannelType::GuildText, "⚔️ Katılımcı Alanı", "Turnuva sohbeti", vec![]),
-                ch("takım-check-in", ChannelType::GuildText, "⚔️ Katılımcı Alanı", "Maç öncesi yoklama", vec![]),
-                ch("kaptan-iletişim", ChannelType::GuildText, "⚔️ Katılımcı Alanı", "Takım kaptanları ve hakemler", staff_only(&["Organizer / Admin", "Referee / Hakem", "Team Captain"])),
-                ch("itiraz-destek", ChannelType::GuildForum, "⚔️ Katılımcı Alanı", "Maç itirazları", vec![]),
-                ch("hakem-odası", ChannelType::GuildText, "🛡️ Hakem & Organizasyon", "Hakem karar kanalı", staff_only(&["Organizer / Admin", "Referee / Hakem"])),
-                ch("mod-log", ChannelType::GuildText, "🛡️ Hakem & Organizasyon", "Güvenlik ve moderasyon kayıtları", staff_only(&["Organizer / Admin", "Referee / Hakem"])),
-                ch("Ana Yayın Sahnesi", ChannelType::GuildStageVoice, "🎙️ Sahne & Maç Odaları", "", vec![]),
-                ch("Takım A", ChannelType::GuildVoice, "🎙️ Sahne & Maç Odaları", "", vec![]),
-                ch("Takım B", ChannelType::GuildVoice, "🎙️ Sahne & Maç Odaları", "", vec![]),
-            ],
-        },
-        TemplateId::TestTemplate => build_test_template(id),
+fn format_category_name(
+    style: TemplateStyle,
+    emoji: &'static str,
+    ascii_tag: &'static str,
+    plain: &'static str,
+    is_first: bool,
+    is_last: bool,
+) -> String {
+    match style {
+        TemplateStyle::Emoji => {
+            let prefix = if is_first {
+                "┌──"
+            } else if is_last {
+                "└──"
+            } else {
+                "├──"
+            };
+            format!("{prefix}「{emoji}」・{plain}")
+        }
+        TemplateStyle::Plain => plain.to_string(),
+        TemplateStyle::Ascii => {
+            let (left, right) = if is_first {
+                ("┌──", "──┐")
+            } else if is_last {
+                ("└──", "──┘")
+            } else {
+                ("├──", "──┤")
+            };
+            format!("{left}[{ascii_tag}]── {plain} {right}")
+        }
     }
 }
 
-fn build_test_template(id: TemplateId) -> TemplateDefinition {
-    let restrict_q_j = |extra: Vec<TemplateOverwriteSpec>| -> Vec<TemplateOverwriteSpec> {
-        let mut out = extra;
-        out.push(TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Quarantined"),
-            allow: 0,
-            deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
-        });
-        out.push(TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Jailed"),
-            allow: 0,
-            deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
-        });
-        out
+fn discord_safe_ascii_tag(ascii_tag: &'static str) -> String {
+    let mapped = match ascii_tag {
+        ":|" => "info",
+        "§" => "rules",
+        ":=" => "ann",
+        ">>" => "chat",
+        "::" => "gen",
+        "??" => "help",
+        "[]" => "media",
+        "**" => "vip",
+        "$_" => "cmd",
+        "##" => "sec",
+        "!!" => "jail",
+        "<>" => "ticket",
+        "!?" => "trap",
+        other => other,
     };
+    mapped
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
 
-    let quarantine_room_ow = vec![
+fn format_channel_name(
+    style: TemplateStyle,
+    kind: ChannelType,
+    emoji: &'static str,
+    ascii_tag: &'static str,
+    base_name: &'static str,
+) -> String {
+    match style {
+        TemplateStyle::Emoji => {
+            let sep = if matches!(kind, ChannelType::GuildVoice | ChannelType::GuildStageVoice) {
+                '・'
+            } else {
+                '│'
+            };
+            format!("{emoji}{sep}{base_name}")
+        }
+        TemplateStyle::Plain => base_name.to_string(),
+        TemplateStyle::Ascii => {
+            if matches!(kind, ChannelType::GuildVoice | ChannelType::GuildStageVoice) {
+                format!("{ascii_tag} {base_name}")
+            } else {
+                let tag = discord_safe_ascii_tag(ascii_tag);
+                if tag.is_empty() {
+                    base_name.to_string()
+                } else {
+                    format!("{tag}-{base_name}")
+                }
+            }
+        }
+    }
+}
+
+fn restrict_q_j(extra: Vec<TemplateOverwriteSpec>) -> Vec<TemplateOverwriteSpec> {
+    let mut out = extra;
+    out.push(TemplateOverwriteSpec {
+        target: TemplateOverwriteTarget::Role("Quarantined"),
+        allow: 0,
+        deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+    });
+    out.push(TemplateOverwriteSpec {
+        target: TemplateOverwriteTarget::Role("Jailed"),
+        allow: 0,
+        deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
+    });
+    out
+}
+
+fn restricted_room_overwrites(
+    allowed_role: &'static str,
+    denied_role: &'static str,
+    staff_roles: &[&'static str],
+) -> Vec<TemplateOverwriteSpec> {
+    let mut out = vec![
         TemplateOverwriteSpec {
             target: TemplateOverwriteTarget::Everyone,
             allow: 0,
             deny: Permissions::VIEW_CHANNEL,
         },
         TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Quarantined"),
+            target: TemplateOverwriteTarget::Role(allowed_role),
             allow: BASIC_TEXT_PERMS,
             deny: 0,
         },
         TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Jailed"),
+            target: TemplateOverwriteTarget::Role(denied_role),
             allow: 0,
             deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
         },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Admin"),
-            allow: BASIC_TEXT_PERMS,
-            deny: 0,
-        },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Moderator"),
-            allow: BASIC_TEXT_PERMS,
-            deny: 0,
-        },
     ];
+    for role in staff_roles {
+        out.push(TemplateOverwriteSpec {
+            target: TemplateOverwriteTarget::Role(role),
+            allow: BASIC_TEXT_PERMS,
+            deny: 0,
+        });
+    }
+    out
+}
 
-    let jail_appeal_ow = vec![
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Everyone,
-            allow: 0,
-            deny: Permissions::VIEW_CHANNEL,
-        },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Jailed"),
-            allow: BASIC_TEXT_PERMS,
-            deny: 0,
-        },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Quarantined"),
-            allow: 0,
-            deny: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
-        },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Admin"),
-            allow: BASIC_TEXT_PERMS,
-            deny: 0,
-        },
-        TemplateOverwriteSpec {
-            target: TemplateOverwriteTarget::Role("Moderator"),
-            allow: BASIC_TEXT_PERMS,
-            deny: 0,
-        },
-    ];
+fn ensure_security_roles(roles: &mut Vec<TemplateRoleSpec>) {
+    let has = |roles: &[TemplateRoleSpec], name: &str| roles.iter().any(|r| r.name == name);
+    if !has(roles, "Jailed") {
+        roles.insert(0, role_spec("Jailed", 0xE67E22, true, 0));
+    }
+    if !has(roles, "Quarantined") {
+        roles.insert(0, role_spec("Quarantined", 0xE74C3C, true, 0));
+    }
+    if !has(roles, "Trusted (Bypass)") {
+        let insert_idx = roles.len().saturating_sub(2);
+        roles.insert(
+            insert_idx,
+            role_spec("Trusted (Bypass)", 0x2ECC71, true, BASIC_TEXT_PERMS),
+        );
+    }
+}
+
+fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
+    CategoryDraft::new("🛡️", "#", "restricted-and-tickets")
+        .ch(
+            "🔒",
+            "##",
+            "quarantine-room",
+            ChannelType::GuildText,
+            "Quarantined members room",
+            restricted_room_overwrites("Quarantined", "Jailed", staff_roles),
+        )
+        .ch(
+            "⚖️",
+            "!!",
+            "jail-appeal",
+            ChannelType::GuildText,
+            "Jailed members appeal room",
+            restricted_room_overwrites("Jailed", "Quarantined", staff_roles),
+        )
+        .ch(
+            "🎫",
+            "<>",
+            "tickets-panel",
+            ChannelType::GuildText,
+            "Support & appeal ticket panel",
+            restrict_q_j(vec![]),
+        )
+        .ch(
+            "🍯",
+            "!?",
+            "honeypot",
+            ChannelType::GuildText,
+            "DO NOT MESSAGE HERE — Automated Honeypot Trap Channel",
+            restrict_q_j(vec![]),
+        )
+}
+
+fn logs_hub_category(staff_roles: &[&'static str]) -> CategoryDraft {
+    let ow = || restrict_q_j(staff_only(staff_roles));
+    CategoryDraft::new("📜", "~", "logs-hub")
+        .ch("🛡️", "L1", "mod-log", ChannelType::GuildText, "Moderation logs (ban, kick, timeout, warn)", ow())
+        .ch("🚨", "L2", "security-log", ChannelType::GuildText, "Security, anti-raid, anti-nuke & honeypot alerts", ow())
+        .ch("✉️", "L3", "messages-log", ChannelType::GuildText, "Message create, edit, delete & pin logs", ow())
+        .ch("😀", "L4", "reactions-log", ChannelType::GuildText, "Reaction add/remove/clear logs", ow())
+        .ch("🧵", "L5", "threads-log", ChannelType::GuildText, "Thread create, update, delete & member logs", ow())
+        .ch("👤", "L6", "member-log", ChannelType::GuildText, "Member join/leave, profile, role & boost logs", ow())
+        .ch("🟢", "L7", "presence-log", ChannelType::GuildText, "Presence, game, music & status logs", ow())
+        .ch("⌨️", "L8", "typing-log", ChannelType::GuildText, "Typing start logs", ow())
+        .ch("🎙️", "L9", "voice-log", ChannelType::GuildText, "Voice & stage activity logs", ow())
+        .ch("🏛️", "LA", "server-log", ChannelType::GuildText, "Server, channel, role, invite & emoji logs", ow())
+        .ch("📅", "LB", "events-log", ChannelType::GuildText, "Scheduled event & RSVP logs", ow())
+        .ch("🤖", "LC", "automod-log", ChannelType::GuildText, "AutoMod rule & action logs", ow())
+        .ch("🔌", "LD", "integrations-log", ChannelType::GuildText, "Webhook, integration & command audit logs", ow())
+        .ch("🗂️", "LE", "tickets-logs", ChannelType::GuildText, "Ticket transcript logs (.txt & HTML)", ow())
+}
+
+fn finalize_template(
+    id: TemplateId,
+    style: TemplateStyle,
+    description: &'static str,
+    mut roles: Vec<TemplateRoleSpec>,
+    staff_roles: &[&'static str],
+    mut draft_categories: Vec<CategoryDraft>,
+) -> TemplateDefinition {
+    ensure_security_roles(&mut roles);
+    draft_categories.push(security_access_category(staff_roles));
+    draft_categories.push(logs_hub_category(staff_roles));
+
+    let cat_count = draft_categories.len();
+    let mut categories = Vec::with_capacity(cat_count);
+    let mut channels = Vec::new();
+    for (idx, cat) in draft_categories.into_iter().enumerate() {
+        let cat_name = format_category_name(
+            style,
+            cat.emoji,
+            cat.ascii_tag,
+            cat.plain,
+            idx == 0,
+            idx + 1 == cat_count,
+        );
+        for cd in cat.channels {
+            let name = format_channel_name(style, cd.kind, cd.emoji, cd.ascii_tag, cd.base_name);
+            channels.push(TemplateChannelSpec {
+                base_name: cd.base_name,
+                name,
+                kind: cd.kind,
+                category: Some(cat_name.clone()),
+                topic: cd.topic,
+                nsfw: false,
+                overwrites: cd.overwrites,
+            });
+        }
+        categories.push(cat_name);
+    }
 
     TemplateDefinition {
         id,
         key: id.key(),
         name: id.display_name(),
-        description: "Complete bot QA/test template creating all security, honeypot, quarantine, jail, ticket, filter, and modlog channels & auto-wiring DB state (Anti-Raid kept OFF).",
-        roles: vec![
+        description,
+        style,
+        roles,
+        categories,
+        channels,
+    }
+}
+
+pub fn build_template(id: TemplateId) -> TemplateDefinition {
+    build_template_with_style(id, TemplateStyle::Emoji)
+}
+
+pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> TemplateDefinition {
+    let ro = || restrict_q_j(read_only_for_everyone());
+    let pub_ch = || restrict_q_j(vec![]);
+
+    match id {
+        TemplateId::GameStudio => {
+            let staff = &["Studio Lead", "Producer / Mod"];
+            let cats = vec![
+                CategoryDraft::new("📢", "!", "studio-info")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome new members", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Studio & community rules", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
+                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Official studio announcements", ro())
+                    .ch("📝", ">>", "devlogs", ChannelType::GuildNews, "Development updates & patch notes", ro())
+                    .ch("🗺️", "::", "roadmap", ChannelType::GuildText, "Upcoming milestones", ro()),
+                CategoryDraft::new("💬", ":", "community")
+                    .ch("💬", "::", "general", ChannelType::GuildText, "General community chat", pub_ch())
+                    .ch("🎨", "::", "showcase", ChannelType::GuildText, "Fan creations and screenshots", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Gameplay & feature feedback", pub_ch())
+                    .ch("🐛", "[]", "bug-reports", ChannelType::GuildForum, "Report bugs with repro steps", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands, games & image tools", pub_ch()),
+                CategoryDraft::new("🛠️", "+", "studio-internal")
+                    .ch("👥", "::", "team-chat", ChannelType::GuildText, "Internal studio discussions", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio", "QA Tester"])))
+                    .ch("⚙️", "::", "build-updates", ChannelType::GuildText, "CI & nightly build notifications", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "QA Tester"]))),
+                CategoryDraft::new("🔊", "=", "voice")
+                    .ch("🔊", "~=", "Community Lounge", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("💼", "~=", "Dev Standup", ChannelType::GuildVoice, "", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio"])))
+                    .ch("🎙️", "<))", "Playtest Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Game development studio with devlogs, QA feedback forums, internal engineering, playtest stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Community", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Playtester", 0x1ABC9C, true, BASIC_TEXT_PERMS),
+                    role_spec("QA Tester", 0x3498DB, true, BASIC_TEXT_PERMS),
+                    role_spec("Artist / Audio", 0x9B59B6, true, BASIC_TEXT_PERMS),
+                    role_spec("Developer", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Producer / Mod", 0xE67E22, true, MOD_PERMS),
+                    role_spec("Studio Lead", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::Community => {
+            let staff = &["Admin", "Moderator"];
+            let cats = vec![
+                CategoryDraft::new("📌", "!", "information")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome new members", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Community rules", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
+                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Server news", ro()),
+                CategoryDraft::new("💬", ":", "general")
+                    .ch("💬", "::", "general", ChannelType::GuildText, "General chat", pub_ch())
+                    .ch("🖼️", "::", "media", ChannelType::GuildText, "Images and clips", pub_ch())
+                    .ch("😂", "::", "memes", ChannelType::GuildText, "Off-topic fun", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Server feedback & suggestions", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot usage & mini games", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "staff")
+                    .ch("👥", "::", "staff-chat", ChannelType::GuildText, "Private staff room", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🎙️", "=", "voice")
+                    .ch("🔊", "~=", "Lounge", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎵", "~=", "Music", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Community Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "General community server with welcome, announcements, feedback forum, voice/stage, confessions, and full Kekse logs/security.",
+                vec![
+                    role_spec("Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("VIP / Supporter", 0xF1C40F, true, BASIC_TEXT_PERMS),
+                    role_spec("Moderator", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::OpenSource => {
+            let staff = &["Maintainer", "Core Team"];
+            let cats = vec![
+                CategoryDraft::new("📖", "!", "project")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome contributors", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Code of conduct", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
+                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Project announcements", ro())
+                    .ch("🚀", ">>", "releases", ChannelType::GuildNews, "Version releases & changelogs", ro())
+                    .ch("🤝", "::", "contributing", ChannelType::GuildText, "Contribution guide", ro()),
+                CategoryDraft::new("💻", ":", "engineering")
+                    .ch("💬", "::", "general-dev", ChannelType::GuildText, "Engineering discussion", pub_ch())
+                    .ch("❓", "[]", "help-and-support", ChannelType::GuildForum, "Community Q&A", pub_ch())
+                    .ch("🧩", "[]", "architecture-rfc", ChannelType::GuildForum, "RFCs and design proposals", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Project feedback", pub_ch())
+                    .ch("⚙️", "::", "ci-alerts", ChannelType::GuildText, "Build & test status", ro())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands & fun", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "maintainers")
+                    .ch("👥", "::", "core-internal", ChannelType::GuildText, "Maintainer coordination", restrict_q_j(staff_only(staff)))
+                    .ch("🔐", "::", "security-reports", ChannelType::GuildText, "Vulnerability triage", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🔊", "=", "calls")
+                    .ch("🔊", "~=", "Office Hours", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("💻", "~=", "Pairing Room", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Release Townhall", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Open-source & engineering team hub with RFC forums, releases, CI alerts, townhall stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("User", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Triage", 0x1ABC9C, true, BASIC_TEXT_PERMS),
+                    role_spec("Contributor", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Core Team", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Maintainer", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::Foundation => {
+            let staff = &["Board / Yönetim", "Coordinator"];
+            let cats = vec![
+                CategoryDraft::new("🏛️", "!", "kurumsal-bilgi")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Vakıf kuralları ve tüzük", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Resmi vakıf duyuruları", ro())
+                    .ch("🗓️", "::", "etkinlik-takvimi", ChannelType::GuildText, "Yaklaşan etkinlikler", ro()),
+                CategoryDraft::new("🤝", ":", "topluluk-ve-gonulluler")
+                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Topluluk sohbeti", pub_ch())
+                    .ch("📋", "::", "gönüllü-koordinasyon", ChannelType::GuildText, "Gönüllü görev dağılımı", pub_ch())
+                    .ch("📂", "[]", "projeler", ChannelType::GuildForum, "Aktif vakıf projeleri", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Öneri ve geri bildirim", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
+                CategoryDraft::new("🗂️", "+", "yonetim")
+                    .ch("👥", "::", "yönetim-kurulu", ChannelType::GuildText, "Yönetim kurulu kanalı", restrict_q_j(staff_only(staff)))
+                    .ch("💰", "::", "finans-ve-sponsorluk", ChannelType::GuildText, "Bütçe ve sponsorluk", restrict_q_j(staff_only(&["Board / Yönetim"]))),
+                CategoryDraft::new("🎙️", "=", "toplanti")
+                    .ch("🎙️", "<))", "Genel Kurul", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch("🔊", "~=", "Çalışma Odası", ChannelType::GuildVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Foundation & non-profit layout with board rooms, volunteer forums, general assembly stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Donor / Destekçi", 0xF1C40F, true, BASIC_TEXT_PERMS),
+                    role_spec("Volunteer / Gönüllü", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Coordinator", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Board / Yönetim", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::GamingClan => {
+            let staff = &["Clan Leader", "Officer / Coach"];
+            let cats = vec![
+                CategoryDraft::new("🏆", "!", "klan-bilgi")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Klana hoş geldin", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Klan kuralları", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Klan ve turnuva duyuruları", ro())
+                    .ch("📊", ">>", "turnuva-sonuçları", ChannelType::GuildNews, "Maç skorları", ro()),
+                CategoryDraft::new("🎮", ":", "oyun-ve-lfg")
+                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Genel sohbet", pub_ch())
+                    .ch("🔍", "::", "takım-arama-lfg", ChannelType::GuildText, "Oyuncu ve takım arama", pub_ch())
+                    .ch("🎬", "::", "klipler-ve-highlights", ChannelType::GuildText, "En iyi anlar", pub_ch())
+                    .ch("🧠", "[]", "taktik-analiz", ChannelType::GuildForum, "Harita ve strateji tartışmaları", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Klan geri bildirim", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları & oyunlar", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "yonetim")
+                    .ch("👥", "::", "officer-chat", ChannelType::GuildText, "Yönetici ve koç kanalı", restrict_q_j(staff_only(staff)))
+                    .ch("📅", "::", "scrim-planlama", ChannelType::GuildText, "Antrenman maçı takvimi", restrict_q_j(staff_only(&["Clan Leader", "Officer / Coach", "Pro Roster"]))),
+                CategoryDraft::new("🔊", "=", "ses-kanallari")
+                    .ch("🔊", "~=", "Lobby 1", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("⚔️", "~=", "Scrim Room A", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("⚔️", "~=", "Scrim Room B", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Watch Party", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Gaming clan & esports server with LFG, scrim planning, tactical forums, watch party stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Clan Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Academy", 0x1ABC9C, true, BASIC_TEXT_PERMS),
+                    role_spec("Pro Roster", 0x9B59B6, true, BASIC_TEXT_PERMS),
+                    role_spec("Officer / Coach", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Clan Leader", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::Roleplay => {
+            let staff = &["Game Master / Admin", "Lorekeeper / Mod"];
+            let cats = vec![
+                CategoryDraft::new("📜", "!", "evren-ve-kurallar")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Evrene hoş geldiniz", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Roleplay kuralları", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("📣", ">>", "lore-announcements", ChannelType::GuildNews, "Evren güncellemeleri", ro())
+                    .ch("📖", "::", "dünya-tarihi", ChannelType::GuildText, "Evren kronolojisi", ro())
+                    .ch("✍️", "[]", "karakter-onay", ChannelType::GuildForum, "Karakter başvuruları", pub_ch()),
+                CategoryDraft::new("🗺️", ":", "in-character-ic")
+                    .ch("🏰", "::", "başkent-meydanı", ChannelType::GuildText, "IC ana meydan", pub_ch())
+                    .ch("🍺", "::", "han-taverna", ChannelType::GuildText, "IC han sohbeti", pub_ch())
+                    .ch("🌲", "::", "orman-sınırı", ChannelType::GuildText, "Keşif bölgesi", pub_ch()),
+                CategoryDraft::new("💭", ":", "out-of-character-ooc")
+                    .ch("💬", "::", "ooc-sohbet", ChannelType::GuildText, "Karakter dışı sohbet", pub_ch())
+                    .ch("🎨", "::", "sanat-ve-haritalar", ChannelType::GuildText, "Karakter çizimleri ve haritalar", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Evren & RP önerileri", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları & zarlar", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "gm-alani")
+                    .ch("👥", "::", "gm-planlama", ChannelType::GuildText, "Senaryo planlama", restrict_q_j(staff_only(&["Game Master / Admin", "Lorekeeper / Mod", "Storyteller"]))),
+                CategoryDraft::new("🎙️", "=", "ses")
+                    .ch("🎲", "~=", "RP Masa 1", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🔊", "~=", "OOC Lounge", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Büyük Meclis (IC)", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Roleplay & world-building server with lore, IC/OOC separation, character approval forum, stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Wanderer", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Verified Character", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Storyteller", 0x9B59B6, true, BASIC_TEXT_PERMS),
+                    role_spec("Lorekeeper / Mod", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Game Master / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::CreatorHub => {
+            let staff = &["Creator / Admin", "Mod Ekibi"];
+            let cats = vec![
+                CategoryDraft::new("📺", "!", "yayin-ve-sosyal")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Sunucu kuralları", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("🔴", ">>", "canlı-yayın-bildirim", ChannelType::GuildNews, "Yayın açıldığında bildirimler", ro())
+                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Kanal duyuruları", ro()),
+                CategoryDraft::new("💬", ":", "topluluk")
+                    .ch("💬", "::", "sohbet", ChannelType::GuildText, "Genel sohbet", pub_ch())
+                    .ch("💡", "[]", "yayın-önerileri", ChannelType::GuildForum, "İçerik fikirleri", pub_ch())
+                    .ch("🎨", "::", "fan-art", ChannelType::GuildText, "Topluluk çizimleri", pub_ch())
+                    .ch("🎬", "::", "klipler", ChannelType::GuildText, "Yayın klipleri", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Topluluk geri bildirim", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
+                CategoryDraft::new("⭐", "*", "abone-ozel")
+                    .ch("💎", "::", "abone-sohbet", ChannelType::GuildText, "Abone ve VIP alanı", restrict_q_j(staff_only(&["Creator / Admin", "Mod Ekibi", "Subscriber / Abone", "VIP"]))),
+                CategoryDraft::new("🛡️", "+", "moderator")
+                    .ch("👥", "::", "mod-odası", ChannelType::GuildText, "Moderatör iletişimi", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🔊", "=", "ses")
+                    .ch("⏳", "~=", "Yayın Bekleme", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🔊", "~=", "Topluluk Sohbet", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Stage Q&A", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Streamer & content creator hub with live alerts, subscriber lounge, suggestion forum, Q&A stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Follower", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("VIP", 0xE91E63, true, BASIC_TEXT_PERMS),
+                    role_spec("Subscriber / Abone", 0x9B59B6, true, BASIC_TEXT_PERMS),
+                    role_spec("Mod Ekibi", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Creator / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::Education => {
+            let staff = &["Eğitmen / Admin", "Asistan / Mod"];
+            let cats = vec![
+                CategoryDraft::new("📚", "!", "duyuru-ve-mufredat")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Çalışma kuralları", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("📣", ">>", "ders-duyuruları", ChannelType::GuildNews, "Ders saatleri ve duyurular", ro())
+                    .ch("📎", "::", "kaynaklar", ChannelType::GuildText, "Ders notları ve bağlantılar", ro()),
+                CategoryDraft::new("✏️", ":", "ders-ve-soru-cevap")
+                    .ch("💬", "::", "genel-çalışma", ChannelType::GuildText, "Genel sohbet", pub_ch())
+                    .ch("❓", "[]", "soru-cevap", ChannelType::GuildForum, "Ders soruları", pub_ch())
+                    .ch("📂", "::", "proje-paylaşımı", ChannelType::GuildText, "Öğrenci projeleri", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Ders & sunucu geri bildirimi", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "egitmen-odasi")
+                    .ch("👥", "::", "eğitmen-sohbet", ChannelType::GuildText, "Eğitmen ve asistan odası", restrict_q_j(staff_only(&["Eğitmen / Admin", "Asistan / Mod", "Mentor"]))),
+                CategoryDraft::new("🎧", "=", "calisma-odalari")
+                    .ch("🍅", "~=", "Sessiz Çalışma (Pomodoro)", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("👥", "~=", "Grup Çalışması 1", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🎙️", "<))", "Seminer Salonu", ChannelType::GuildStageVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Education & study server with curriculum announcements, Q&A forum, Pomodoro rooms, seminar stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Öğrenci", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Mentor", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Asistan / Mod", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Eğitmen / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::SaasSupport => {
+            let staff = &["Founder / Admin", "Support Lead"];
+            let cats = vec![
+                CategoryDraft::new("📣", "!", "urun-ve-durum")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Support guidelines", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
+                    .ch("🚀", ">>", "product-updates", ChannelType::GuildNews, "Release notes & updates", ro())
+                    .ch("🟢", ">>", "status-and-incidents", ChannelType::GuildNews, "Service status alerts", ro()),
+                CategoryDraft::new("🛟", ":", "destek-ve-geri-bildirim")
+                    .ch("💬", "::", "general", ChannelType::GuildText, "General product chat", pub_ch())
+                    .ch("❓", "[]", "community-help", ChannelType::GuildForum, "Peer & staff help forum", pub_ch())
+                    .ch("💡", "[]", "feature-requests", ChannelType::GuildForum, "Vote & suggest features", pub_ch())
+                    .ch("🐛", "[]", "bug-reports", ChannelType::GuildForum, "Report defects", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildText, "Product feedback", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands", pub_ch()),
+                CategoryDraft::new("🔧", "+", "support-internal")
+                    .ch("📋", "::", "triage-queue", ChannelType::GuildText, "Internal triage queue", restrict_q_j(staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"]))),
+                CategoryDraft::new("🔊", "=", "calls")
+                    .ch("🎙️", "<))", "Customer Office Hours", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch("👥", "~=", "Support Sync", ChannelType::GuildVoice, "", restrict_q_j(staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"]))),
+            ];
+            finalize_template(
+                id,
+                style,
+                "SaaS & product support server with status announcements, help/feature/bug forums, office hours stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("User", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Customer / Pro", 0xF1C40F, true, BASIC_TEXT_PERMS),
+                    role_spec("Support Engineer", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Support Lead", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Founder / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::EventTournament => {
+            let staff = &["Organizer / Admin", "Referee / Hakem"];
+            let cats = vec![
+                CategoryDraft::new("📣", "!", "turnuva-merkezi")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Turnuvaya hoş geldiniz", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Resmi kurallar", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
+                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Turnuva duyuruları", ro())
+                    .ch("🗂️", "::", "fikstür-ve-bracket", ChannelType::GuildText, "Eşleşmeler ve program", ro())
+                    .ch("🏆", ">>", "sonuçlar", ChannelType::GuildNews, "Resmi maç sonuçları", ro()),
+                CategoryDraft::new("⚔️", ":", "katilimci-alani")
+                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Turnuva sohbeti", pub_ch())
+                    .ch("✅", "::", "takım-check-in", ChannelType::GuildText, "Maç öncesi yoklama", pub_ch())
+                    .ch("👑", "::", "kaptan-iletişim", ChannelType::GuildText, "Takım kaptanları ve hakemler", restrict_q_j(staff_only(&["Organizer / Admin", "Referee / Hakem", "Team Captain"])))
+                    .ch("⚖️", "[]", "itiraz-destek", ChannelType::GuildForum, "Maç itirazları", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Turnuva geri bildirimi", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
+                CategoryDraft::new("🛡️", "+", "hakem-ve-organizasyon")
+                    .ch("👥", "::", "hakem-odası", ChannelType::GuildText, "Hakem karar kanalı", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🎙️", "=", "sahne-ve-mac-odalari")
+                    .ch("🎙️", "<))", "Ana Yayın Sahnesi", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch("🔵", "~=", "Takım A", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🔴", "~=", "Takım B", ChannelType::GuildVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Event & tournament server with brackets, check-in, disputes forum, main broadcast stage, and full Kekse logs/security.",
+                vec![
+                    role_spec("Spectator", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Competitor", 0x2ECC71, true, BASIC_TEXT_PERMS),
+                    role_spec("Team Captain", 0xF1C40F, true, BASIC_TEXT_PERMS),
+                    role_spec("Referee / Hakem", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Organizer / Admin", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::Labs => {
+            let staff = &["Lab Lead", "Researcher / Mod"];
+            let cats = vec![
+                CategoryDraft::new("🧪", "¶.¶", "labs-home")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome to LABS — experimental playground", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Lab participation rules", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Opt-in experiment & track roles", ro())
+                    .ch("📣", ">>", "featured-experiments", ChannelType::GuildNews, "New Google-Labs-style experiment launches", ro())
+                    .ch("🎓", ">>", "graduated-projects", ChannelType::GuildNews, "Experiments graduated to production", ro())
+                    .ch("🪦", ">>", "sunset-and-graveyard", ChannelType::GuildNews, "Retired experiments & post-mortems", ro()),
+                CategoryDraft::new("⚗️", "o.O", "experiment-tracks")
+                    .ch("🗂️", "[]", "experiments-directory", ChannelType::GuildForum, "Directory of all active experiments", pub_ch())
+                    .ch("🤖", "::", "ai-and-prompt-lab", ChannelType::GuildText, "AI, LLM & NotebookLM-style experiments", pub_ch())
+                    .ch("🎨", "::", "search-and-ui-labs", ChannelType::GuildText, "UI/UX & search prototypes", pub_ch())
+                    .ch("🎧", "::", "audio-and-media-labs", ChannelType::GuildText, "Audio, image & video experiments", pub_ch())
+                    .ch("🏳️", "::", "early-access-beta", ChannelType::GuildText, "Waitlists, feature flags & beta drops", pub_ch()),
+                CategoryDraft::new("💬", ":", "community-and-feedback")
+                    .ch("💬", "::", "general-lab", ChannelType::GuildText, "General lab discussion", pub_ch())
+                    .ch("💭", "[]", "feedback", ChannelType::GuildForum, "Experiment surveys & structured feedback", pub_ch())
+                    .ch("🐛", "[]", "bug-bash", ChannelType::GuildForum, "Bug bashes & reproduction steps", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands, games & media tools", pub_ch()),
+                CategoryDraft::new("🧰", "+", "labs-internal")
+                    .ch("👥", "::", "researchers-chat", ChannelType::GuildText, "Internal researcher sync", restrict_q_j(staff_only(staff)))
+                    .ch("📊", "::", "experiment-metrics", ChannelType::GuildText, "Retention, opt-in & telemetry reviews", restrict_q_j(staff_only(staff)))
+                    .ch("🚦", "::", "release-gates", ChannelType::GuildText, "Graduate or sunset decisions", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🎙️", "=", "labs-stages-and-voice")
+                    .ch("🎙️", "<))", "Demo Day Stage", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch("🧠", "~=", "Brainstorm Room", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🧪", "~=", "Playtest Pod", ChannelType::GuildVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Google Labs inspired experimental hub with featured/graduated/sunset announcements, experiment directory forum, AI/UI/media tracks, and full Kekse logs/security.",
+                vec![
+                    role_spec("Explorer", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("Beta Tester", 0x1ABC9C, true, BASIC_TEXT_PERMS),
+                    role_spec("Experimenter", 0x9B59B6, true, BASIC_TEXT_PERMS),
+                    role_spec("Researcher / Mod", 0x3498DB, true, MOD_PERMS),
+                    role_spec("Lab Lead", 0xE74C3C, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::CybersecLab => {
+            let staff = &["CISO / Admin", "SOC Analyst"];
+            let cats = vec![
+                CategoryDraft::new("🔐", "§", "cybersec-hub")
+                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome to CyberSec Lab", ro())
+                    .ch("📜", "§", "rules", ChannelType::GuildText, "Responsible disclosure & lab rules", ro())
+                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Red/Blue team & CTF role selection", ro())
+                    .ch("🏁", ">>", "ctf-announcements", ChannelType::GuildNews, "CTF events & schedules", ro())
+                    .ch("🚨", ">>", "cve-alerts", ChannelType::GuildNews, "Critical CVE & patch alerts", ro())
+                    .ch("📡", ">>", "threat-intel", ChannelType::GuildNews, "Threat intelligence feeds", ro()),
+                CategoryDraft::new("⚔️", ">", "operations-and-ctf")
+                    .ch("💬", "::", "general-sec", ChannelType::GuildText, "General security chat", pub_ch())
+                    .ch("📝", "[]", "ctf-writeups", ChannelType::GuildForum, "CTF challenge writeups", pub_ch())
+                    .ch("🐞", "[]", "bug-bounty-reports", ChannelType::GuildForum, "Bug bounty discussions", pub_ch())
+                    .ch("⚔️", "::", "red-vs-blue", ChannelType::GuildText, "Purple team exercises", pub_ch())
+                    .ch("🧬", "::", "malware-sandbox", ChannelType::GuildText, "Static/dynamic analysis notes (no live payloads!)", pub_ch())
+                    .ch("💭", "??", "feedback", ChannelType::GuildText, "Lab feedback", pub_ch())
+                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
+                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands", pub_ch()),
+                CategoryDraft::new("🛡️", "!", "soc-internal")
+                    .ch("📋", "::", "soc-triage", ChannelType::GuildText, "Internal alert triage", restrict_q_j(staff_only(staff)))
+                    .ch("🔥", "::", "incident-war-room", ChannelType::GuildText, "Active incident response", restrict_q_j(staff_only(staff)))
+                    .ch("🔎", "::", "forensics-notes", ChannelType::GuildText, "Forensic investigation notes", restrict_q_j(staff_only(staff))),
+                CategoryDraft::new("🔊", "=", "war-rooms")
+                    .ch("🎙️", "<))", "Security Briefing Stage", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch("🔴", "~=", "Red Team Comms", ChannelType::GuildVoice, "", pub_ch())
+                    .ch("🔵", "~=", "Blue Team SOC", ChannelType::GuildVoice, "", pub_ch()),
+            ];
+            finalize_template(
+                id,
+                style,
+                "Cybersecurity, CTF & bug bounty hub with CVE/threat-intel feeds, writeups forum, SOC war rooms, and full Kekse logs/security.",
+                vec![
+                    role_spec("Observer", 0x95A5A6, false, BASIC_TEXT_PERMS),
+                    role_spec("CTF Player", 0x1ABC9C, true, BASIC_TEXT_PERMS),
+                    role_spec("Red Team", 0xE74C3C, true, BASIC_TEXT_PERMS),
+                    role_spec("Blue Team", 0x3498DB, true, BASIC_TEXT_PERMS),
+                    role_spec("SOC Analyst", 0x9B59B6, true, MOD_PERMS),
+                    role_spec("CISO / Admin", 0xF1C40F, true, Permissions::ADMINISTRATOR),
+                ],
+                staff,
+                cats,
+            )
+        }
+        TemplateId::TestTemplate => build_test_template(id, style),
+    }
+}
+
+fn build_test_template(id: TemplateId, style: TemplateStyle) -> TemplateDefinition {
+    let staff = &["Admin", "Moderator"];
+    let ro = || restrict_q_j(read_only_for_everyone());
+    let pub_ch = || restrict_q_j(vec![]);
+
+    let cats = vec![
+        CategoryDraft::new("📋", "!", "info-and-onboarding")
+            .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome messages", pub_ch())
+            .ch("📜", "§", "rules", ChannelType::GuildText, "Server rules (read-only)", ro())
+            .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
+            .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Test announcements", ro()),
+        CategoryDraft::new("💬", ":", "general-and-security-tests")
+            .ch("💬", "::", "general", ChannelType::GuildText, "General chat", pub_ch())
+            .ch("📁", "::", "file-filter-test", ChannelType::GuildText, "File extension allowlist filter test channel", pub_ch())
+            .ch("🔗", "::", "link-filter-test", ChannelType::GuildText, "Phishing & masked link filter test channel", pub_ch())
+            .ch("💭", "[]", "feedback", ChannelType::GuildForum, "Feedback & QA forum", pub_ch())
+            .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions test channel", pub_ch())
+            .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot command testing channel", pub_ch()),
+        CategoryDraft::new("🔊", "=", "voice-tests")
+            .ch("🔊", "~=", "QA Voice Room", ChannelType::GuildVoice, "", pub_ch())
+            .ch("🎙️", "<))", "QA Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+    ];
+
+    finalize_template(
+        id,
+        style,
+        "Complete bot QA/test template creating all 14 log channels, security, honeypot, quarantine, jail, ticket, filter, forum, stage & announcement channels and auto-wiring DB state (Anti-Raid kept OFF).",
+        vec![
             role_spec("Member", 0x95A5A6, false, BASIC_TEXT_PERMS),
             role_spec("Jailed", 0xE67E22, true, 0),
             role_spec("Quarantined", 0xE74C3C, true, 0),
@@ -2173,99 +2758,9 @@ fn build_test_template(id: TemplateId) -> TemplateDefinition {
             role_spec("Moderator", 0x3498DB, true, MOD_PERMS),
             role_spec("Admin", 0x9B59B6, true, Permissions::ADMINISTRATOR),
         ],
-        categories: vec![
-            "📋 Info & Onboarding",
-            "🛡️ Moderation & Logs",
-            "💬 General & Security Tests",
-            "🔒 Restricted & Tickets",
-        ],
-        channels: vec![
-            ch(
-                "rules",
-                ChannelType::GuildText,
-                "📋 Info & Onboarding",
-                "Server rules (read-only)",
-                restrict_q_j(read_only_for_everyone()),
-            ),
-            ch(
-                "welcome",
-                ChannelType::GuildText,
-                "📋 Info & Onboarding",
-                "Welcome messages",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "mod-log",
-                ChannelType::GuildText,
-                "🛡️ Moderation & Logs",
-                "Extended ModLog & Security Log channel",
-                restrict_q_j(staff_only(&["Admin", "Moderator"])),
-            ),
-            ch(
-                "tickets-logs",
-                ChannelType::GuildText,
-                "🛡️ Moderation & Logs",
-                "Ticket transcript logs",
-                restrict_q_j(staff_only(&["Admin", "Moderator"])),
-            ),
-            ch(
-                "general",
-                ChannelType::GuildText,
-                "💬 General & Security Tests",
-                "General chat",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "honeypot",
-                ChannelType::GuildText,
-                "💬 General & Security Tests",
-                "DO NOT MESSAGE HERE — Automated Honeypot Trap Channel",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "file-filter-test",
-                ChannelType::GuildText,
-                "💬 General & Security Tests",
-                "File extension allowlist filter test channel",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "link-filter-test",
-                ChannelType::GuildText,
-                "💬 General & Security Tests",
-                "Phishing & masked link filter test channel",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "bot-commands",
-                ChannelType::GuildText,
-                "💬 General & Security Tests",
-                "Bot command testing channel",
-                restrict_q_j(vec![]),
-            ),
-            ch(
-                "quarantine-room",
-                ChannelType::GuildText,
-                "🔒 Restricted & Tickets",
-                "Quarantined members room",
-                quarantine_room_ow,
-            ),
-            ch(
-                "jail-appeal",
-                ChannelType::GuildText,
-                "🔒 Restricted & Tickets",
-                "Jailed members appeal room",
-                jail_appeal_ow,
-            ),
-            ch(
-                "tickets-panel",
-                ChannelType::GuildText,
-                "🔒 Restricted & Tickets",
-                "Support & appeal ticket panel",
-                restrict_q_j(vec![]),
-            ),
-        ],
-    }
+        staff,
+        cats,
+    )
 }
 
 #[cfg(test)]
@@ -2328,9 +2823,9 @@ mod tests {
     }
 
     #[test]
-    fn all_eleven_templates_exist_and_test_template_has_expected_layout() {
+    fn all_thirteen_templates_exist_and_cover_all_bot_features() {
         let all = all_templates();
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 13);
 
         let keys: Vec<&str> = all.iter().map(|t| t.key).collect();
         for expected in [
@@ -2344,41 +2839,142 @@ mod tests {
             "education",
             "saas_support",
             "event_tournament",
+            "labs",
+            "cybersec_lab",
             "test_template",
         ] {
             assert!(keys.contains(&expected), "missing template {expected}");
         }
 
-        let test_tpl = find_template("test_template").unwrap();
-        let role_names: Vec<&str> = test_tpl.roles.iter().map(|r| r.name).collect();
-        for r in [
-            "Admin",
-            "Moderator",
-            "Trusted (Bypass)",
-            "Quarantined",
-            "Jailed",
-            "Member",
-        ] {
-            assert!(role_names.contains(&r), "missing role {r}");
-        }
-
-        let ch_names: Vec<&str> = test_tpl.channels.iter().map(|c| c.name).collect();
-        for c in [
-            "rules",
+        let required_roles = ["Trusted (Bypass)", "Quarantined", "Jailed"];
+        let required_logs = [
             "mod-log",
+            "security-log",
+            "messages-log",
+            "reactions-log",
+            "threads-log",
+            "member-log",
+            "presence-log",
+            "typing-log",
+            "voice-log",
+            "server-log",
+            "events-log",
+            "automod-log",
+            "integrations-log",
+            "tickets-logs",
+        ];
+        let required_channels = [
+            "rules",
             "welcome",
-            "general",
+            "roles",
             "honeypot",
             "quarantine-room",
             "jail-appeal",
             "tickets-panel",
-            "tickets-logs",
-            "file-filter-test",
-            "link-filter-test",
+            "feedback",
+            "confessions",
             "bot-commands",
-        ] {
-            assert!(ch_names.contains(&c), "missing channel {c}");
+        ];
+
+        for tpl in &all {
+            let role_names: Vec<&str> = tpl.roles.iter().map(|r| r.name).collect();
+            for r in required_roles {
+                assert!(role_names.contains(&r), "{} missing role {r}", tpl.key);
+            }
+            let base_names: Vec<&str> = tpl.channels.iter().map(|c| c.base_name).collect();
+            for c in required_logs.into_iter().chain(required_channels) {
+                assert!(base_names.contains(&c), "{} missing channel {c}", tpl.key);
+            }
+            assert!(
+                tpl.channels.iter().any(|c| c.kind == ChannelType::GuildNews),
+                "{} missing announcement channel",
+                tpl.key
+            );
+            assert!(
+                tpl.channels.iter().any(|c| c.kind == ChannelType::GuildForum),
+                "{} missing forum channel",
+                tpl.key
+            );
+            assert!(
+                tpl.channels
+                    .iter()
+                    .any(|c| c.kind == ChannelType::GuildStageVoice),
+                "{} missing stage channel",
+                tpl.key
+            );
+            assert!(
+                tpl.channels
+                    .iter()
+                    .any(|c| c.kind == ChannelType::GuildVoice),
+                "{} missing voice channel",
+                tpl.key
+            );
         }
+    }
+
+    #[test]
+    fn template_styles_format_emoji_plain_and_ascii_distinctly() {
+        let emoji = build_template_with_style(TemplateId::Labs, TemplateStyle::Emoji);
+        let plain = build_template_with_style(TemplateId::Labs, TemplateStyle::Plain);
+        let ascii = build_template_with_style(TemplateId::Labs, TemplateStyle::Ascii);
+
+        assert_eq!(emoji.channels.len(), plain.channels.len());
+        assert_eq!(plain.channels.len(), ascii.channels.len());
+        assert_eq!(emoji.categories.len(), plain.categories.len());
+        assert_eq!(plain.categories.len(), ascii.categories.len());
+
+        assert!(emoji.categories[0].contains("┌──"));
+        assert!(emoji.categories[0].contains('・'));
+        assert!(!plain.categories[0].contains("┌──"));
+        assert!(!plain.categories[0].contains('🧪'));
+        assert!(ascii.categories[0].contains("[¶.¶]") || ascii.categories[0].contains('['));
+
+        let emoji_rules = emoji.channels.iter().find(|c| c.base_name == "rules").unwrap();
+        let plain_rules = plain.channels.iter().find(|c| c.base_name == "rules").unwrap();
+        let ascii_rules = ascii.channels.iter().find(|c| c.base_name == "rules").unwrap();
+        assert_ne!(emoji_rules.name, plain_rules.name);
+        assert_ne!(plain_rules.name, ascii_rules.name);
+        assert_ne!(emoji_rules.name, ascii_rules.name);
+        assert_eq!(plain_rules.name, "rules");
+    }
+
+    #[tokio::test]
+    async fn standard_template_sets_rules_channel_without_autowiring_db() {
+        let db = SqliteDb::open(":memory:").unwrap();
+        db.migrate().unwrap();
+        let fx = make_template_service(&db);
+        let stub = Arc::new(StubClient::new());
+
+        let summary = fx
+            .tpl_svc
+            .apply_template_with_style(
+                Arc::clone(&stub) as Arc<dyn DiscordClient>,
+                "g1",
+                TemplateId::Labs,
+                TemplateStyle::Ascii,
+                "admin-1",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(summary.template_key, "labs");
+        let rules_ch = summary
+            .created_channels
+            .iter()
+            .find(|c| c.name.contains("rules"))
+            .expect("rules channel created");
+        assert_eq!(
+            stub.state.lock().unwrap().rules_channel_updates,
+            vec![("g1".to_string(), rules_ch.id.clone())]
+        );
+
+        // Non-test templates must NOT auto-wire DB settings
+        let sec = fx.security.get_settings("g1").await.unwrap();
+        assert!(sec.honeypot_channel_id.is_empty());
+        assert!(sec.quarantine_role_id.is_empty());
+        assert!(sec.jail_role_id.is_empty());
+        let cats = fx.tickets.list_categories("g1").await.unwrap();
+        assert!(cats.is_empty());
     }
 
     #[tokio::test]
@@ -2444,7 +3040,7 @@ mod tests {
         assert!(summary.safety_snapshot_id > 0);
         assert_eq!(fx.snapshots.list("g1").await.unwrap().len(), 1);
         assert_eq!(summary.roles_created, 6);
-        assert_eq!(summary.channels_created, 16); // 4 categories + 12 channels
+        assert_eq!(summary.channels_created, 35); // 5 categories + 30 channels
 
         let gs = fx.guilds.get("g1").await.unwrap();
         assert!(!gs.modlog_channel_id.is_empty());
@@ -2455,7 +3051,8 @@ mod tests {
 
         let sec = fx.security.get_settings("g1").await.unwrap();
         assert!(!sec.anti_raid_enabled);
-        assert_eq!(sec.security_log_channel_id, gs.modlog_channel_id);
+        assert!(!sec.security_log_channel_id.is_empty());
+        assert_ne!(sec.security_log_channel_id, gs.modlog_channel_id);
         assert!(!sec.honeypot_channel_id.is_empty());
         assert!(!sec.quarantine_role_id.is_empty());
         assert_eq!(sec.quarantine_channel_ids.len(), 1);

@@ -9,7 +9,7 @@ pub use panel::{
 pub use templates::{
     all_templates, find_template, TemplateApplySummary, TemplateChannelSpec, TemplateDefinition,
     TemplateId, TemplateOverwriteSpec, TemplateOverwriteTarget, TemplateRoleSpec, TemplateService,
-    TEMPLATE_CONFIRM_ACTION,
+    TemplateStyle, TEMPLATE_CONFIRM_ACTION,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -1762,6 +1762,7 @@ pub(crate) mod test_support {
         pub sent_complex: Vec<(String, MessageSend)>,
         pub responses: Vec<InteractionResponse>,
         pub edits: Vec<String>,
+        pub rules_channel_updates: Vec<(String, String)>,
     }
 
     pub struct StubClient {
@@ -2106,6 +2107,18 @@ pub(crate) mod test_support {
             Ok(Vec::new())
         }
         async fn webhook_delete(&self, _: &str) -> Result<(), DiscordError> {
+            Ok(())
+        }
+        async fn set_guild_rules_channel(
+            &self,
+            guild_id: &str,
+            channel_id: &str,
+        ) -> Result<(), DiscordError> {
+            self.state
+                .lock()
+                .unwrap()
+                .rules_channel_updates
+                .push((guild_id.to_string(), channel_id.to_string()));
             Ok(())
         }
         async fn guild_audit_logs_list(

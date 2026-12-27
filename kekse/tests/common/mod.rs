@@ -243,6 +243,7 @@ pub struct FakeClientState {
     pub role_reorders: Vec<(String, Vec<RolePositionUpdate>)>,
     pub deleted_roles: Vec<(String, String)>,
     pub deleted_webhooks: Vec<String>,
+    pub rules_channel_updates: Vec<(String, String)>,
     pub bans: Vec<RecordedBan>,
     pub unbans: Vec<RecordedUnban>,
     pub kicks: Vec<RecordedKick>,
@@ -1228,6 +1229,19 @@ impl DiscordClient for FakeClient {
         for list in st.webhooks.values_mut() {
             list.retain(|w| w.id != webhook_id);
         }
+        Ok(())
+    }
+
+    async fn set_guild_rules_channel(
+        &self,
+        guild_id: &str,
+        channel_id: &str,
+    ) -> Result<(), DiscordError> {
+        self.state
+            .lock()
+            .unwrap()
+            .rules_channel_updates
+            .push((guild_id.to_string(), channel_id.to_string()));
         Ok(())
     }
 

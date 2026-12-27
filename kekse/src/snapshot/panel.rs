@@ -1192,17 +1192,36 @@ impl TemplateService {
         actor_id: &str,
         raw_name: &str,
     ) {
+        self.prompt_apply_by_key_with_style(
+            client,
+            interaction,
+            actor_id,
+            raw_name,
+            super::templates::TemplateStyle::Emoji,
+        )
+        .await;
+    }
+
+    pub(crate) async fn prompt_apply_by_key_with_style(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        actor_id: &str,
+        raw_name: &str,
+        style: super::templates::TemplateStyle,
+    ) {
         let locale = Locale::from_interaction(interaction);
-        let Some(tpl) = find_template(raw_name) else {
+        let Some(tpl) = super::templates::find_template_with_style(raw_name, style) else {
+            let safe_name = crate::bot::truncate_runes(&raw_name.replace('`', "'"), 64);
             let msg = match locale {
                 Locale::En => format!(
-                    "Unknown template `{raw_name}`. Use `/template list` to view available templates."
+                    "Unknown template `{safe_name}`. Use `/template list` to view available templates."
                 ),
                 Locale::Tr => format!(
-                    "Bilinmeyen şablon `{raw_name}`. Mevcut şablonları görmek için `/template list` kullanın."
+                    "Bilinmeyen şablon `{safe_name}`. Mevcut şablonları görmek için `/template list` kullanın."
                 ),
                 Locale::De => format!(
-                    "Unbekannte Vorlage `{raw_name}`. Nutze `/template list`, um verfügbare Vorlagen anzuzeigen."
+                    "Unbekannte Vorlage `{safe_name}`. Nutze `/template list`, um verfügbare Vorlagen anzuzeigen."
                 ),
             };
             reply_ephemeral(client, interaction, &msg).await;
@@ -1211,6 +1230,7 @@ impl TemplateService {
 
         let payload_json = match serde_json::to_string(&TemplateApplyPayload {
             template_key: tpl.key.to_string(),
+            style,
             custom_code: None,
             custom_template: None,
         }) {
@@ -1228,18 +1248,19 @@ impl TemplateService {
             }
         };
 
+        let style_label = style.display_name_loc(locale);
         let desc = match locale {
             Locale::En => format!(
-                "Apply template **{}** (`{}`)?\n{}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} roles and {} channels will be created.",
-                tpl.name, tpl.key, tpl.description, tpl.roles.len(), tpl.channels.len()
+                "Apply template **{}** (`{}`)?\n{}\n**Style:** {}\n\n**What will happen:**\n1. An automatic **safety snapshot** will be taken first (aborts if snapshot fails).\n2. All existing channels and removable roles will be deleted.\n3. {} roles and {} channels will be created.",
+                tpl.name, tpl.key, tpl.description, style_label, tpl.roles.len(), tpl.channels.len()
             ),
             Locale::Tr => format!(
-                "**{}** (`{}`) şablonu uygulansın mı?\n{}\n\n**Ne olacak:**\n1. Önce otomatik bir **güvenlik yedeği** alınacak (başarısız olursa iptal edilir).\n2. Tüm mevcut kanallar ve kaldırılabilir roller silinecek.\n3. {} rol ve {} kanal oluşturulacak.",
-                tpl.name, tpl.key, tpl.description, tpl.roles.len(), tpl.channels.len()
+                "**{}** (`{}`) şablonu uygulansın mı?\n{}\n**Stil:** {}\n\n**Ne olacak:**\n1. Önce otomatik bir **güvenlik yedeği** alınacak (başarısız olursa iptal edilir).\n2. Tüm mevcut kanallar ve kaldırılabilir roller silinecek.\n3. {} rol ve {} kanal oluşturulacak.",
+                tpl.name, tpl.key, tpl.description, style_label, tpl.roles.len(), tpl.channels.len()
             ),
             Locale::De => format!(
-                "Vorlage **{}** (`{}`) anwenden?\n{}\n\n**Was passieren wird:**\n1. Zuerst wird automatisch ein **Sicherheits-Snapshot** erstellt (Abbruch bei Fehler).\n2. Alle vorhandenen Kanäle und entfernbaren Rollen werden gelöscht.\n3. {} Rollen und {} Kanäle werden erstellt.",
-                tpl.name, tpl.key, tpl.description, tpl.roles.len(), tpl.channels.len()
+                "Vorlage **{}** (`{}`) anwenden?\n{}\n**Stil:** {}\n\n**Was passieren wird:**\n1. Zuerst wird automatisch ein **Sicherheits-Snapshot** erstellt (Abbruch bei Fehler).\n2. Alle vorhandenen Kanäle und entfernbaren Rollen werden gelöscht.\n3. {} Rollen und {} Kanäle werden erstellt.",
+                tpl.name, tpl.key, tpl.description, style_label, tpl.roles.len(), tpl.channels.len()
             ),
         };
         let title = pick(

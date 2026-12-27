@@ -492,6 +492,16 @@ pub trait DiscordClient: Send + Sync {
             "user_dm_send_embed not implemented".to_string(),
         ))
     }
+
+    async fn set_guild_rules_channel(
+        &self,
+        _guild_id: &str,
+        _channel_id: &str,
+    ) -> Result<(), DiscordError> {
+        Err(DiscordError::Api(
+            "set_guild_rules_channel not implemented".to_string(),
+        ))
+    }
 }
 
 #[cfg(test)]
