@@ -13,7 +13,7 @@ use crate::bot::{
 use crate::i18n::{pick, Locale};
 use crate::store::{
     ButtonRoleItem, ButtonRolePanel, ButtonRoleStyle, NewButtonRoleItem, NewButtonRolePanel,
-    RoleLink, StoreError, MAX_BUTTONS_PER_PANEL, MAX_PANELS_PER_GUILD,
+    RoleLink, StoreError, MAX_BUTTONS_PER_PANEL, MAX_PANELS_PER_GUILD, MAX_ROLE_LINKS_PER_GUILD,
 };
 
 use super::{
@@ -44,11 +44,7 @@ impl ButtonRoleService {
         let panels = match self.repo.list_panels(&interaction.guild_id).await {
             Ok(list) => list,
             Err(err) => {
-                let msg = match locale {
-                    Locale::En => format!("Failed to load button role panels: {err}"),
-                    Locale::Tr => format!("Buton rol panelleri yüklenemedi: {err}"),
-                    Locale::De => format!("Rollen-Button-Panels konnten nicht geladen werden: {err}"),
-                };
+                let msg = user_store_error(locale, "list_panels", &err);
                 reply_ephemeral(client, interaction, &msg).await;
                 return;
             }
@@ -359,12 +355,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to delete panel: {err}"),
-                    )
-                    .await;
+                    let msg = user_store_error(locale, "delete_panel", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -494,12 +486,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(
-                        client.as_ref(),
-                        &interaction,
-                        &format!("Failed to remove button: {err}"),
-                    )
-                    .await;
+                    let msg = user_store_error(locale, "delete_item", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -570,7 +558,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "add_link", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -623,7 +612,8 @@ impl ButtonRoleService {
                         .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "set_link_sync_remove", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -648,7 +638,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "delete_link", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
         }
@@ -718,7 +709,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "create_panel", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -760,7 +752,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "update_panel_embed", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -810,7 +803,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "add_item", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
             return;
@@ -848,7 +842,8 @@ impl ButtonRoleService {
                     .await;
                 }
                 Err(err) => {
-                    reply_ephemeral(client.as_ref(), &interaction, &err.to_string()).await;
+                    let msg = user_store_error(locale, "update_item", &err);
+                    reply_ephemeral(client.as_ref(), &interaction, &msg).await;
                 }
             }
         }
@@ -1013,7 +1008,8 @@ impl ButtonRoleService {
         {
             Ok(m) => m,
             Err(err) => {
-                reply_ephemeral(client, interaction, &err.to_string()).await;
+                let msg = user_store_error(locale, "build_public_panel_message", &err);
+                reply_ephemeral(client, interaction, &msg).await;
                 return;
             }
         };
@@ -1032,10 +1028,16 @@ impl ButtonRoleService {
                     {
                         Ok(id) => id,
                         Err(send_err) => {
+                            warn!(guild_id, panel_id, channel_id, error = %send_err, "failed to send button role panel message");
                             reply_ephemeral(
                                 client,
                                 interaction,
-                                &format!("Failed to publish panel: {send_err}"),
+                                pick(
+                                    locale,
+                                    "Failed to publish panel to the selected channel. Check bot permissions and try again.",
+                                    "Panel seçilen kanala yayınlanamadı. Bot izinlerini kontrol edip tekrar deneyin.",
+                                    "Panel konnte nicht im ausgewählten Kanal veröffentlicht werden. Prüfe die Bot-Berechtigungen und versuche es erneut.",
+                                ),
                             )
                             .await;
                             return;
@@ -1050,10 +1052,16 @@ impl ButtonRoleService {
             {
                 Ok(id) => id,
                 Err(err) => {
+                    warn!(guild_id, panel_id, channel_id, error = %err, "failed to send button role panel message");
                     reply_ephemeral(
                         client,
                         interaction,
-                        &format!("Failed to publish panel: {err}"),
+                        pick(
+                            locale,
+                            "Failed to publish panel to the selected channel. Check bot permissions and try again.",
+                            "Panel seçilen kanala yayınlanamadı. Bot izinlerini kontrol edip tekrar deneyin.",
+                            "Panel konnte nicht im ausgewählten Kanal veröffentlicht werden. Prüfe die Bot-Berechtigungen und versuche es erneut.",
+                        ),
                     )
                     .await;
                     return;
@@ -1066,7 +1074,8 @@ impl ButtonRoleService {
             .set_panel_published(guild_id, panel_id, channel_id, &message_id)
             .await
         {
-            reply_ephemeral(client, interaction, &err.to_string()).await;
+            let msg = user_store_error(locale, "set_panel_published", &err);
+            reply_ephemeral(client, interaction, &msg).await;
             return;
         }
 
@@ -1544,6 +1553,14 @@ impl ButtonRoleService {
                 "Senkronize kaldırmayı açıp kapatmak veya silmek için aşağıdan bir bağlantı seçin.",
                 "Wähle unten eine Verknüpfung aus, um synchrones Entfernen umzuschalten oder sie zu löschen.",
             ));
+            if links.len() > 25 {
+                let total = links.len();
+                desc.push_str(&match locale {
+                    Locale::En => format!("\n_Showing the first 25 of {total} links._"),
+                    Locale::Tr => format!("\n_{total} bağlantıdan ilk 25 tanesi gösteriliyor._"),
+                    Locale::De => format!("\n_Es werden die ersten 25 von {total} Verknüpfungen angezeigt._"),
+                });
+            }
         }
 
         let mut fields = Vec::new();
@@ -1621,7 +1638,7 @@ impl ButtonRoleService {
                     label: pick(locale, "Add Link", "Bağlantı Ekle", "Verknüpfung hinzufügen")
                         .to_string(),
                     style: ButtonStyle::Success,
-                    disabled: false,
+                    disabled: links.len() >= MAX_ROLE_LINKS_PER_GUILD,
                     url: None,
                 },
                 Component::Button {
@@ -1867,6 +1884,20 @@ impl ButtonRoleService {
 
         respond_panel(client, interaction, true, embed, components).await;
     }
+}
+
+fn user_store_error(locale: Locale, op: &str, err: &StoreError) -> String {
+    if let StoreError::Validation(msg) = err {
+        return msg.clone();
+    }
+    warn!(error = %err, op, "button roles store error");
+    pick(
+        locale,
+        "A database error occurred. Please try again later.",
+        "Bir veritabanı hatası oluştu. Lütfen daha sonra tekrar deneyin.",
+        "Ein Datenbankfehler ist aufgetreten. Bitte versuche es später erneut.",
+    )
+    .to_string()
 }
 
 fn map_button_style(style: ButtonRoleStyle) -> ButtonStyle {
