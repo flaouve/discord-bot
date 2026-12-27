@@ -7,8 +7,8 @@ use crate::bot::client::DiscordClient;
 use crate::bot::embed::{apply_guild_theme, truncate_runes, DEFAULT_EMBED_COLOR};
 use crate::bot::router::{has_permission, reply_ephemeral};
 use crate::bot::types::{
-    ActionRow, ButtonStyle, CommandOption, CommandOptionValue, Component, Embed, EmbedFooter,
-    Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    ActionRow, ButtonStyle, ChannelType, CommandOption, CommandOptionValue, Component, Embed,
+    EmbedFooter, Interaction, InteractionResponse, InteractionResponseData, InteractionResponseType,
     Permissions, SelectMenuKind, SelectOption, TextInputStyle, EPHEMERAL_FLAG,
 };
 use crate::i18n::{pick, Locale};
@@ -91,7 +91,30 @@ impl RulesService {
             .await;
             return;
         }
-        self.open_manage_panel(client, interaction, false, "").await;
+        let sub = interaction
+            .application_command_data()
+            .and_then(|d| d.subcommand());
+        match sub {
+            None | Some(("manage", _)) => {
+                self.open_manage_panel(client, interaction, false, "").await;
+            }
+            Some(("sync", opts)) => {
+                self.handle_sync(client, interaction, opts, false).await;
+            }
+            Some((_, _)) => {
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Unknown rules management subcommand.",
+                        "Bilinmeyen kurallar yönetim alt komutu.",
+                        "Unbekannter Regelverwaltungs-Unterbefehl.",
+                    ),
+                )
+                .await;
+            }
+        }
     }
 
     async fn view_rules(
@@ -266,6 +289,33 @@ impl RulesService {
             }
             "view" => {
                 self.update_to_view_panel(client, interaction).await;
+            }
+            "sync" => {
+                self.handle_sync(client, interaction, &[], true).await;
+            }
+            "sync_channel" => {
+                let channel_id = data
+                    .values
+                    .first()
+                    .map(|s| s.trim())
+                    .unwrap_or_default();
+                if channel_id.is_empty() {
+                    self.prompt_sync_channel(
+                        client,
+                        interaction,
+                        true,
+                        pick(
+                            locale,
+                            "Please select a channel to sync rules from.",
+                            "Lütfen kuralların eşitleneceği bir kanal seçin.",
+                            "Bitte wähle einen Kanal zum Synchronisieren der Regeln aus.",
+                        ),
+                    )
+                    .await;
+                    return;
+                }
+                self.sync_from_channel(client, interaction, channel_id, true)
+                    .await;
             }
             "add_modal" => {
                 open_add_rule_modal(client, interaction, locale).await;
@@ -573,6 +623,211 @@ impl RulesService {
         }
     }
 
+    async fn handle_sync(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        opts: &[CommandOption],
+        update: bool,
+    ) {
+        let locale = Locale::from_interaction(interaction);
+        if let Some(cid) = channel_option(opts, "channel") {
+            let cid = cid.trim();
+            if !cid.is_empty() {
+                self.sync_from_channel(client, interaction, cid, update)
+                    .await;
+                return;
+            }
+        }
+
+        match client.guild_rules_channel_id(&interaction.guild_id).await {
+            Ok(Some(cid)) if !cid.trim().is_empty() => {
+                self.sync_from_channel(client, interaction, cid.trim(), update)
+                    .await;
+            }
+            Ok(None) | Ok(Some(_)) => {
+                self.prompt_sync_channel(client, interaction, update, "")
+                    .await;
+            }
+            Err(err) => {
+                tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to look up guild rules channel");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to detect the server's rules channel.",
+                        "Sunucunun kurallar kanalı tespit edilemedi.",
+                        "Der Regelkanal des Servers konnte nicht ermittelt werden.",
+                    ),
+                )
+                .await;
+            }
+        }
+    }
+
+    async fn prompt_sync_channel(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        update: bool,
+        notice: &str,
+    ) {
+        let locale = Locale::from_interaction(interaction);
+        let theme = self.load_theme(&interaction.guild_id).await;
+        let title = rules_title_localized(&theme, locale);
+        let suffix = pick(locale, "Sync Rules", "Kuralları Eşitle", "Regeln synchronisieren");
+
+        let mut body = pick(
+            locale,
+            "This server does not have a Community rules channel configured.\nPlease select your rules channel below to sync rules.",
+            "Bu sunucuda bir Topluluk kurallar kanalı ayarlanmamış.\nKuralları eşitlemek için aşağıdan kurallar kanalınızı seçin.",
+            "Für diesen Server ist kein Community-Regelkanal eingerichtet.\nBitte wähle unten deinen Regelkanal aus, um die Regeln zu synchronisieren.",
+        )
+        .to_string();
+        if !notice.is_empty() {
+            body.push_str("\n\n> ");
+            body.push_str(notice);
+        }
+
+        let mut embed = Embed {
+            title: truncate_runes(&format!("{title} — {suffix}"), MAX_EMBED_TITLE_CHARS),
+            description: truncate_runes(&body, MAX_EMBED_DESCRIPTION_CHARS),
+            ..Default::default()
+        };
+        apply_guild_theme(
+            &mut embed,
+            &theme.embed_color,
+            &theme.embed_footer,
+            self.default_embed_color,
+        );
+        enforce_rules_embed_bounds(&mut embed);
+
+        let components = vec![
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{RULES_UI_PREFIX}sync_channel"),
+                    placeholder: pick(
+                        locale,
+                        "Select your rules channel...",
+                        "Kurallar kanalınızı seçin...",
+                        "Regelkanal auswählen...",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildText, ChannelType::GuildNews],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![Component::Button {
+                    custom_id: format!("{RULES_UI_PREFIX}manage"),
+                    label: pick(
+                        locale,
+                        "Back to Manager",
+                        "Yöneticiye Dön",
+                        "Zurück zur Verwaltung",
+                    )
+                    .to_string(),
+                    style: ButtonStyle::Secondary,
+                    disabled: false,
+                    url: None,
+                }],
+            },
+        ];
+
+        if update {
+            update_embed_with_components(client, interaction, embed, components).await;
+            return;
+        }
+        reply_embed_with_components(client, interaction, embed, components, EPHEMERAL_FLAG).await;
+    }
+
+    async fn sync_from_channel(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        channel_id: &str,
+        update: bool,
+    ) {
+        let locale = Locale::from_interaction(interaction);
+        let messages = match client.channel_messages_list(channel_id, 100).await {
+            Ok(msgs) => msgs,
+            Err(err) => {
+                tracing::warn!(
+                    guild_id = %interaction.guild_id,
+                    channel_id = %channel_id,
+                    error = %err,
+                    "failed to fetch messages from rules channel"
+                );
+                let notice = match locale {
+                    Locale::En => format!("Could not read messages from <#{channel_id}>."),
+                    Locale::Tr => format!("<#{channel_id}> kanalındaki mesajlar okunamadı."),
+                    Locale::De => {
+                        format!("Nachrichten aus <#{channel_id}> konnten nicht gelesen werden.")
+                    }
+                };
+                self.open_manage_panel(client, interaction, update, &notice)
+                    .await;
+                return;
+            }
+        };
+
+        let combined = crate::rules::parser::combine_channel_messages(&messages);
+        let parsed = crate::rules::parser::parse_rules(&combined);
+        if parsed.is_empty() {
+            let notice = match locale {
+                Locale::En => format!(
+                    "No rules could be parsed from <#{channel_id}>. Existing rules were left unchanged."
+                ),
+                Locale::Tr => format!(
+                    "<#{channel_id}> kanalından kural ayrıştırılamadı. Mevcut kurallar değiştirilmedi."
+                ),
+                Locale::De => format!(
+                    "Aus <#{channel_id}> konnten keine Regeln erkannt werden. Bestehende Regeln blieben unverändert."
+                ),
+            };
+            self.open_manage_panel(client, interaction, update, &notice)
+                .await;
+            return;
+        }
+
+        match self.rules.replace_all(&interaction.guild_id, &parsed).await {
+            Ok(saved) => {
+                let count = rule_count_label_localized(saved.len(), locale);
+                let notice = match locale {
+                    Locale::En => format!("Synced **{count}** from <#{channel_id}>."),
+                    Locale::Tr => format!("<#{channel_id}> kanalından **{count}** eşitlendi."),
+                    Locale::De => format!("**{count}** aus <#{channel_id}> synchronisiert."),
+                };
+                self.open_manage_panel(client, interaction, update, &notice)
+                    .await;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    guild_id = %interaction.guild_id,
+                    channel_id = %channel_id,
+                    error = %err,
+                    "failed to save synced rules"
+                );
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to save synced rules.",
+                        "Eşitlenen kurallar kaydedilemedi.",
+                        "Synchronisierte Regeln konnten nicht gespeichert werden.",
+                    ),
+                )
+                .await;
+            }
+        }
+    }
+
     async fn open_manage_panel(
         &self,
         client: &dyn DiscordClient,
@@ -852,6 +1107,19 @@ fn build_manage_panel(
         });
     }
     buttons.push(Component::Button {
+        custom_id: format!("{RULES_UI_PREFIX}sync"),
+        label: pick(
+            locale,
+            "Sync Rules",
+            "Kuralları Eşitle",
+            "Regeln synchronisieren",
+        )
+        .to_string(),
+        style: ButtonStyle::Secondary,
+        disabled: false,
+        url: None,
+    });
+    buttons.push(Component::Button {
         custom_id: format!("{RULES_UI_PREFIX}view"),
         label: pick(locale, "Back to View", "Görünüme Dön", "Zurück zur Ansicht").to_string(),
         style: ButtonStyle::Secondary,
@@ -996,6 +1264,15 @@ fn int_option(opts: &[CommandOption], name: &str) -> Option<i64> {
         .find(|o| o.name == name)
         .and_then(|o| match o.value {
             CommandOptionValue::Integer(v) => Some(v),
+            _ => None,
+        })
+}
+
+fn channel_option(opts: &[CommandOption], name: &str) -> Option<String> {
+    opts.iter()
+        .find(|o| o.name == name)
+        .and_then(|o| match &o.value {
+            CommandOptionValue::Channel(id) => Some(id.clone()),
             _ => None,
         })
 }
