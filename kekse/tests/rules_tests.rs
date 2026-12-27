@@ -584,6 +584,8 @@ async fn rules_manage_sync_community_server_sorts_and_replaces() {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels
             .insert("guild-1".to_string(), Some("chan-rules".to_string()));
+        st.channel_guilds
+            .insert("chan-rules".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-rules".to_string(),
             vec![
@@ -639,6 +641,8 @@ async fn rules_manage_sync_non_community_prompts_then_select_syncs() {
     {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels.insert("guild-1".to_string(), None);
+        st.channel_guilds
+            .insert("chan-manual".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-manual".to_string(),
             vec![ChannelMessageInfo {
@@ -711,6 +715,10 @@ async fn rules_manage_sync_explicit_channel_overrides_community_channel() {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels
             .insert("guild-1".to_string(), Some("chan-community".to_string()));
+        st.channel_guilds
+            .insert("chan-community".to_string(), Ok("guild-1".to_string()));
+        st.channel_guilds
+            .insert("chan-override".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-community".to_string(),
             vec![ChannelMessageInfo {
@@ -759,6 +767,8 @@ async fn rules_manage_panel_sync_button_triggers_sync() {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels
             .insert("guild-1".to_string(), Some("chan-rules".to_string()));
+        st.channel_guilds
+            .insert("chan-rules".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-rules".to_string(),
             vec![ChannelMessageInfo {
@@ -814,6 +824,8 @@ async fn rules_manage_sync_unparseable_channel_keeps_existing_rules() {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels
             .insert("guild-1".to_string(), Some("chan-empty".to_string()));
+        st.channel_guilds
+            .insert("chan-empty".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-empty".to_string(),
             vec![ChannelMessageInfo {
@@ -856,6 +868,8 @@ async fn rules_manage_sync_requires_manage_guild() {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels
             .insert("guild-1".to_string(), Some("chan-rules".to_string()));
+        st.channel_guilds
+            .insert("chan-rules".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-rules".to_string(),
             vec![ChannelMessageInfo {
@@ -905,6 +919,8 @@ async fn rules_manage_sync_turkish_localization() {
     {
         let mut st = client.state.lock().unwrap();
         st.guild_rules_channels.insert("guild-1".to_string(), None);
+        st.channel_guilds
+            .insert("chan-tr".to_string(), Ok("guild-1".to_string()));
         st.channel_messages.insert(
             "chan-tr".to_string(),
             vec![ChannelMessageInfo {
@@ -948,5 +964,119 @@ async fn rules_manage_sync_turkish_localization() {
     assert!(
         notice_desc.contains("<#chan-tr>") && notice_desc.contains("eşitlendi"),
         "expected Turkish sync notice, got {notice_desc:?}"
+    );
+}
+
+#[tokio::test]
+async fn rules_manage_sync_rejects_foreign_guild_channel_and_unverified_channel() {
+    let (router, repo, _, client) = setup_test_env();
+    repo.set("guild-1", 1, "Existing guild-1 rule").await.unwrap();
+    let t1 = Utc.with_ymd_and_hms(2026, 8, 1, 10, 0, 0).unwrap();
+    {
+        let mut st = client.state.lock().unwrap();
+        st.channel_guilds
+            .insert("chan-foreign".to_string(), Ok("guild-2".to_string()));
+        st.channel_messages.insert(
+            "chan-foreign".to_string(),
+            vec![ChannelMessageInfo {
+                id: "1".to_string(),
+                content: "1. Foreign server rule".to_string(),
+                timestamp: t1,
+                ..Default::default()
+            }],
+        );
+        st.channel_guilds.insert(
+            "chan-unverified".to_string(),
+            Err(kekse_bot::bot::client::DiscordError::Api(
+                "Missing Access".to_string(),
+            )),
+        );
+        st.channel_messages.insert(
+            "chan-unverified".to_string(),
+            vec![ChannelMessageInfo {
+                id: "2".to_string(),
+                content: "1. Secret server rule".to_string(),
+                timestamp: t1,
+                ..Default::default()
+            }],
+        );
+    }
+
+    // 1. Foreign guild via /rules-manage sync channel:chan-foreign
+    router
+        .handle_interaction(
+            client.clone(),
+            rules_manage_sub_interaction(
+                Permissions::MANAGE_GUILD,
+                "sync",
+                vec![CommandOption {
+                    name: "channel".to_string(),
+                    value: CommandOptionValue::Channel("chan-foreign".to_string()),
+                }],
+                "en-US",
+            ),
+        )
+        .await;
+
+    // 2. Foreign guild via component select rules_ui:sync_channel
+    router
+        .handle_interaction(
+            client.clone(),
+            rules_component_interaction(
+                Permissions::MANAGE_GUILD,
+                "rules_ui:sync_channel",
+                vec!["chan-foreign"],
+            ),
+        )
+        .await;
+
+    // 3. Unverified channel (Err from channel_guild_id)
+    router
+        .handle_interaction(
+            client.clone(),
+            rules_manage_sub_interaction(
+                Permissions::MANAGE_GUILD,
+                "sync",
+                vec![CommandOption {
+                    name: "channel".to_string(),
+                    value: CommandOptionValue::Channel("chan-unverified".to_string()),
+                }],
+                "en-US",
+            ),
+        )
+        .await;
+
+    let saved = repo.list("guild-1").await.unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].text, "Existing guild-1 rule");
+
+    let responses = client.responses();
+    assert_eq!(responses.len(), 3);
+    for (idx, r) in responses.iter().enumerate() {
+        let data = r.resp.data.as_ref().unwrap();
+        let text = if !data.content.is_empty() {
+            data.content.clone()
+        } else {
+            data.embeds
+                .first()
+                .map(|e| e.description.clone())
+                .unwrap_or_default()
+        };
+        assert!(
+            !text.is_empty(),
+            "expected error message in response #{idx}"
+        );
+    }
+    let foreign_desc = &responses[0].resp.data.as_ref().unwrap().embeds[0].description;
+    assert!(
+        foreign_desc.to_lowercase().contains("belong")
+            || foreign_desc.to_lowercase().contains("server"),
+        "expected foreign guild rejection notice, got {foreign_desc:?}"
+    );
+    let err_desc = &responses[2].resp.data.as_ref().unwrap().embeds[0].description;
+    assert!(
+        err_desc.to_lowercase().contains("verify")
+            || err_desc.to_lowercase().contains("access"),
+        "expected verification failure notice, got {err_desc:?}"
     );
 }

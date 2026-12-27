@@ -754,6 +754,39 @@ impl RulesService {
         update: bool,
     ) {
         let locale = Locale::from_interaction(interaction);
+        match client.channel_guild_id(channel_id).await {
+            Ok(guild_id) if guild_id == interaction.guild_id => {}
+            Ok(_) => {
+                let notice = pick(
+                    locale,
+                    "Selected channel does not belong to this server.",
+                    "Seçilen kanal bu sunucuya ait değil.",
+                    "Der ausgewählte Kanal gehört nicht zu diesem Server.",
+                );
+                self.open_manage_panel(client, interaction, update, notice)
+                    .await;
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    guild_id = %interaction.guild_id,
+                    channel_id = %channel_id,
+                    error = %err,
+                    "failed to verify rules channel guild ownership"
+                );
+                let notice = match locale {
+                    Locale::En => format!("Could not verify access to <#{channel_id}>."),
+                    Locale::Tr => format!("<#{channel_id}> kanalına erişim doğrulanamadı."),
+                    Locale::De => {
+                        format!("Zugriff auf <#{channel_id}> konnte nicht überprüft werden.")
+                    }
+                };
+                self.open_manage_panel(client, interaction, update, &notice)
+                    .await;
+                return;
+            }
+        }
+
         let messages = match client.channel_messages_list(channel_id, 100).await {
             Ok(msgs) => msgs,
             Err(err) => {

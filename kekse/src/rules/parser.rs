@@ -161,7 +161,8 @@ fn parse_heading(s: &str) -> Option<(usize, &str)> {
 }
 
 fn heading_words(text: &str) -> Vec<String> {
-    text.to_lowercase()
+    text.replace('İ', "i")
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_string)
@@ -175,17 +176,18 @@ fn is_footer_heading(text: &str) -> bool {
         "onemli",
         "note",
         "notes",
-        "not",
         "notlar",
         "disclaimer",
         "footer",
         "uyarı",
         "uyari",
         "bilgi",
-        "info",
         "signature",
     ];
     let words = heading_words(text);
+    if words.len() == 1 && words[0] == "not" {
+        return true;
+    }
     words.iter().any(|w| FOOTER_WORDS.contains(&w.as_str()))
 }
 
@@ -274,7 +276,7 @@ fn extract_numbered_rules(lines: &[&str]) -> Vec<String> {
                 if let Some(buf) = current.take() {
                     rules.push(buf);
                 }
-                if is_secondary_heading(heading_text) || is_rules_section_heading(heading_text) {
+                if is_secondary_heading(heading_text) {
                     break;
                 }
             }

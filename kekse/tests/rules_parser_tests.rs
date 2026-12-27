@@ -365,3 +365,48 @@ fn long_rule_is_truncated_to_max_rule_text_chars() {
     assert_eq!(rules[0].chars().count(), MAX_RULE_TEXT_CHARS);
     assert!(rules[0].ends_with("..."));
 }
+
+#[test]
+fn multi_section_numbered_rules_keep_all_sections() {
+    let raw = r#"## General Rules
+1. Be respectful.
+2. No spam.
+3. No NSFW.
+
+## Voice Rules
+4. Use push-to-talk if noisy.
+5. No soundboards."#;
+
+    let rules = parse_rules(raw);
+    assert_eq!(
+        rules,
+        vec![
+            "Be respectful.",
+            "No spam.",
+            "No NSFW.",
+            "Use push-to-talk if noisy.",
+            "No soundboards.",
+        ]
+    );
+}
+
+#[test]
+fn heading_with_do_not_and_info_does_not_skip_bullet_rules() {
+    let raw = r#"## Do not break these rules
+- Be kind
+- No spam"#;
+
+    let rules = parse_rules(raw);
+    assert_eq!(rules, vec!["Be kind", "No spam"]);
+
+    let info_heading = r#"## Server Info and Guidelines
+- Stay polite
+- Keep it clean"#;
+    assert_eq!(parse_rules(info_heading), vec!["Stay polite", "Keep it clean"]);
+
+    let turkish_important = r#"## Rules
+- Be nice
+## İMPORTANT
+- Violations lead to a ban"#;
+    assert_eq!(parse_rules(turkish_important), vec!["Be nice"]);
+}
