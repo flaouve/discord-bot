@@ -141,7 +141,10 @@ impl SerenityAdapter {
             .get(&url)
             .send()
             .await
-            .map_err(|e| DiscordError::Api(format!("Failed to fetch Discord template: {e}")))?;
+            .map_err(|e| {
+                warn!(code = %normalized_code, error = %e, "failed to fetch Discord template");
+                DiscordError::Api("Failed to fetch Discord template. Please try again later.".to_string())
+            })?;
 
         let status = resp.status();
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -437,10 +440,9 @@ impl DiscordClient for SerenityAdapter {
         channel_id: &str,
         data: MessageSend,
     ) -> Result<(), DiscordError> {
-        let _ = self
-            .channel_message_send_returning_id(channel_id, data)
-            .await?;
-        Ok(())
+        self.channel_message_send_returning_id(channel_id, data)
+            .await
+            .map(|_| ())
     }
 
     async fn channel_message_send_returning_id(
@@ -965,23 +967,60 @@ impl DiscordClient for SerenityAdapter {
             }
         }
         if let Some(ref topic) = spec.topic {
-            if !topic.is_empty() {
+            if !topic.is_empty()
+                && matches!(
+                    spec.kind,
+                    ChannelType::GuildText
+                        | ChannelType::GuildNews
+                        | ChannelType::GuildForum
+                        | ChannelType::GuildMedia
+                        | ChannelType::GuildStageVoice
+                )
+            {
                 builder = builder.topic(topic);
             }
         }
         if let Some(nsfw) = spec.nsfw {
-            builder = builder.nsfw(nsfw);
+            if matches!(
+                spec.kind,
+                ChannelType::GuildText
+                    | ChannelType::GuildNews
+                    | ChannelType::GuildForum
+                    | ChannelType::GuildMedia
+                    | ChannelType::GuildVoice
+            ) {
+                builder = builder.nsfw(nsfw);
+            }
         }
         if let Some(rl) = spec.rate_limit_per_user {
-            builder = builder.rate_limit_per_user(rl);
+            if matches!(
+                spec.kind,
+                ChannelType::GuildText
+                    | ChannelType::GuildForum
+                    | ChannelType::GuildMedia
+                    | ChannelType::GuildVoice
+                    | ChannelType::GuildStageVoice
+            ) {
+                builder = builder.rate_limit_per_user(rl);
+            }
         }
         if let Some(br) = spec.bitrate {
-            if br >= 8000 {
+            if br >= 8000
+                && matches!(
+                    spec.kind,
+                    ChannelType::GuildVoice | ChannelType::GuildStageVoice
+                )
+            {
                 builder = builder.bitrate(br);
             }
         }
         if let Some(ul) = spec.user_limit {
-            builder = builder.user_limit(u32::from(ul));
+            if matches!(
+                spec.kind,
+                ChannelType::GuildVoice | ChannelType::GuildStageVoice
+            ) {
+                builder = builder.user_limit(u32::from(ul));
+            }
         }
         if !spec.permission_overwrites.is_empty() {
             let mut ows = Vec::with_capacity(spec.permission_overwrites.len());

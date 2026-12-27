@@ -17,9 +17,8 @@ use crate::bot::{
 use crate::config::SnapshotsConfig;
 use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{
-    BypassScope, BypassTargetKind, GuildRepo, GuildSettings, LogRepo, NewTicketCategory,
-    PendingConfirmation, SecurityRepo, SecuritySettings, SnapshotPeriod, SnapshotRecord,
-    TicketRepo, WhitelistEntry,
+    BypassScope, BypassTargetKind, GuildRepo, LogRepo, NewTicketCategory, PendingConfirmation,
+    SecurityRepo, SnapshotPeriod, SnapshotRecord, TicketRepo, WhitelistEntry,
 };
 
 use super::{
@@ -1056,7 +1055,14 @@ impl TemplateService {
                 } else {
                     Some(ch_spec.topic.to_string())
                 },
-                nsfw: Some(ch_spec.nsfw),
+                nsfw: if matches!(
+                    ch_spec.kind,
+                    ChannelType::GuildStageVoice | ChannelType::GuildCategory
+                ) {
+                    None
+                } else {
+                    Some(ch_spec.nsfw)
+                },
                 rate_limit_per_user: None,
                 bitrate: if matches!(
                     ch_spec.kind,
@@ -1299,7 +1305,14 @@ impl TemplateService {
                 } else {
                     Some(ch.topic.clone())
                 },
-                nsfw: Some(ch.nsfw),
+                nsfw: if matches!(
+                    ch.kind,
+                    ChannelType::GuildStageVoice | ChannelType::GuildCategory
+                ) {
+                    None
+                } else {
+                    Some(ch.nsfw)
+                },
                 rate_limit_per_user: if ch.rate_limit_per_user > 0 {
                     Some(ch.rate_limit_per_user)
                 } else {
@@ -1401,22 +1414,22 @@ impl TemplateService {
         let jailed_role_id = role_map.get("Jailed").cloned().unwrap_or_default();
 
         // 1. GuildRepo
-        let mut gs = self
-            .guilds
-            .get(guild_id)
-            .await
-            .unwrap_or_else(|_| GuildSettings {
-                guild_id: guild_id.to_string(),
-                ..Default::default()
-            });
-        if !modlog_id.is_empty() {
-            gs.modlog_channel_id = modlog_id.clone();
-        }
-        if !welcome_id.is_empty() {
-            gs.welcome_channel_id = welcome_id;
-        }
-        if let Err(err) = self.guilds.upsert(gs).await {
-            warnings.push(format!("Failed to wire guild settings: {err}"));
+        match self.guilds.get(guild_id).await {
+            Ok(mut gs) => {
+                if !modlog_id.is_empty() {
+                    gs.modlog_channel_id = modlog_id.clone();
+                }
+                if !welcome_id.is_empty() {
+                    gs.welcome_channel_id = welcome_id;
+                }
+                if let Err(err) = self.guilds.upsert(gs).await {
+                    warnings.push(format!("Failed to wire guild settings: {err}"));
+                }
+            }
+            Err(err) => {
+                tracing::warn!(guild_id, error = %err, "failed to load guild settings during test template wiring");
+                warnings.push("Failed to load guild settings for auto-wiring; skipped.".to_string());
+            }
         }
 
         // 2. LogRepo single channel
@@ -1427,33 +1440,36 @@ impl TemplateService {
         }
 
         // 3. SecurityRepo (keep anti_raid_enabled == false!)
-        let mut sec = self
-            .security
-            .get_settings(guild_id)
-            .await
-            .unwrap_or_else(|_| SecuritySettings::default_for(guild_id));
-        let security_log_id = channel_ids
-            .get("security-log")
-            .cloned()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| modlog_id.clone());
-        sec.security_log_channel_id = security_log_id;
-        sec.honeypot_channel_id = honeypot_id;
-        sec.quarantine_role_id = quarantined_role_id;
-        sec.quarantine_channel_ids = if quarantine_room_id.is_empty() {
-            Vec::new()
-        } else {
-            vec![quarantine_room_id]
-        };
-        sec.jail_role_id = jailed_role_id;
-        sec.jail_channel_ids = if jail_appeal_id.is_empty() {
-            Vec::new()
-        } else {
-            vec![jail_appeal_id]
-        };
-        sec.anti_raid_enabled = false;
-        if let Err(err) = self.security.upsert_settings(sec).await {
-            warnings.push(format!("Failed to wire security settings: {err}"));
+        match self.security.get_settings(guild_id).await {
+            Ok(mut sec) => {
+                let security_log_id = channel_ids
+                    .get("security-log")
+                    .cloned()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| modlog_id.clone());
+                sec.security_log_channel_id = security_log_id;
+                sec.honeypot_channel_id = honeypot_id;
+                sec.quarantine_role_id = quarantined_role_id;
+                sec.quarantine_channel_ids = if quarantine_room_id.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![quarantine_room_id]
+                };
+                sec.jail_role_id = jailed_role_id;
+                sec.jail_channel_ids = if jail_appeal_id.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![jail_appeal_id]
+                };
+                sec.anti_raid_enabled = false;
+                if let Err(err) = self.security.upsert_settings(sec).await {
+                    warnings.push(format!("Failed to wire security settings: {err}"));
+                }
+            }
+            Err(err) => {
+                tracing::warn!(guild_id, error = %err, "failed to load security settings during test template wiring");
+                warnings.push("Failed to load security settings for auto-wiring; skipped.".to_string());
+            }
         }
 
         // 4. Whitelist entry for Trusted (Bypass)
@@ -1987,39 +2003,41 @@ fn format_category_name(
         TemplateStyle::Plain => plain.to_string(),
         TemplateStyle::Ascii => {
             let (left, right) = if is_first {
-                ("┌──", "──┐")
+                ("╔═", "═╗")
             } else if is_last {
-                ("└──", "──┘")
+                ("╚═", "═╝")
             } else {
-                ("├──", "──┤")
+                ("╠═", "═╣")
             };
-            format!("{left}[{ascii_tag}]── {plain} {right}")
+            let cat_tag = match ascii_tag {
+                "!" => "¶.¶",
+                ":" => "•‿•",
+                "+" => "◈.◈",
+                "=" => "♪.♪",
+                "*" => "★.★",
+                ">" => "°ロ°",
+                other => other,
+            };
+            format!("{left}〔{cat_tag}〕═ {plain} {right}")
         }
     }
 }
 
-fn discord_safe_ascii_tag(ascii_tag: &'static str) -> String {
-    let mapped = match ascii_tag {
-        ":|" => "info",
-        "§" => "rules",
-        ":=" => "ann",
-        ">>" => "chat",
-        "::" => "gen",
-        "??" => "help",
-        "[]" => "media",
-        "**" => "vip",
-        "$_" => "cmd",
-        "##" => "sec",
-        "!!" => "jail",
-        "<>" => "ticket",
-        "!?" => "trap",
+fn creative_ascii_tag(ascii_tag: &'static str) -> &'static str {
+    match ascii_tag {
+        ":|" => "•‿•",
+        "§" => "§.§",
+        ":=" => "◈.◈",
+        ">>" => "✦.✦",
+        "::" => "^.^",
+        "??" => "◔.◔",
+        "[]" => "o.O",
+        "**" => "¬_¬",
+        "$_" => "◉_◉",
+        "~=" => "^.^",
+        "<))" => "°▽°",
         other => other,
-    };
-    mapped
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    }
 }
 
 fn format_channel_name(
@@ -2040,15 +2058,11 @@ fn format_channel_name(
         }
         TemplateStyle::Plain => base_name.to_string(),
         TemplateStyle::Ascii => {
-            if matches!(kind, ChannelType::GuildVoice | ChannelType::GuildStageVoice) {
-                format!("{ascii_tag} {base_name}")
-            } else {
-                let tag = discord_safe_ascii_tag(ascii_tag);
-                if tag.is_empty() {
-                    base_name.to_string()
-                } else {
-                    format!("{tag}-{base_name}")
-                }
+            let tag = creative_ascii_tag(ascii_tag);
+            match kind {
+                ChannelType::GuildVoice => format!("~〔{tag}〕~ {base_name}"),
+                ChannelType::GuildStageVoice => format!("♪〔{tag}〕♪ {base_name}"),
+                _ => format!("{tag}─{base_name}"),
             }
         }
     }
@@ -2119,10 +2133,10 @@ fn ensure_security_roles(roles: &mut Vec<TemplateRoleSpec>) {
 }
 
 fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
-    CategoryDraft::new("🛡️", "#", "restricted-and-tickets")
+    CategoryDraft::new("🛡️", "ಠ_ಠ", "restricted-and-tickets")
         .ch(
             "🔒",
-            "##",
+            "ಠ_ಠ",
             "quarantine-room",
             ChannelType::GuildText,
             "Quarantined members room",
@@ -2130,7 +2144,7 @@ fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
         )
         .ch(
             "⚖️",
-            "!!",
+            "〒.〒",
             "jail-appeal",
             ChannelType::GuildText,
             "Jailed members appeal room",
@@ -2138,7 +2152,7 @@ fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
         )
         .ch(
             "🎫",
-            "<>",
+            "✧.✧",
             "tickets-panel",
             ChannelType::GuildText,
             "Support & appeal ticket panel",
@@ -2146,7 +2160,7 @@ fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
         )
         .ch(
             "🍯",
-            "!?",
+            "°o°",
             "honeypot",
             ChannelType::GuildText,
             "DO NOT MESSAGE HERE — Automated Honeypot Trap Channel",
@@ -2156,21 +2170,21 @@ fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
 
 fn logs_hub_category(staff_roles: &[&'static str]) -> CategoryDraft {
     let ow = || restrict_q_j(staff_only(staff_roles));
-    CategoryDraft::new("📜", "~", "logs-hub")
-        .ch("🛡️", "L1", "mod-log", ChannelType::GuildText, "Moderation logs (ban, kick, timeout, warn)", ow())
-        .ch("🚨", "L2", "security-log", ChannelType::GuildText, "Security, anti-raid, anti-nuke & honeypot alerts", ow())
-        .ch("✉️", "L3", "messages-log", ChannelType::GuildText, "Message create, edit, delete & pin logs", ow())
-        .ch("😀", "L4", "reactions-log", ChannelType::GuildText, "Reaction add/remove/clear logs", ow())
-        .ch("🧵", "L5", "threads-log", ChannelType::GuildText, "Thread create, update, delete & member logs", ow())
-        .ch("👤", "L6", "member-log", ChannelType::GuildText, "Member join/leave, profile, role & boost logs", ow())
-        .ch("🟢", "L7", "presence-log", ChannelType::GuildText, "Presence, game, music & status logs", ow())
-        .ch("⌨️", "L8", "typing-log", ChannelType::GuildText, "Typing start logs", ow())
-        .ch("🎙️", "L9", "voice-log", ChannelType::GuildText, "Voice & stage activity logs", ow())
-        .ch("🏛️", "LA", "server-log", ChannelType::GuildText, "Server, channel, role, invite & emoji logs", ow())
-        .ch("📅", "LB", "events-log", ChannelType::GuildText, "Scheduled event & RSVP logs", ow())
-        .ch("🤖", "LC", "automod-log", ChannelType::GuildText, "AutoMod rule & action logs", ow())
-        .ch("🔌", "LD", "integrations-log", ChannelType::GuildText, "Webhook, integration & command audit logs", ow())
-        .ch("🗂️", "LE", "tickets-logs", ChannelType::GuildText, "Ticket transcript logs (.txt & HTML)", ow())
+    CategoryDraft::new("📜", "#.#", "logs-hub")
+        .ch("🛡️", "ಠ_ಠ", "mod-log", ChannelType::GuildText, "Moderation logs (ban, kick, timeout, warn)", ow())
+        .ch("🚨", "°ロ°", "security-log", ChannelType::GuildText, "Security, anti-raid, anti-nuke & honeypot alerts", ow())
+        .ch("✉️", "✎.✎", "messages-log", ChannelType::GuildText, "Message create, edit, delete & pin logs", ow())
+        .ch("😀", "^‿^", "reactions-log", ChannelType::GuildText, "Reaction add/remove/clear logs", ow())
+        .ch("🧵", "≈.≈", "threads-log", ChannelType::GuildText, "Thread create, update, delete & member logs", ow())
+        .ch("👤", "•.•", "member-log", ChannelType::GuildText, "Member join/leave, profile, role & boost logs", ow())
+        .ch("🟢", "◈.◈", "presence-log", ChannelType::GuildText, "Presence, game, music & status logs", ow())
+        .ch("⌨️", "…_…", "typing-log", ChannelType::GuildText, "Typing start logs", ow())
+        .ch("🎙️", "♪.♪", "voice-log", ChannelType::GuildText, "Voice & stage activity logs", ow())
+        .ch("🏛️", "╬.╬", "server-log", ChannelType::GuildText, "Server, channel, role, invite & emoji logs", ow())
+        .ch("📅", "★.★", "events-log", ChannelType::GuildText, "Scheduled event & RSVP logs", ow())
+        .ch("🤖", "◉.◉", "automod-log", ChannelType::GuildText, "AutoMod rule & action logs", ow())
+        .ch("🔌", "∞.∞", "integrations-log", ChannelType::GuildText, "Webhook, integration & command audit logs", ow())
+        .ch("🗂️", "¶.¶", "tickets-logs", ChannelType::GuildText, "Ticket transcript logs (.txt & HTML)", ow())
 }
 
 fn finalize_template(
@@ -2927,7 +2941,8 @@ mod tests {
         assert!(emoji.categories[0].contains('・'));
         assert!(!plain.categories[0].contains("┌──"));
         assert!(!plain.categories[0].contains('🧪'));
-        assert!(ascii.categories[0].contains("[¶.¶]") || ascii.categories[0].contains('['));
+        assert!(ascii.categories[0].contains("〔¶.¶〕"));
+        assert!(ascii.categories.last().unwrap().contains("〔#.#〕"));
 
         let emoji_rules = emoji.channels.iter().find(|c| c.base_name == "rules").unwrap();
         let plain_rules = plain.channels.iter().find(|c| c.base_name == "rules").unwrap();
@@ -2936,6 +2951,22 @@ mod tests {
         assert_ne!(plain_rules.name, ascii_rules.name);
         assert_ne!(emoji_rules.name, ascii_rules.name);
         assert_eq!(plain_rules.name, "rules");
+        assert_eq!(ascii_rules.name, "§.§─rules");
+
+        let gs_ascii = build_template_with_style(TemplateId::GameStudio, TemplateStyle::Ascii);
+        let ann = gs_ascii.channels.iter().find(|c| c.base_name == "announcements").unwrap();
+        let stage = gs_ascii.channels.iter().find(|c| c.base_name == "Playtest Stage").unwrap();
+        let modlog = gs_ascii.channels.iter().find(|c| c.base_name == "mod-log").unwrap();
+        assert_eq!(ann.name, "✦.✦─announcements");
+        assert_eq!(stage.name, "♪〔°▽°〕♪ Playtest Stage");
+        assert_eq!(modlog.name, "ಠ_ಠ─mod-log");
+        assert!(!gs_ascii.channels.iter().any(|c| {
+            c.name.starts_with("L1")
+                || c.name.starts_with("L2")
+                || c.name.starts_with("chat-")
+                || c.name.starts_with("gen-")
+                || c.name.starts_with("cmd-")
+        }));
     }
 
     #[tokio::test]

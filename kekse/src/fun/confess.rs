@@ -48,11 +48,21 @@ impl ConfessService {
 
     fn check_rate_limit(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
         let mut guard = self.rate_limiter.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.len() > CONFESS_MAX_TRACKED_USERS {
+        if guard.len() >= CONFESS_MAX_TRACKED_USERS {
             guard.retain(|_, q| {
                 q.back()
                     .is_some_and(|t| now.saturating_duration_since(*t) < CONFESS_HOURLY_WINDOW)
             });
+            // Enforce a hard cap even when all tracked entries are still within the active window.
+            if guard.len() >= CONFESS_MAX_TRACKED_USERS && !guard.contains_key(user_id) {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied())
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
         }
         let q = guard.entry(user_id.to_string()).or_default();
         while q

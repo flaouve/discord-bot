@@ -1577,18 +1577,25 @@ pub(crate) async fn create_channel_with_fallback(
             let Some(fb) = fallback_kind else {
                 return Err(err.to_string());
             };
-            warnings.push(format!(
-                "Channel #{} ({:?}) fell back to {:?}: {err}",
-                spec.name, orig_kind, fb
-            ));
             let mut fb_spec = spec;
             fb_spec.kind = fb;
-            queue
+            let orig_name = fb_spec.name.clone();
+            match queue
                 .run(guild_id, || {
                     client.guild_channel_create(guild_id, fb_spec.clone())
                 })
                 .await
-                .map_err(|e| e.to_string())
+            {
+                Ok(created) => {
+                    warnings.push(format!(
+                        "Channel #{orig_name} ({orig_kind:?}) fell back to {fb:?}: {err}"
+                    ));
+                    Ok(created)
+                }
+                Err(fb_err) => Err(format!(
+                    "{orig_kind:?} failed ({err}); {fb:?} fallback failed ({fb_err})"
+                )),
+            }
         }
     }
 }

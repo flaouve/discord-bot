@@ -240,7 +240,10 @@ impl ConfirmationService {
             .repo
             .consume(token_id, guild_id, actor_id, now_ms)
             .await
-            .map_err(|e| format!("Failed to verify confirmation token: {e}"))?;
+            .map_err(|e| {
+                tracing::warn!(token_id, guild_id, error = %e, "failed to verify confirmation token");
+                "Failed to verify confirmation token. Please try again later.".to_string()
+            })?;
 
         consumed.ok_or_else(|| {
             "Confirmation expired, already used, or belongs to a different administrator."
