@@ -254,13 +254,14 @@ fn build_app_registers_expected_commands_and_no_mute() {
         "truthordare",
         "wouldyourather",
         "guess",
+        "tempvoice",
     ] {
         assert!(
             cmds.contains_key(required),
             "expected command {required:?} to be registered"
         );
     }
-    assert_eq!(cmds.len(), 54);
+    assert_eq!(cmds.len(), 55);
 
     let settings = &cmds["settings"];
     assert_eq!(settings.options.len(), 1);
