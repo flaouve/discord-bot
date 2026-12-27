@@ -999,12 +999,18 @@ async fn handle_jail_button(
             return;
         }
         Err(err) => {
-            let msg = match locale {
-                Locale::En => format!("Could not resolve inmate avatar: {err}"),
-                Locale::Tr => format!("Mahkûmun avatarı çözümlenemedi: {err}"),
-                Locale::De => format!("Der Avatar des Häftlings konnte nicht aufgelöst werden: {err}"),
-            };
-            send_ephemeral_followup(client.as_ref(), &interaction, &msg).await;
+            error!(error = %err, target_id = %target_id, "failed to resolve inmate avatar for bail");
+            send_ephemeral_followup(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Could not resolve inmate avatar.",
+                    "Mahkûmun avatarı çözümlenemedi.",
+                    "Der Avatar des Häftlings konnte nicht aufgelöst werden.",
+                ),
+            )
+            .await;
             return;
         }
     };

@@ -271,7 +271,7 @@ impl SocialService {
                             .to_string(),
                             description: match locale {
                                 Locale::En => format!(
-                                    "<@{invoker_id}> is proposing to <@{target_id}> with a **{ring}**!\n\nWill you accept?"
+                                    "<@{invoker_id}> is proposing to <@{target_id}> with a **{ring_display}**!\n\nWill you accept?"
                                 ),
                                 Locale::Tr => format!(
                                     "<@{invoker_id}>, <@{target_id}> kullanıcısına **{ring_display}** ile evlilik teklif ediyor!\n\nKabul ediyor musun?"
@@ -603,8 +603,8 @@ impl SocialService {
                             .to_string(),
                         description: match locale {
                             Locale::En => format!(
-                                "<@{}> and <@{}> are now married with a **{}**!",
-                                record.user_a, record.user_b, record.ring
+                                "<@{}> and <@{}> are now married with a **{ring_display}**!",
+                                record.user_a, record.user_b
                             ),
                             Locale::Tr => format!(
                                 "<@{}> ve <@{}> artık **{ring_display}** ile evli!",
@@ -934,9 +934,8 @@ impl SocialService {
                 let ring_display = localize_ring(&m.ring, locale);
                 match locale {
                     Locale::En => format!(
-                        "<@{}> • {} ({days}d {hours}h)",
-                        m.partner_of(target_id),
-                        m.ring
+                        "<@{}> • {ring_display} ({days}d {hours}h)",
+                        m.partner_of(target_id)
                     ),
                     Locale::Tr => format!(
                         "<@{}> • {ring_display} ({days}g {hours}sa)",

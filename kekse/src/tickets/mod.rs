@@ -1198,13 +1198,16 @@ impl TicketService {
                 }
                 return Err(match err {
                     StoreError::Validation(msg) => msg,
-                    other => match locale {
-                        Locale::En => format!("Failed to record ticket in database: {other}"),
-                        Locale::Tr => format!("Destek bileti veritabanına kaydedilemedi: {other}"),
-                        Locale::De => {
-                            format!("Ticket konnte nicht in der Datenbank gespeichert werden: {other}")
-                        }
-                    },
+                    other => {
+                        warn!(guild_id, error = %other, "failed to record ticket in database");
+                        pick(
+                            locale,
+                            "Failed to record ticket in database. Please try again later.",
+                            "Destek bileti veritabanına kaydedilemedi. Lütfen daha sonra tekrar deneyin.",
+                            "Ticket konnte nicht in der Datenbank gespeichert werden. Bitte versuche es später erneut.",
+                        )
+                        .to_string()
+                    }
                 });
             }
         };
@@ -1814,13 +1817,13 @@ impl TicketService {
                 warn!(guild_id = %interaction.guild_id, channel_id = %ch_id, error = %err, "failed to upload ticket transcript");
                 match locale {
                     Locale::En => {
-                        format!("Transcript upload to <#{ch_id}> failed ({err}); kept in DB.")
+                        format!("Transcript upload to <#{ch_id}> failed; kept in DB.")
                     }
                     Locale::Tr => format!(
-                        "Transkript <#{ch_id}> kanalına yüklenemedi ({err}); veritabanında saklandı."
+                        "Transkript <#{ch_id}> kanalına yüklenemedi; veritabanında saklandı."
                     ),
                     Locale::De => format!(
-                        "Transkript-Upload nach <#{ch_id}> fehlgeschlagen ({err}); in der Datenbank gespeichert."
+                        "Transkript-Upload nach <#{ch_id}> fehlgeschlagen; in der Datenbank gespeichert."
                     ),
                 }
             } else {

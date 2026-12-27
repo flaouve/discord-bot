@@ -312,7 +312,12 @@ impl SecurityService {
             reply_ephemeral(
                 client.as_ref(),
                 &interaction,
-                "This command can only be used inside a server.",
+                pick(
+                    locale,
+                    "This command can only be used inside a server.",
+                    "Bu komut yalnızca bir sunucuda kullanılabilir.",
+                    "Dieser Befehl kann nur innerhalb eines Servers verwendet werden.",
+                ),
             )
             .await;
             return;

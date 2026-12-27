@@ -704,3 +704,39 @@ async fn bypass_commands_and_panel_localized_across_en_tr_de() {
         "Security Bypass List"
     );
 }
+
+#[tokio::test]
+async fn security_and_bypass_guild_only_guards_are_localized() {
+    let app = kekse_bot::build_app(open_memory_db(), "Kekse");
+    let client = Arc::new(FakeClient::new(BOT_ID));
+
+    for (loc, expected) in [
+        ("tr", "sunucuda"),
+        ("de", "Servers"),
+        ("en-US", "inside a server"),
+    ] {
+        app.security_svc
+            .handle_security(
+                client.clone(),
+                slash_loc(ADMIN_ID, 0, "", loc, "security", vec![]),
+            )
+            .await;
+        assert!(
+            response_content(&last_response(&client)).contains(expected),
+            "security DM guard for locale {loc} did not contain {expected:?}: {}",
+            response_content(&last_response(&client))
+        );
+
+        app.security_svc
+            .handle_bypass(
+                client.clone(),
+                slash_loc(ADMIN_ID, 0, "", loc, "bypass", vec![]),
+            )
+            .await;
+        assert!(
+            response_content(&last_response(&client)).contains(expected),
+            "bypass DM guard for locale {loc} did not contain {expected:?}: {}",
+            response_content(&last_response(&client))
+        );
+    }
+}

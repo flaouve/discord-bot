@@ -338,7 +338,8 @@ impl RulesService {
                         self.open_manage_panel(client, interaction, true, &notice)
                             .await;
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to remove rule via panel");
                         reply_ephemeral(
                             client,
                             interaction,
@@ -476,7 +477,8 @@ impl RulesService {
                         self.open_manage_panel(client, interaction, true, &notice)
                             .await;
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to save rule via panel");
                         reply_ephemeral(
                             client,
                             interaction,
@@ -539,7 +541,8 @@ impl RulesService {
                         };
                         reply_ephemeral(client, interaction, &msg).await;
                     }
-                    Err(_) => {
+                    Err(err) => {
+                        tracing::warn!(guild_id = %interaction.guild_id, error = %err, "failed to remove rule via panel");
                         reply_ephemeral(
                             client,
                             interaction,
