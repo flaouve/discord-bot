@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
+use crate::bot::embed::{sanitize_embed_bounds, status_badge};
 use crate::bot::router::{has_permission, reply_ephemeral, Router};
 use crate::bot::types::{
     ActionRow, ButtonStyle, ChannelType, CommandDef, CommandKind, CommandOptionDef,
@@ -299,13 +300,11 @@ impl ConfessService {
         }
 
         let approval_text = if updated.approval_channel_id.is_empty() {
-            pick(locale, "Not set", "Ayarlanmadı", "Nicht festgelegt").to_string()
+            pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht festgelegt").to_string()
         } else {
-            format!("<#{}>", updated.approval_channel_id)
+            format!("🟢 <#{}>", updated.approval_channel_id)
         };
-        let yes = pick(locale, "Yes", "Evet", "Ja");
-        let no = pick(locale, "No", "Hayır", "Nein");
-        let embed = Embed {
+        let mut embed = Embed {
             title: pick(
                 locale,
                 "Confessions Configured",
@@ -318,7 +317,7 @@ impl ConfessService {
                 EmbedField {
                     name: pick(locale, "Public Channel", "Genel Kanal", "Öffentlicher Kanal")
                         .to_string(),
-                    value: format!("<#{}>", updated.channel_id),
+                    value: format!("🟢 <#{}>", updated.channel_id),
                     inline: true,
                 },
                 EmbedField {
@@ -335,7 +334,7 @@ impl ConfessService {
                         "Freigabe erforderlich",
                     )
                     .to_string(),
-                    value: if updated.require_approval { yes } else { no }.to_string(),
+                    value: status_badge(updated.require_approval).to_string(),
                     inline: true,
                 },
                 EmbedField {
@@ -346,17 +345,33 @@ impl ConfessService {
                         "Antworten erlauben",
                     )
                     .to_string(),
-                    value: if updated.allow_replies { yes } else { no }.to_string(),
+                    value: status_badge(updated.allow_replies).to_string(),
                     inline: true,
                 },
             ],
             ..Default::default()
         };
+        sanitize_embed_bounds(&mut embed);
 
         let resp = InteractionResponse {
             kind: InteractionResponseType::ChannelMessageWithSource,
             data: Some(InteractionResponseData {
                 embeds: vec![embed],
+                components: vec![ActionRow {
+                    components: vec![Component::Button {
+                        custom_id: "settings_ui:nav:confessions".to_string(),
+                        label: pick(
+                            locale,
+                            "Open in Settings",
+                            "Ayarlarda Aç",
+                            "In Einstellungen öffnen",
+                        )
+                        .to_string(),
+                        style: ButtonStyle::Secondary,
+                        disabled: false,
+                        url: None,
+                    }],
+                }],
                 flags: EPHEMERAL_FLAG,
                 ..Default::default()
             }),

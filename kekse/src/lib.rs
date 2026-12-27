@@ -305,6 +305,7 @@ pub fn build_app_with_config(
         temp_voice_svc: Some(temp_voice_svc.clone()),
         button_roles_repo: Some(button_roles_repo.clone()),
         button_roles_svc: Some(button_roles_svc.clone()),
+        fun_repo: Some(fun_repo.clone()),
     });
 
     WiredApp {
@@ -534,6 +535,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         temp_voice_svc: Some(temp_voice_svc.clone()),
         button_roles_repo: Some(button_roles_repo.clone()),
         button_roles_svc: Some(button_roles_svc.clone()),
+        fun_repo: Some(fun_repo.clone()),
     });
 
     WiredApp {

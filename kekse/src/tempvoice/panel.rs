@@ -457,18 +457,18 @@ impl TempVoiceService {
         };
 
         let creator_value = if settings.creator_channel_id.is_empty() {
-            pick(locale, "Not configured", "Ayarlanmadi", "Nicht eingerichtet").to_string()
+            pick(locale, "⚪ Not configured", "⚪ Ayarlanmadı", "⚪ Nicht eingerichtet").to_string()
         } else {
-            format!("<#{}>", settings.creator_channel_id)
+            format!("🟢 <#{}>", settings.creator_channel_id)
         };
         let limit_value = if settings.default_user_limit == 0 {
-            pick(locale, "Unlimited", "Sinirsiz", "Unbegrenzt").to_string()
+            pick(locale, "Unlimited", "Sınırsız", "Unbegrenzt").to_string()
         } else {
             settings.default_user_limit.to_string()
         };
         let defaults_value = match locale {
             Locale::En => format!("Limit: {limit_value} • {} kbps", settings.default_bitrate_kbps),
-            Locale::Tr => format!("Sinir: {limit_value} • {} kbps", settings.default_bitrate_kbps),
+            Locale::Tr => format!("Sınır: {limit_value} • {} kbps", settings.default_bitrate_kbps),
             Locale::De => format!("Limit: {limit_value} • {} kbps", settings.default_bitrate_kbps),
         };
 
@@ -477,7 +477,7 @@ impl TempVoiceService {
             description: pick(
                 locale,
                 "Join the creator channel to spin up your own voice room. Use the controls below while inside your room to rename it, adjust limits, manage access, or transfer ownership.",
-                "Kendi ses odani olusturmak icin olusturma kanalina katil. Odandayken asagidaki kontrollerle adini degistirebilir, sinirlari ayarlayabilir, erisimi yonetebilir veya sahipligi aktarabilirsin.",
+                "Kendi ses odanı oluşturmak için oluşturma kanalına katıl. Odandayken aşağıdaki kontrollerle adını değiştirebilir, sınırları ayarlayabilir, erişimi yönetebilir veya sahipliği aktarabilirsin.",
                 "Tritt dem Erstellungs-Kanal bei, um deinen eigenen Sprachraum zu erstellen. Nutze die Bedienelemente unten in deinem Raum, um Namen, Limits, Zugriff oder Besitz zu verwalten.",
             )
             .to_string(),
@@ -488,13 +488,13 @@ impl TempVoiceService {
                     inline: true,
                 },
                 EmbedField {
-                    name: pick(locale, "Creator Channel", "Olusturma Kanali", "Erstellungs-Kanal")
+                    name: pick(locale, "Creator Channel", "Oluşturma Kanalı", "Erstellungs-Kanal")
                         .to_string(),
                     value: creator_value,
                     inline: true,
                 },
                 EmbedField {
-                    name: pick(locale, "Defaults", "Varsayilanlar", "Standards").to_string(),
+                    name: pick(locale, "Defaults", "Varsayılanlar", "Standards").to_string(),
                     value: defaults_value,
                     inline: true,
                 },
@@ -503,8 +503,8 @@ impl TempVoiceService {
                     value: pick(
                         locale,
                         "Rename, limit, bitrate, lock/hide, claim, kick, transfer, delete, permit, and reject.",
-                        "Adlandir, sinir, bit hizi, kilitle/gizle, devral, cikar, aktar, sil, izin ver ve engelle.",
-                        "Umbenennen, Limit, Bitrate, Sperren/Verstecken, Uebernehmen, Kicken, Uebergeben, Loeschen, Erlauben und Ablehnen.",
+                        "Adlandır, sınır, bit hızı, kilitle/gizle, devral, çıkar, aktar, sil, izin ver ve engelle.",
+                        "Umbenennen, Limit, Bitrate, Sperren/Verstecken, Übernehmen, Kicken, Übergeben, Löschen, Erlauben und Ablehnen.",
                     )
                     .to_string(),
                     inline: false,
@@ -526,28 +526,28 @@ impl TempVoiceService {
                 components: vec![
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}rename"),
-                        label: pick(locale, "Rename", "Adlandir", "Umbenennen").to_string(),
+                        label: pick(locale, "Rename", "Adlandır", "Umbenennen").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}limit"),
-                        label: pick(locale, "Limit", "Sinir", "Limit").to_string(),
+                        label: pick(locale, "Limit", "Sınır", "Limit").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}bitrate"),
-                        label: pick(locale, "Bitrate", "Bit Hizi", "Bitrate").to_string(),
+                        label: pick(locale, "Bitrate", "Bit Hızı", "Bitrate").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}lock"),
-                        label: pick(locale, "Lock / Unlock", "Kilitle / Ac", "Sperren / Oeffnen")
+                        label: pick(locale, "Lock / Unlock", "Kilitle / Aç", "Sperren / Öffnen")
                             .to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
@@ -558,7 +558,7 @@ impl TempVoiceService {
                         label: pick(
                             locale,
                             "Hide / Unhide",
-                            "Gizle / Goster",
+                            "Gizle / Göster",
                             "Verstecken / Zeigen",
                         )
                         .to_string(),
@@ -572,28 +572,28 @@ impl TempVoiceService {
                 components: vec![
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}claim"),
-                        label: pick(locale, "Claim", "Devral", "Uebernehmen").to_string(),
+                        label: pick(locale, "Claim", "Devral", "Übernehmen").to_string(),
                         style: ButtonStyle::Primary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}kick"),
-                        label: pick(locale, "Kick", "Cikar", "Kicken").to_string(),
+                        label: pick(locale, "Kick", "Çıkar", "Kicken").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}transfer"),
-                        label: pick(locale, "Transfer", "Aktar", "Uebergeben").to_string(),
+                        label: pick(locale, "Transfer", "Aktar", "Übergeben").to_string(),
                         style: ButtonStyle::Secondary,
                         disabled: false,
                         url: None,
                     },
                     Component::Button {
                         custom_id: format!("{TEMPVOICE_UI_PREFIX}delete"),
-                        label: pick(locale, "Delete", "Sil", "Loeschen").to_string(),
+                        label: pick(locale, "Delete", "Sil", "Löschen").to_string(),
                         style: ButtonStyle::Danger,
                         disabled: false,
                         url: None,
@@ -607,7 +607,7 @@ impl TempVoiceService {
                     placeholder: pick(
                         locale,
                         "Permit / trust a member",
-                        "Bir uyeye izin ver",
+                        "Bir üyeye izin ver",
                         "Mitglied erlauben / vertrauen",
                     )
                     .to_string(),

@@ -13,8 +13,8 @@ use crate::i18n::{pick, Locale};
 use crate::security::SecurityService;
 use crate::snapshot::{SnapshotService, TemplateService};
 use crate::store::{
-    ButtonRoleRepo, EscalationRepo, GuildRepo, GuildSettings, LogCategory, LogRepo, LogSettings,
-    SecurityRepo, SnapshotRepo, TempVoiceRepo, TicketRepo,
+    ButtonRoleRepo, EscalationRepo, FunRepo, GuildRepo, GuildSettings, LogCategory, LogRepo,
+    LogSettings, SecurityRepo, SnapshotRepo, TempVoiceRepo, TicketRepo,
 };
 use crate::tempvoice::TempVoiceService;
 use crate::tickets::TicketService;
@@ -35,6 +35,7 @@ pub struct SetupFeatureDeps {
     pub temp_voice_svc: Option<Arc<TempVoiceService>>,
     pub button_roles_repo: Option<Arc<ButtonRoleRepo>>,
     pub button_roles_svc: Option<Arc<ButtonRoleService>>,
+    pub fun_repo: Option<Arc<FunRepo>>,
 }
 
 #[derive(Clone)]

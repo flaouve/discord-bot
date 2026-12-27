@@ -14,7 +14,9 @@ use crate::bot::types::{
 };
 use crate::i18n::{pick, Locale};
 use crate::snapshot::templates::all_templates;
-use crate::store::{all_categories, GuildSettings, LogSettings, TempVoiceSettings};
+use crate::store::{
+    all_categories, ConfessionSettings, GuildSettings, LogSettings, TempVoiceSettings,
+};
 use crate::tempvoice::{
     sanitize_channel_name, validate_bitrate_kbps, validate_user_limit,
 };
@@ -556,6 +558,173 @@ impl SetupService {
                     client,
                     &interaction,
                     "tempvoice",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
+            "confess_ch" | "confess_approval_ch" => {
+                let Some(fun_repo) = self.features().and_then(|d| d.fun_repo.as_ref()) else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Confessions module is not configured.",
+                            "İtiraf modülü yapılandırılmamış.",
+                            "Geständnis-Modul ist nicht eingerichtet.",
+                        ),
+                    )
+                    .await;
+                    return;
+                };
+                if let Some(ch_id) = data
+                    .values
+                    .first()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Ok(ch_guild) = client.channel_guild_id(&ch_id).await {
+                        if !ch_guild.is_empty() && ch_guild != interaction.guild_id {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Selected channel must belong to this server.",
+                                    "Seçilen kanal bu sunucuya ait olmalıdır.",
+                                    "Der ausgewählte Kanal muss zu diesem Server gehören.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                    }
+                    let mut cfg = match fun_repo.get_confession_settings(&interaction.guild_id).await {
+                        Ok(c) => c,
+                        Err(err) => {
+                            error!(guild_id = %interaction.guild_id, error = %err, "confess: failed to load settings");
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Failed to load confession settings.",
+                                    "İtiraf ayarları yüklenemedi.",
+                                    "Geständniseinstellungen konnten nicht geladen werden.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                    };
+                    if action == "confess_ch" {
+                        cfg.channel_id = ch_id;
+                    } else {
+                        cfg.approval_channel_id = ch_id;
+                    }
+                    if let Err(err) = fun_repo.upsert_confession_settings(cfg).await {
+                        error!(guild_id = %interaction.guild_id, error = %err, "confess: failed to save settings");
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Failed to save confession settings.",
+                                "İtiraf ayarları kaydedilemedi.",
+                                "Geständniseinstellungen konnten nicht gespeichert werden.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "confessions",
+                    InteractionResponseType::UpdateMessage,
+                )
+                .await;
+            }
+            "confess_clear_approval" | "confess_toggle_approval" | "confess_toggle_replies" => {
+                let Some(fun_repo) = self.features().and_then(|d| d.fun_repo.as_ref()) else {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Confessions module is not configured.",
+                            "İtiraf modülü yapılandırılmamış.",
+                            "Geständnis-Modul ist nicht eingerichtet.",
+                        ),
+                    )
+                    .await;
+                    return;
+                };
+                let mut cfg = match fun_repo.get_confession_settings(&interaction.guild_id).await {
+                    Ok(c) => c,
+                    Err(err) => {
+                        error!(guild_id = %interaction.guild_id, error = %err, "confess: failed to load settings");
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Failed to load confession settings.",
+                                "İtiraf ayarları yüklenemedi.",
+                                "Geständniseinstellungen konnten nicht geladen werden.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
+                };
+                match action {
+                    "confess_clear_approval" => {
+                        cfg.approval_channel_id.clear();
+                        cfg.require_approval = false;
+                    }
+                    "confess_toggle_approval" => {
+                        if !cfg.require_approval && cfg.approval_channel_id.is_empty() {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Select an approval channel before enabling approval mode.",
+                                    "Onay modunu açmadan önce bir onay kanalı seçin.",
+                                    "Wähle zuerst einen Freigabekanal, bevor du den Freigabemodus aktivierst.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                        cfg.require_approval = !cfg.require_approval;
+                    }
+                    "confess_toggle_replies" => {
+                        cfg.allow_replies = !cfg.allow_replies;
+                    }
+                    _ => {}
+                }
+                if let Err(err) = fun_repo.upsert_confession_settings(cfg).await {
+                    error!(guild_id = %interaction.guild_id, error = %err, "confess: failed to save settings");
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Failed to save confession settings.",
+                            "İtiraf ayarları kaydedilemedi.",
+                            "Geständniseinstellungen konnten nicht gespeichert werden.",
+                        ),
+                    )
+                    .await;
+                    return;
+                }
+                self.respond_settings_section(
+                    client,
+                    &interaction,
+                    "confessions",
                     InteractionResponseType::UpdateMessage,
                 )
                 .await;
@@ -1292,6 +1461,10 @@ impl SetupService {
                 self.build_settings_tempvoice(&interaction.guild_id, locale)
                     .await
             }
+            "confessions" => {
+                self.build_settings_confessions(&interaction.guild_id, locale)
+                    .await
+            }
             _ => {
                 self.build_settings_overview(
                     client.as_ref(),
@@ -1664,6 +1837,31 @@ impl SetupService {
                     inline: true,
                 });
             }
+            if let Some(fun_repo) = deps.fun_repo.as_ref() {
+                let c_cfg = fun_repo
+                    .get_confession_settings(guild_id)
+                    .await
+                    .unwrap_or_else(|_| ConfessionSettings {
+                        guild_id: guild_id.to_string(),
+                        next_number: 1,
+                        ..Default::default()
+                    });
+                let ch_str = if c_cfg.channel_id.is_empty() {
+                    not_set.to_string()
+                } else {
+                    format!("🟢 <#{}>", c_cfg.channel_id)
+                };
+                fields.push(EmbedField {
+                    name: pick(locale, "Confessions", "İtiraflar", "Geständnisse").to_string(),
+                    value: format!(
+                        "{}: {ch_str} | {}: {}",
+                        pick(locale, "Channel", "Kanal", "Kanal"),
+                        pick(locale, "Approval", "Onay", "Freigabe"),
+                        status_badge(c_cfg.require_approval)
+                    ),
+                    inline: true,
+                });
+            }
         }
 
         let embed = Embed {
@@ -1870,6 +2068,19 @@ impl SetupService {
                                 "Configure Join-to-Create voice channels and control panel",
                                 "Katıl-Oluştur ses kanallarını ve kontrol panelini ayarla",
                                 "Join-to-Create Sprachkanäle und Bedienfeld einrichten",
+                            )
+                            .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: pick(locale, "Confessions", "İtiraflar", "Geständnisse")
+                                .to_string(),
+                            value: "confessions".to_string(),
+                            description: pick(
+                                locale,
+                                "Anonymous confession channel, approval queue & replies",
+                                "Anonim itiraf kanalı, onay sırası ve yanıt ayarları",
+                                "Anonymer Geständniskanal, Freigabe & Antworten",
                             )
                             .to_string(),
                             default: false,
@@ -2866,6 +3077,196 @@ impl SetupService {
         }
         true
     }
+    async fn build_settings_confessions(
+        &self,
+        guild_id: &str,
+        locale: Locale,
+    ) -> (Embed, Vec<ActionRow>) {
+        let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
+        let cfg = if let Some(fun_repo) = self.features().and_then(|d| d.fun_repo.as_ref()) {
+            fun_repo
+                .get_confession_settings(guild_id)
+                .await
+                .unwrap_or_else(|_| ConfessionSettings {
+                        guild_id: guild_id.to_string(),
+                        next_number: 1,
+                        ..Default::default()
+                    })
+        } else {
+            ConfessionSettings {
+                        guild_id: guild_id.to_string(),
+                        next_number: 1,
+                        ..Default::default()
+                    }
+        };
+
+        let public_str = if cfg.channel_id.is_empty() {
+            not_set.to_string()
+        } else {
+            format!("🟢 <#{}>", cfg.channel_id)
+        };
+        let approval_str = if cfg.approval_channel_id.is_empty() {
+            not_set.to_string()
+        } else {
+            format!("🟢 <#{}>", cfg.approval_channel_id)
+        };
+
+        let embed = Embed {
+            title: match locale {
+                Locale::En => format!("{} Settings — Confessions", self.bot_name),
+                Locale::Tr => format!("{} Ayarlar — İtiraflar", self.bot_name),
+                Locale::De => format!("{} Einstellungen — Geständnisse", self.bot_name),
+            },
+            description: pick(
+                locale,
+                "Configure anonymous confessions, moderation approval routing, and public reply threads.",
+                "Anonim itirafları, moderatör onay kanalını ve herkese açık yanıt ayarlarını yapılandırın.",
+                "Konfiguriere anonyme Geständnisse, Moderationsfreigaben und öffentliche Antworten.",
+            )
+            .to_string(),
+            fields: vec![
+                EmbedField {
+                    name: pick(locale, "Public Channel", "Genel Kanal", "Öffentlicher Kanal")
+                        .to_string(),
+                    value: public_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(locale, "Approval Channel", "Onay Kanalı", "Freigabekanal")
+                        .to_string(),
+                    value: approval_str,
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(
+                        locale,
+                        "Require Approval",
+                        "Onay Gereksin",
+                        "Freigabe erforderlich",
+                    )
+                    .to_string(),
+                    value: crate::bot::embed::status_badge(cfg.require_approval).to_string(),
+                    inline: true,
+                },
+                EmbedField {
+                    name: pick(
+                        locale,
+                        "Allow Replies",
+                        "Yanıtlara İzin Ver",
+                        "Antworten erlauben",
+                    )
+                    .to_string(),
+                    value: crate::bot::embed::status_badge(cfg.allow_replies).to_string(),
+                    inline: true,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let approval_btn_label = if cfg.require_approval {
+            pick(locale, "Approval: ON", "Onay: AÇIK", "Freigabe: AN")
+        } else {
+            pick(locale, "Approval: OFF", "Onay: KAPALI", "Freigabe: AUS")
+        };
+        let replies_btn_label = if cfg.allow_replies {
+            pick(locale, "Replies: ON", "Yanıtlar: AÇIK", "Antworten: AN")
+        } else {
+            pick(locale, "Replies: OFF", "Yanıtlar: KAPALI", "Antworten: AUS")
+        };
+
+        let components = vec![
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}confess_ch"),
+                    placeholder: pick(
+                        locale,
+                        "Select public confession channel",
+                        "Genel itiraf kanalını seçin",
+                        "Öffentlichen Geständniskanal auswählen",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildText],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![Component::SelectMenu {
+                    kind: SelectMenuKind::Channel,
+                    custom_id: format!("{SETTINGS_UI_PREFIX}confess_approval_ch"),
+                    placeholder: pick(
+                        locale,
+                        "Select moderator approval channel",
+                        "Moderatör onay kanalını seçin",
+                        "Moderations-Freigabekanal auswählen",
+                    )
+                    .to_string(),
+                    min_values: Some(1),
+                    max_values: Some(1),
+                    options: Vec::new(),
+                    channel_types: vec![ChannelType::GuildText],
+                    disabled: false,
+                }],
+            },
+            ActionRow {
+                components: vec![
+                    Component::Button {
+                        label: approval_btn_label.to_string(),
+                        style: if cfg.require_approval {
+                            ButtonStyle::Success
+                        } else {
+                            ButtonStyle::Secondary
+                        },
+                        custom_id: format!("{SETTINGS_UI_PREFIX}confess_toggle_approval"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: replies_btn_label.to_string(),
+                        style: if cfg.allow_replies {
+                            ButtonStyle::Success
+                        } else {
+                            ButtonStyle::Secondary
+                        },
+                        custom_id: format!("{SETTINGS_UI_PREFIX}confess_toggle_replies"),
+                        disabled: false,
+                        url: None,
+                    },
+                    Component::Button {
+                        label: pick(
+                            locale,
+                            "Clear Approval Channel",
+                            "Onay Kanalını Temizle",
+                            "Freigabekanal leeren",
+                        )
+                        .to_string(),
+                        style: ButtonStyle::Danger,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}confess_clear_approval"),
+                        disabled: cfg.approval_channel_id.is_empty(),
+                        url: None,
+                    },
+                    Component::Button {
+                        label: pick(
+                            locale,
+                            "Back to Overview",
+                            "Genel Bakışa Dön",
+                            "Zurück zur Übersicht",
+                        )
+                        .to_string(),
+                        style: ButtonStyle::Secondary,
+                        custom_id: format!("{SETTINGS_UI_PREFIX}nav:overview"),
+                        disabled: false,
+                        url: None,
+                    },
+                ],
+            },
+        ];
+
+        (embed, components)
+    }
 }
 
 fn is_feature_section(section: &str) -> bool {
@@ -2892,6 +3293,7 @@ fn is_valid_settings_section(section: &str) -> bool {
             | "profile"
             | "logging"
             | "tempvoice"
+            | "confessions"
     ) || is_feature_section(section)
 }
 

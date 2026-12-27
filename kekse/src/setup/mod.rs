@@ -172,6 +172,11 @@ pub fn register_with_config(
                             value: "tempvoice".to_string(),
                             ..Default::default()
                         },
+                        CommandChoice {
+                            name: "Confessions".to_string(),
+                            value: "confessions".to_string(),
+                            ..Default::default()
+                        },
                     ],
                     ..Default::default()
                 }],

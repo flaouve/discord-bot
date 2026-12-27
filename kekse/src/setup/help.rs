@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::apply_guild_theme;
+use crate::bot::embed::{apply_guild_theme, sanitize_embed_bounds};
 use crate::bot::types::{
     Embed, EmbedField, Interaction, InteractionResponse, InteractionResponseData,
     InteractionResponseType, EPHEMERAL_FLAG,
@@ -113,6 +113,7 @@ impl SetupService {
             &theme.embed_footer,
             self.default_embed_color,
         );
+        sanitize_embed_bounds(&mut embed);
 
         let _ = client
             .interaction_respond(
