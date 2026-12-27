@@ -644,3 +644,50 @@ fn room_error_user_messages_are_localized_and_generic_for_internal_errors() {
         "custom"
     );
 }
+
+#[test]
+fn render_channel_name_does_not_expand_placeholders_in_display_name() {
+    let out = kekse_bot::tempvoice::render_channel_name(
+        "{display_name}'s room",
+        "realuser",
+        "{username}",
+    );
+    assert!(
+        !out.contains("realuser"),
+        "display_name containing placeholder must not expand username: {out}"
+    );
+}
+
+#[tokio::test]
+async fn cleanup_if_empty_keeps_db_record_on_transient_delete_error() {
+    let (svc, repo, client) = setup_service().await;
+    let ch_id = create_temp_room(&svc, &client, OWNER_ID, "alice", "Alice").await;
+    client
+        .state
+        .lock()
+        .unwrap()
+        .voice_states
+        .remove(&(GUILD_ID.to_string(), OWNER_ID.to_string()));
+    client.state.lock().unwrap().channel_delete_error = Some(
+        kekse_bot::bot::client::DiscordError::Api("500 internal server error".to_string()),
+    );
+
+    svc.on_voice_state_update(
+        Arc::clone(&client) as _,
+        VoiceStateUpdateEvent {
+            guild_id: GUILD_ID.to_string(),
+            user_id: OWNER_ID.to_string(),
+            username: "alice".to_string(),
+            display_name: "Alice".to_string(),
+            old_channel_id: Some(ch_id.clone()),
+            new_channel_id: None,
+            is_bot: false,
+        },
+    )
+    .await;
+
+    assert!(
+        repo.get_channel(GUILD_ID, &ch_id).await.unwrap().is_some(),
+        "transient Discord delete error must NOT drop DB record"
+    );
+}

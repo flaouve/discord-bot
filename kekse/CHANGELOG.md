@@ -5,6 +5,11 @@ All notable changes to **Kekse** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2] - 2026-12-27
+
+### Fixed
+- `/tempvoice setup` now automatically publishes the persistent control panel embed when an `interface` channel is configured (saving settings even if sending fails and warning the admin with permission guidance).
+
 ## [0.11.0] - 2026-12-27
 
 ### Added

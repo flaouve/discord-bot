@@ -217,6 +217,7 @@ pub struct FakeClientState {
     pub discord_templates: HashMap<String, Result<DiscordTemplateData, DiscordError>>,
 
     pub respond_error: Option<DiscordError>,
+    pub channel_delete_error: Option<DiscordError>,
     pub ban_error: Option<DiscordError>,
     pub unban_results: HashMap<(String, String), VecDeque<Result<(), DiscordError>>>,
     pub default_unban_error: Option<DiscordError>,
@@ -1027,6 +1028,9 @@ impl DiscordClient for FakeClient {
 
     async fn guild_channel_delete(&self, channel_id: &str) -> Result<(), DiscordError> {
         let mut st = self.state.lock().unwrap();
+        if let Some(err) = st.channel_delete_error.clone() {
+            return Err(err);
+        }
         st.deleted_channels.push(channel_id.to_string());
         for chs in st.channels.values_mut() {
             chs.retain(|c| c.id != channel_id);
