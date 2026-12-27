@@ -14,6 +14,7 @@ pub mod security;
 pub mod setup;
 pub mod snapshot;
 pub mod store;
+pub mod tempvoice;
 pub mod tickets;
 
 use std::path::Path;
