@@ -580,3 +580,169 @@ async fn router_allows_member_role_button_and_blocks_non_owner_roles_command() {
     assert_eq!(ROLE_MGR_UI_PREFIX, "role_mgr:ui:");
     assert_eq!(ROLE_MGR_MODAL_PREFIX, "role_mgr:modal:");
 }
+
+#[tokio::test]
+async fn discord_api_errors_are_sanitized_and_never_leaked_in_replies() {
+    use kekse_bot::bot::DiscordError;
+
+    let (svc, repo, _) = setup_service();
+    let client = setup_client();
+    let secret = "internal secret token xyz";
+
+    let panel = repo
+        .create_panel(NewButtonRolePanel {
+            guild_id: GUILD_ID.to_string(),
+            slug: "sec".to_string(),
+            title: "Secret Test".to_string(),
+            description: String::new(),
+            color_hex: String::new(),
+            created_by: OWNER_ID.to_string(),
+        })
+        .await
+        .unwrap();
+    let item = repo
+        .add_item(NewButtonRoleItem {
+            panel_id: panel.id,
+            guild_id: GUILD_ID.to_string(),
+            role_id: ROLE_A.to_string(),
+            label: "Role A".to_string(),
+            style: ButtonRoleStyle::Primary,
+        })
+        .await
+        .unwrap();
+    let custom_id = format!("{ROLE_BTN_TOGGLE_PREFIX}{}:{}", panel.id, item.id);
+
+    // 1. Primary role_add error must not leak raw DiscordError::Api text.
+    client.state.lock().unwrap().role_add_error = Some(DiscordError::Api(secret.to_string()));
+    svc.handle_public_button(
+        client.clone(),
+        button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[], 0),
+    )
+    .await;
+    let reply = first_response_content(&client);
+    assert!(
+        !reply.contains(secret),
+        "raw DiscordError::Api must not leak in toggle-on reply: {reply}"
+    );
+
+    // 2. validate_role_safe error on bot permissions must not leak raw DiscordError::Api text.
+    {
+        let mut st = client.state.lock().unwrap();
+        st.role_add_error = None;
+        st.member_permissions.insert(
+            (GUILD_ID.to_string(), BOT_ID.to_string()),
+            Err(DiscordError::Api(secret.to_string())),
+        );
+    }
+    let err = svc
+        .validate_role_safe(client.as_ref(), GUILD_ID, ROLE_A)
+        .await
+        .expect_err("expected error on bot permissions failure");
+    assert!(
+        !err.contains(secret),
+        "raw DiscordError::Api must not leak in validate_role_safe error: {err}"
+    );
+}
+
+#[tokio::test]
+async fn validate_role_safe_fails_closed_when_bot_user_id_is_empty() {
+    let (svc, _, _) = setup_service();
+    let client = Arc::new(FakeClient::new(""));
+    {
+        let mut st = client.state.lock().unwrap();
+        st.guild_owners
+            .insert(GUILD_ID.to_string(), OWNER_ID.to_string());
+        st.roles.insert(
+            (GUILD_ID.to_string(), ROLE_A.to_string()),
+            Ok(RoleInfo {
+                id: ROLE_A.to_string(),
+                name: "Role A".to_string(),
+                position: 3,
+                permissions: 0,
+                managed: false,
+            }),
+        );
+    }
+    let err = svc
+        .validate_role_safe(client.as_ref(), GUILD_ID, ROLE_A)
+        .await
+        .expect_err("empty bot_user_id must fail closed");
+    assert!(!err.is_empty());
+}
+
+#[tokio::test]
+async fn linked_role_add_and_remove_skip_roles_already_present_or_absent() {
+    let (svc, repo, _) = setup_service();
+    let client = setup_client();
+
+    let panel = repo
+        .create_panel(NewButtonRolePanel {
+            guild_id: GUILD_ID.to_string(),
+            slug: "skip".to_string(),
+            title: "Skip Test".to_string(),
+            description: String::new(),
+            color_hex: String::new(),
+            created_by: OWNER_ID.to_string(),
+        })
+        .await
+        .unwrap();
+    let item = repo
+        .add_item(NewButtonRoleItem {
+            panel_id: panel.id,
+            guild_id: GUILD_ID.to_string(),
+            role_id: ROLE_A.to_string(),
+            label: "Role A".to_string(),
+            style: ButtonRoleStyle::Primary,
+        })
+        .await
+        .unwrap();
+    repo.add_link(GUILD_ID, ROLE_A, ROLE_B, true).await.unwrap();
+    repo.add_link(GUILD_ID, ROLE_A, ROLE_C, true).await.unwrap();
+    let custom_id = format!("{ROLE_BTN_TOGGLE_PREFIX}{}:{}", panel.id, item.id);
+
+    // Toggle ON when member already holds ROLE_B (but not ROLE_A or ROLE_C).
+    {
+        let mut st = client.state.lock().unwrap();
+        st.member_roles.insert(
+            (GUILD_ID.to_string(), MEMBER_ID.to_string()),
+            [ROLE_B].into_iter().map(String::from).collect(),
+        );
+    }
+    svc.handle_public_button(
+        client.clone(),
+        button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[ROLE_B], 0),
+    )
+    .await;
+    let added: HashSet<String> = client
+        .role_adds()
+        .into_iter()
+        .map(|c| c.role_id)
+        .collect();
+    assert!(added.contains(ROLE_A));
+    assert!(!added.contains(ROLE_B), "must not redundantly re-add ROLE_B");
+    assert!(added.contains(ROLE_C));
+
+    // Toggle OFF when member holds ROLE_A and ROLE_C (but not ROLE_B).
+    {
+        let mut st = client.state.lock().unwrap();
+        st.role_removes.clear();
+        st.responses.clear();
+        st.member_roles.insert(
+            (GUILD_ID.to_string(), MEMBER_ID.to_string()),
+            [ROLE_A, ROLE_C].into_iter().map(String::from).collect(),
+        );
+    }
+    svc.handle_public_button(
+        client.clone(),
+        button_interaction(GUILD_ID, MEMBER_ID, &custom_id, &[ROLE_A, ROLE_C], 0),
+    )
+    .await;
+    let removed: HashSet<String> = client
+        .role_removes()
+        .into_iter()
+        .map(|c| c.role_id)
+        .collect();
+    assert!(removed.contains(ROLE_A));
+    assert!(!removed.contains(ROLE_B), "must not redundantly remove absent ROLE_B");
+    assert!(removed.contains(ROLE_C));
+}

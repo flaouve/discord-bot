@@ -375,3 +375,29 @@ async fn linked_targets_for_removal_preserves_shared_and_non_sync_targets() {
         vec!["C".to_string(), "E".to_string(), "F".to_string()]
     );
 }
+
+#[tokio::test]
+async fn linked_targets_for_removal_protects_shared_target_beyond_cap() {
+    let repo = setup_repo();
+
+    // Remaining held role B links to 25 distinct targets (beyond MAX_RESOLVED_LINKED_ROLES = 20),
+    // with shared target S added last so a capped BFS on B would miss S.
+    for i in 0..(MAX_RESOLVED_LINKED_ROLES + 4) {
+        repo.add_link("g-shared-cap", "B", &format!("T-{i}"), false)
+            .await
+            .unwrap();
+    }
+    repo.add_link("g-shared-cap", "B", "S", false).await.unwrap();
+    // Removed role A links to S with sync_remove = true.
+    repo.add_link("g-shared-cap", "A", "S", true).await.unwrap();
+
+    let remaining = vec!["B".to_string(), "S".to_string()];
+    let to_remove = repo
+        .linked_targets_for_removal("g-shared-cap", "A", &remaining)
+        .await
+        .unwrap();
+    assert!(
+        !to_remove.contains(&"S".to_string()),
+        "shared target S beyond MAX_RESOLVED_LINKED_ROLES must stay protected by B, got: {to_remove:?}"
+    );
+}

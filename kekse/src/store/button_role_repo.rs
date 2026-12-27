@@ -816,7 +816,12 @@ impl ButtonRoleRepo {
             .call(move |conn| {
                 let links = load_guild_links(conn, &gid)?;
                 let adjacency = build_adjacency(&links);
-                Ok(bfs_links(&adjacency, &root, false))
+                Ok(bfs_links_with_cap(
+                    &adjacency,
+                    &root,
+                    false,
+                    Some(MAX_RESOLVED_LINKED_ROLES),
+                ))
             })
             .await
     }
@@ -838,7 +843,12 @@ impl ButtonRoleRepo {
                 let links = load_guild_links(conn, &gid)?;
                 let adjacency = build_adjacency(&links);
 
-                let candidates = bfs_links(&adjacency, &removed, true);
+                let candidates = bfs_links_with_cap(
+                    &adjacency,
+                    &removed,
+                    true,
+                    Some(MAX_RESOLVED_LINKED_ROLES),
+                );
                 if candidates.is_empty() {
                     return Ok(Vec::new());
                 }
@@ -852,7 +862,7 @@ impl ButtonRoleRepo {
                     if held == &removed || candidate_set.contains(held.as_str()) {
                         continue;
                     }
-                    for link in bfs_links(&adjacency, held, false) {
+                    for link in bfs_links_with_cap(&adjacency, held, false, None) {
                         kept_alive.insert(link.target_role_id);
                     }
                 }
@@ -916,10 +926,11 @@ fn is_reachable(adj: &HashMap<&str, Vec<&RoleLink>>, start: &str, goal: &str) ->
     false
 }
 
-fn bfs_links(
+fn bfs_links_with_cap(
     adj: &HashMap<&str, Vec<&RoleLink>>,
     root: &str,
     sync_remove_only: bool,
+    cap: Option<usize>,
 ) -> Vec<RoleLink> {
     let mut visited = HashSet::new();
     let mut queue = VecDeque::new();
@@ -937,8 +948,10 @@ fn bfs_links(
                 let next = edge.target_role_id.as_str();
                 if visited.insert(next) {
                     out.push((*edge).clone());
-                    if out.len() >= MAX_RESOLVED_LINKED_ROLES {
-                        return out;
+                    if let Some(limit) = cap {
+                        if out.len() >= limit {
+                            return out;
+                        }
                     }
                     queue.push_back(next);
                 }

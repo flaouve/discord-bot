@@ -107,32 +107,41 @@ impl ButtonRoleService {
             ));
         }
 
-        let owner_id = client
-            .guild_owner_id(guild_id)
-            .await
-            .map_err(|e| format!("Failed to verify server owner: {e}"))?;
+        let owner_id = client.guild_owner_id(guild_id).await.map_err(|err| {
+            warn!(guild_id, role_id, error = %err, "failed to verify server owner for button role");
+            "Failed to verify server owner.".to_string()
+        })?;
 
         let bot_id = client.bot_user_id();
-        if !bot_id.is_empty() {
-            let bot_perms = client
-                .guild_member_permissions(guild_id, &bot_id)
+        if bot_id.is_empty() {
+            warn!(
+                guild_id,
+                role_id, "bot user ID is empty; refusing button role validation"
+            );
+            return Err("Bot identity is unavailable; cannot verify role permissions.".to_string());
+        }
+        let bot_perms = client
+            .guild_member_permissions(guild_id, &bot_id)
+            .await
+            .map_err(|err| {
+                warn!(guild_id, role_id, error = %err, "failed to verify bot permissions for button role");
+                "Failed to verify bot permissions.".to_string()
+            })?;
+        if (bot_perms & Permissions::MANAGE_ROLES) != Permissions::MANAGE_ROLES
+            && (bot_perms & Permissions::ADMINISTRATOR) != Permissions::ADMINISTRATOR
+        {
+            return Err("Bot lacks Manage Roles permission.".to_string());
+        }
+        if bot_id != owner_id {
+            let (bot_pos, _) = client
+                .member_highest_role_position(guild_id, &bot_id)
                 .await
-                .map_err(|e| format!("Failed to verify bot permissions: {e}"))?;
-            if (bot_perms & Permissions::MANAGE_ROLES) != Permissions::MANAGE_ROLES
-                && (bot_perms & Permissions::ADMINISTRATOR) != Permissions::ADMINISTRATOR
-            {
-                return Err("Bot lacks Manage Roles permission.".to_string());
-            }
-            if bot_id != owner_id {
-                let (bot_pos, _) = client
-                    .member_highest_role_position(guild_id, &bot_id)
-                    .await
-                    .map_err(|e| format!("Failed to verify bot role hierarchy: {e}"))?;
-                if bot_pos <= role.position {
-                    return Err(format!(
-                        "Bot's highest role must be above <@&{role_id}>."
-                    ));
-                }
+                .map_err(|err| {
+                    warn!(guild_id, role_id, error = %err, "failed to verify bot role hierarchy for button role");
+                    "Failed to verify bot role hierarchy.".to_string()
+                })?;
+            if bot_pos <= role.position {
+                return Err(format!("Bot's highest role must be above <@&{role_id}>."));
             }
         }
 
@@ -323,12 +332,12 @@ impl ButtonRoleService {
             .await
         {
             warn!(guild_id, actor_id, role_id = primary_role_id, error = %err, "failed to grant primary button role");
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                &format!("Failed to add role <@&{primary_role_id}>: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::Tr => format!("<@&{primary_role_id}> rolü eklenemedi."),
+                Locale::De => format!("Rolle <@&{primary_role_id}> konnte nicht hinzugefügt werden."),
+                Locale::En => format!("Failed to add role <@&{primary_role_id}>."),
+            };
+            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             return;
         }
         added.push(primary_role_id.to_string());
@@ -341,10 +350,23 @@ impl ButtonRoleService {
             Ok(links) => links,
             Err(err) => {
                 warn!(guild_id, role_id = primary_role_id, error = %err, "failed to resolve linked roles");
-                skipped.push("linked roles (lookup error)".to_string());
+                skipped.push(
+                    pick(
+                        locale,
+                        "linked roles (lookup error)",
+                        "bağlı roller (arama hatası)",
+                        "verknüpfte Rollen (Abfragefehler)",
+                    )
+                    .to_string(),
+                );
                 Vec::new()
             }
         };
+
+        let held_roles: Option<HashSet<&str>> = interaction
+            .member
+            .as_ref()
+            .map(|m| m.roles.iter().map(String::as_str).collect());
 
         let mut seen = HashSet::new();
         seen.insert(primary_role_id.to_string());
@@ -352,6 +374,12 @@ impl ButtonRoleService {
         for link in linked {
             let target_id = link.target_role_id;
             if !seen.insert(target_id.clone()) {
+                continue;
+            }
+            if held_roles
+                .as_ref()
+                .is_some_and(|roles| roles.contains(target_id.as_str()))
+            {
                 continue;
             }
             if let Err(reason) = self
@@ -369,7 +397,10 @@ impl ButtonRoleService {
                 Ok(()) => added.push(target_id),
                 Err(err) => {
                     warn!(guild_id, actor_id, role_id = %target_id, error = %err, "failed to grant linked role");
-                    skipped.push(format!("<@&{target_id}> ({err})"));
+                    skipped.push(format!(
+                        "<@&{target_id}> ({})",
+                        pick(locale, "error", "hata", "Fehler")
+                    ));
                 }
             }
         }
@@ -417,15 +448,20 @@ impl ButtonRoleService {
             .await
         {
             warn!(guild_id, actor_id, role_id = primary_role_id, error = %err, "failed to remove primary button role");
-            reply_ephemeral(
-                client.as_ref(),
-                &interaction,
-                &format!("Failed to remove role <@&{primary_role_id}>: {err}"),
-            )
-            .await;
+            let msg = match locale {
+                Locale::Tr => format!("<@&{primary_role_id}> rolü kaldırılamadı."),
+                Locale::De => format!("Rolle <@&{primary_role_id}> konnte nicht entfernt werden."),
+                Locale::En => format!("Failed to remove role <@&{primary_role_id}>."),
+            };
+            reply_ephemeral(client.as_ref(), &interaction, &msg).await;
             return;
         }
         removed.push(primary_role_id.to_string());
+
+        let member_roles: Option<HashSet<&str>> = interaction
+            .member
+            .as_ref()
+            .map(|m| m.roles.iter().map(String::as_str).collect());
 
         let remaining_held: Vec<String> = interaction
             .member
@@ -452,6 +488,12 @@ impl ButtonRoleService {
         };
 
         for target_id in to_remove {
+            if member_roles
+                .as_ref()
+                .is_some_and(|roles| !roles.contains(target_id.as_str()))
+            {
+                continue;
+            }
             if let Err(reason) = self
                 .validate_role_safe(client.as_ref(), guild_id, &target_id)
                 .await
@@ -467,7 +509,10 @@ impl ButtonRoleService {
                 Ok(()) => removed.push(target_id),
                 Err(err) => {
                     warn!(guild_id, actor_id, role_id = %target_id, error = %err, "failed to remove linked role");
-                    skipped.push(format!("<@&{target_id}> ({err})"));
+                    skipped.push(format!(
+                        "<@&{target_id}> ({})",
+                        pick(locale, "error", "hata", "Fehler")
+                    ));
                 }
             }
         }

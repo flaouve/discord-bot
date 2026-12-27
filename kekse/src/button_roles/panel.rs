@@ -257,7 +257,15 @@ impl ButtonRoleService {
             return;
         }
         if action == "nav:links" {
-            self.render_links_view(client.as_ref(), &interaction, true, "")
+            self.render_links_view(client.as_ref(), &interaction, 0, true, "")
+                .await;
+            return;
+        }
+        if let Some(page_str) = action.strip_prefix("link:page:") {
+            let Ok(page) = page_str.parse::<usize>() else {
+                return;
+            };
+            self.render_links_view(client.as_ref(), &interaction, page, true, "")
                 .await;
             return;
         }
@@ -552,6 +560,7 @@ impl ButtonRoleService {
                     self.render_links_view(
                         client.as_ref(),
                         &interaction,
+                        0,
                         true,
                         &format!("Linked <@&{source_role_id}> → <@&{target_role_id}>."),
                     )
@@ -574,6 +583,7 @@ impl ButtonRoleService {
                     self.render_links_view(
                         client.as_ref(),
                         &interaction,
+                        0,
                         true,
                         pick(
                             locale,
@@ -627,6 +637,7 @@ impl ButtonRoleService {
                     self.render_links_view(
                         client.as_ref(),
                         &interaction,
+                        0,
                         true,
                         pick(
                             locale,
@@ -981,11 +992,14 @@ impl ButtonRoleService {
             return;
         };
 
-        let items = self
-            .repo
-            .list_items(guild_id, panel_id)
-            .await
-            .unwrap_or_default();
+        let items = match self.repo.list_items(guild_id, panel_id).await {
+            Ok(list) => list,
+            Err(err) => {
+                let msg = user_store_error(locale, "list_items", &err);
+                reply_ephemeral(client, interaction, &msg).await;
+                return;
+            }
+        };
         if items.is_empty() {
             reply_ephemeral(
                 client,
@@ -1000,7 +1014,14 @@ impl ButtonRoleService {
             .await;
             return;
         }
-        let links = self.repo.list_links(guild_id).await.unwrap_or_default();
+        let links = match self.repo.list_links(guild_id).await {
+            Ok(list) => list,
+            Err(err) => {
+                let msg = user_store_error(locale, "list_links", &err);
+                reply_ephemeral(client, interaction, &msg).await;
+                return;
+            }
+        };
 
         let msg = match self
             .build_public_panel_message(guild_id, &panel, &items, &links)
@@ -1020,8 +1041,8 @@ impl ButtonRoleService {
                 .await
             {
                 Ok(()) => panel.message_id.clone(),
-                Err(err) => {
-                    warn!(guild_id, panel_id, channel_id, error = %err, "failed to edit existing button role message, sending new");
+                Err(err) if err.is_not_found() => {
+                    warn!(guild_id, panel_id, channel_id, error = %err, "existing button role message not found, sending new");
                     match client
                         .channel_message_send_returning_id(channel_id, msg)
                         .await
@@ -1043,6 +1064,21 @@ impl ButtonRoleService {
                             return;
                         }
                     }
+                }
+                Err(err) => {
+                    warn!(guild_id, panel_id, channel_id, error = %err, "failed to edit existing button role message");
+                    reply_ephemeral(
+                        client,
+                        interaction,
+                        pick(
+                            locale,
+                            "Failed to update the existing panel message. Please try again.",
+                            "Mevcut panel mesajı güncellenemedi. Lütfen tekrar deneyin.",
+                            "Die bestehende Panel-Nachricht konnte nicht aktualisiert werden. Bitte versuche es erneut.",
+                        ),
+                    )
+                    .await;
+                    return;
                 }
             }
         } else {
@@ -1527,13 +1563,27 @@ impl ButtonRoleService {
         &self,
         client: &dyn DiscordClient,
         interaction: &Interaction,
+        page: usize,
         update: bool,
         notice: &str,
     ) {
+        const LINKS_PER_PAGE: usize = 25;
+
         let locale = Locale::from_interaction(interaction);
         let guild_id = &interaction.guild_id;
         let links = self.repo.list_links(guild_id).await.unwrap_or_default();
         let theme = self.guilds.get(guild_id).await.unwrap_or_default();
+
+        let total = links.len();
+        let total_pages = if total == 0 {
+            1
+        } else {
+            total.div_ceil(LINKS_PER_PAGE)
+        };
+        let page = page.min(total_pages.saturating_sub(1));
+        let start = page * LINKS_PER_PAGE;
+        let end = (start + LINKS_PER_PAGE).min(total);
+        let page_links = &links[start..end];
 
         let mut desc = String::new();
         if !notice.trim().is_empty() {
@@ -1553,19 +1603,20 @@ impl ButtonRoleService {
                 "Senkronize kaldırmayı açıp kapatmak veya silmek için aşağıdan bir bağlantı seçin.",
                 "Wähle unten eine Verknüpfung aus, um synchrones Entfernen umzuschalten oder sie zu löschen.",
             ));
-            if links.len() > 25 {
-                let total = links.len();
+            if total > LINKS_PER_PAGE {
+                let first_num = start + 1;
+                let page_num = page + 1;
                 desc.push_str(&match locale {
-                    Locale::En => format!("\n_Showing the first 25 of {total} links._"),
-                    Locale::Tr => format!("\n_{total} bağlantıdan ilk 25 tanesi gösteriliyor._"),
-                    Locale::De => format!("\n_Es werden die ersten 25 von {total} Verknüpfungen angezeigt._"),
+                    Locale::En => format!("\n_Page {page_num}/{total_pages} — showing {first_num}–{end} of {total} links._"),
+                    Locale::Tr => format!("\n_Sayfa {page_num}/{total_pages} — {total} bağlantıdan {first_num}–{end} arası gösteriliyor._"),
+                    Locale::De => format!("\n_Seite {page_num}/{total_pages} — {first_num}–{end} von {total} Verknüpfungen._"),
                 });
             }
         }
 
         let mut fields = Vec::new();
         let mut options = Vec::new();
-        for link in links.iter().take(25) {
+        for link in page_links {
             let mode = if link.sync_remove {
                 pick(locale, "Sync remove", "Senkronize kaldır", "Synchron entfernen")
             } else {
@@ -1631,6 +1682,30 @@ impl ButtonRoleService {
             });
         }
 
+        if total > LINKS_PER_PAGE {
+            components.push(ActionRow {
+                components: vec![
+                    Component::Button {
+                        custom_id: format!(
+                            "{ROLE_MGR_UI_PREFIX}link:page:{}",
+                            page.saturating_sub(1)
+                        ),
+                        label: pick(locale, "Previous", "Önceki", "Zurück").to_string(),
+                        style: ButtonStyle::Secondary,
+                        disabled: page == 0,
+                        url: None,
+                    },
+                    Component::Button {
+                        custom_id: format!("{ROLE_MGR_UI_PREFIX}link:page:{}", page + 1),
+                        label: pick(locale, "Next", "Sonraki", "Weiter").to_string(),
+                        style: ButtonStyle::Secondary,
+                        disabled: page + 1 >= total_pages,
+                        url: None,
+                    },
+                ],
+            });
+        }
+
         components.push(ActionRow {
             components: vec![
                 Component::Button {
@@ -1638,7 +1713,7 @@ impl ButtonRoleService {
                     label: pick(locale, "Add Link", "Bağlantı Ekle", "Verknüpfung hinzufügen")
                         .to_string(),
                     style: ButtonStyle::Success,
-                    disabled: links.len() >= MAX_ROLE_LINKS_PER_GUILD,
+                    disabled: total >= MAX_ROLE_LINKS_PER_GUILD,
                     url: None,
                 },
                 Component::Button {
@@ -1674,6 +1749,7 @@ impl ButtonRoleService {
             self.render_links_view(
                 client,
                 interaction,
+                0,
                 update,
                 pick(
                     locale,

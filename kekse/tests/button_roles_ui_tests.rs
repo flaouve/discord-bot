@@ -542,3 +542,87 @@ async fn public_panel_message_chunks_seven_buttons_into_five_and_two() {
         other => panic!("expected button, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn linked_roles_view_paginates_beyond_25_and_clamps_page() {
+    let client = setup_client();
+    let (svc, repo) = setup_service();
+
+    for i in 0..27 {
+        repo.add_link(GUILD_ID, &format!("src-{i}"), &format!("tgt-{i}"), false)
+            .await
+            .unwrap();
+    }
+
+    // Page 0 via nav:links
+    let page0_ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}nav:links"), &[]);
+    svc.handle_manager_component(client.clone(), page0_ix).await;
+    let resp0 = client.responses().pop().unwrap();
+    let data0 = resp0.resp.data.as_ref().unwrap();
+    let embed0 = &data0.embeds[0];
+    assert_eq!(embed0.fields.len(), 25);
+    assert!(embed0.description.contains("Page 1/2"), "got: {}", embed0.description);
+
+    // Verify Previous disabled and Next enabled on page 0
+    let nav_row0 = &data0.components[1].components;
+    match (&nav_row0[0], &nav_row0[1]) {
+        (
+            Component::Button {
+                custom_id: prev_id,
+                disabled: prev_dis,
+                ..
+            },
+            Component::Button {
+                custom_id: next_id,
+                disabled: next_dis,
+                ..
+            },
+        ) => {
+            assert_eq!(prev_id, &format!("{ROLE_MGR_UI_PREFIX}link:page:0"));
+            assert!(*prev_dis);
+            assert_eq!(next_id, &format!("{ROLE_MGR_UI_PREFIX}link:page:1"));
+            assert!(!*next_dis);
+        }
+        other => panic!("expected pagination buttons, got {other:?}"),
+    }
+
+    // Page 1 shows links #26 and #27
+    let page1_ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}link:page:1"), &[]);
+    svc.handle_manager_component(client.clone(), page1_ix).await;
+    let resp1 = client.responses().pop().unwrap();
+    let data1 = resp1.resp.data.as_ref().unwrap();
+    let embed1 = &data1.embeds[0];
+    assert_eq!(embed1.fields.len(), 2);
+    assert!(embed1.description.contains("Page 2/2"), "got: {}", embed1.description);
+    assert!(embed1.fields[0].value.contains("src-25"));
+    assert!(embed1.fields[1].value.contains("src-26"));
+
+    // Verify Previous enabled and Next disabled on page 1
+    let nav_row1 = &data1.components[1].components;
+    match (&nav_row1[0], &nav_row1[1]) {
+        (
+            Component::Button {
+                custom_id: prev_id,
+                disabled: prev_dis,
+                ..
+            },
+            Component::Button {
+                disabled: next_dis,
+                ..
+            },
+        ) => {
+            assert_eq!(prev_id, &format!("{ROLE_MGR_UI_PREFIX}link:page:0"));
+            assert!(!*prev_dis);
+            assert!(*next_dis);
+        }
+        other => panic!("expected pagination buttons, got {other:?}"),
+    }
+
+    // Out-of-range page clamps to last valid page (page 2)
+    let clamp_ix = component_ix(OWNER_ID, 0, &format!("{ROLE_MGR_UI_PREFIX}link:page:99"), &[]);
+    svc.handle_manager_component(client.clone(), clamp_ix).await;
+    let resp_c = client.responses().pop().unwrap();
+    let embed_c = &resp_c.resp.data.as_ref().unwrap().embeds[0];
+    assert!(embed_c.description.contains("Page 2/2"));
+    assert_eq!(embed_c.fields.len(), 2);
+}
