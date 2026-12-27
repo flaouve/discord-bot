@@ -167,7 +167,8 @@ impl ButtonRoleService {
             reply_ephemeral(client.as_ref(), &interaction, &err).await;
             return;
         }
-        self.open_manage_panel(client, interaction).await;
+        self.open_manage_panel(client.as_ref(), &interaction, false, "")
+            .await;
     }
 
     pub async fn handle_public_button(
