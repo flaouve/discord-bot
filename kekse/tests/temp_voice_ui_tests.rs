@@ -701,3 +701,129 @@ async fn slash_room_controls_work_end_to_end() {
         .await;
     assert!(repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn invalid_modal_integers_return_ephemeral_error_without_mutation() {
+    let (_svc, repo, router, client) = setup_ui().await;
+
+    let bad_limit = make_modal_interaction(
+        OWNER_ID,
+        0,
+        &format!("{TEMPVOICE_MODAL_PREFIX}limit"),
+        vec![("limit", "abc")],
+    );
+    router
+        .handle_interaction(Arc::clone(&client) as _, bad_limit)
+        .await;
+    let limit_data = client
+        .state
+        .lock()
+        .unwrap()
+        .responses
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .clone()
+        .unwrap();
+    assert_eq!(limit_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(limit_data.content.contains("0") && limit_data.content.contains("99"));
+    assert_eq!(
+        repo.get_channel(GUILD_ID, ROOM_ID).await.unwrap().unwrap().user_limit,
+        6
+    );
+
+    let bad_bitrate = make_modal_interaction(
+        OWNER_ID,
+        0,
+        &format!("{TEMPVOICE_MODAL_PREFIX}bitrate"),
+        vec![("bitrate", "not-a-number")],
+    );
+    router
+        .handle_interaction(Arc::clone(&client) as _, bad_bitrate)
+        .await;
+    let bitrate_data = client
+        .state
+        .lock()
+        .unwrap()
+        .responses
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .clone()
+        .unwrap();
+    assert_eq!(bitrate_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(bitrate_data.content.contains("8") && bitrate_data.content.contains("96"));
+    assert_eq!(
+        repo.get_channel(GUILD_ID, ROOM_ID)
+            .await
+            .unwrap()
+            .unwrap()
+            .bitrate_kbps,
+        64
+    );
+    assert!(client.channel_edits().is_empty());
+}
+
+#[tokio::test]
+async fn empty_guild_id_is_rejected_cleanly() {
+    let (svc, _repo, _router, client) = setup_ui().await;
+
+    let mut cmd = make_cmd_interaction(OWNER_ID, 0, "status", vec![]);
+    cmd.guild_id.clear();
+    svc.handle_command(Arc::clone(&client) as _, cmd).await;
+    let cmd_data = client
+        .state
+        .lock()
+        .unwrap()
+        .responses
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .clone()
+        .unwrap();
+    assert_eq!(cmd_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(cmd_data.content.to_lowercase().contains("server"));
+
+    let mut comp = make_component_interaction(OWNER_ID, 0, "tv_ui:lock", vec![]);
+    comp.guild_id.clear();
+    svc.handle_component(Arc::clone(&client) as _, comp).await;
+    let comp_data = client
+        .state
+        .lock()
+        .unwrap()
+        .responses
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .clone()
+        .unwrap();
+    assert_eq!(comp_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(comp_data.content.to_lowercase().contains("server"));
+
+    let mut modal = make_modal_interaction(
+        OWNER_ID,
+        0,
+        &format!("{TEMPVOICE_MODAL_PREFIX}rename"),
+        vec![("name", "Nope")],
+    );
+    modal.guild_id.clear();
+    svc.handle_modal(Arc::clone(&client) as _, modal).await;
+    let modal_data = client
+        .state
+        .lock()
+        .unwrap()
+        .responses
+        .last()
+        .unwrap()
+        .resp
+        .data
+        .clone()
+        .unwrap();
+    assert_eq!(modal_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(modal_data.content.to_lowercase().contains("server"));
+    assert!(client.channel_edits().is_empty());
+}

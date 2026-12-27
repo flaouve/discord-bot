@@ -439,12 +439,20 @@ impl TempVoiceService {
         guild_id: &str,
         locale: Locale,
     ) -> MessageSend {
-        let settings = self
-            .repo
-            .get_settings(guild_id)
-            .await
-            .unwrap_or_else(|_| TempVoiceSettings::default_for(guild_id));
-        let theme = self.guilds.get(guild_id).await.unwrap_or_default();
+        let settings = match self.repo.get_settings(guild_id).await {
+            Ok(s) => s,
+            Err(err) => {
+                warn!(guild_id, error = %err, "tempvoice: failed to load settings for panel");
+                TempVoiceSettings::default_for(guild_id)
+            }
+        };
+        let theme = match self.guilds.get(guild_id).await {
+            Ok(t) => t,
+            Err(err) => {
+                warn!(guild_id, error = %err, "tempvoice: failed to load guild theme for panel");
+                Default::default()
+            }
+        };
 
         let creator_value = if settings.creator_channel_id.is_empty() {
             pick(locale, "Not configured", "Ayarlanmadi", "Nicht eingerichtet").to_string()
@@ -706,6 +714,9 @@ impl TempVoiceService {
 
     pub async fn handle_command(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
+        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+            return;
+        }
         let Some(data) = interaction.application_command_data() else {
             return;
         };
@@ -880,12 +891,13 @@ impl TempVoiceService {
                         return;
                     }
                 };
-                let active_count = self
-                    .repo
-                    .list_channels(guild_id)
-                    .await
-                    .map(|v| v.len())
-                    .unwrap_or(0);
+                let active_count = match self.repo.list_channels(guild_id).await {
+                    Ok(v) => v.len(),
+                    Err(err) => {
+                        warn!(guild_id, error = %err, "tempvoice: status list_channels failed");
+                        0
+                    }
+                };
                 let creator = if settings.creator_channel_id.is_empty() {
                     pick(locale, "Not set", "Ayarlanmadi", "Nicht festgelegt").to_string()
                 } else {
@@ -983,7 +995,17 @@ impl TempVoiceService {
             }
             "limit" => {
                 let Some(max) = ApplicationCommandData::get_sub_int(sub_opts, "max") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `max` value.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `max` value.",
+                            "`max` degeri eksik.",
+                            "Wert `max` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 match self
@@ -1003,7 +1025,17 @@ impl TempVoiceService {
             }
             "bitrate" => {
                 let Some(kbps) = ApplicationCommandData::get_sub_int(sub_opts, "kbps") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `kbps` value.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `kbps` value.",
+                            "`kbps` degeri eksik.",
+                            "Wert `kbps` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 match self
@@ -1063,7 +1095,17 @@ impl TempVoiceService {
             }
             "permit" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `user` option.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `user` option.",
+                            "`user` secenegi eksik.",
+                            "Option `user` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_permit(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1071,7 +1113,17 @@ impl TempVoiceService {
             }
             "reject" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `user` option.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `user` option.",
+                            "`user` secenegi eksik.",
+                            "Option `user` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_reject(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1079,7 +1131,17 @@ impl TempVoiceService {
             }
             "kick" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `user` option.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `user` option.",
+                            "`user` secenegi eksik.",
+                            "Option `user` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_kick(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1087,7 +1149,17 @@ impl TempVoiceService {
             }
             "transfer" => {
                 let Some(target) = ApplicationCommandData::get_sub_user_id(sub_opts, "user") else {
-                    reply_ephemeral(client.as_ref(), &interaction, "Missing `user` option.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Missing `user` option.",
+                            "`user` secenegi eksik.",
+                            "Option `user` fehlt.",
+                        ),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_transfer(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1119,6 +1191,9 @@ impl TempVoiceService {
 
     pub async fn handle_component(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
+        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+            return;
+        }
         let Some(data) = interaction.message_component_data() else {
             return;
         };
@@ -1139,7 +1214,9 @@ impl TempVoiceService {
                     "1-100",
                     100,
                 );
-                let _ = client.interaction_respond(&interaction, resp).await;
+                if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                    warn!(guild_id, error = %err, "tempvoice: failed to open rename modal");
+                }
             }
             "limit" => {
                 let resp = build_single_input_modal(
@@ -1155,7 +1232,9 @@ impl TempVoiceService {
                     "0-99",
                     2,
                 );
-                let _ = client.interaction_respond(&interaction, resp).await;
+                if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                    warn!(guild_id, error = %err, "tempvoice: failed to open limit modal");
+                }
             }
             "bitrate" => {
                 let resp = build_single_input_modal(
@@ -1166,7 +1245,9 @@ impl TempVoiceService {
                     "8-96",
                     2,
                 );
-                let _ = client.interaction_respond(&interaction, resp).await;
+                if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                    warn!(guild_id, error = %err, "tempvoice: failed to open bitrate modal");
+                }
             }
             "lock" => {
                 self.reply_lock_result(
@@ -1207,7 +1288,9 @@ impl TempVoiceService {
                     ),
                     pick(locale, "Select a member to kick", "Cikarilacak uyeyi sec", "Mitglied zum Kicken waehlen"),
                 );
-                let _ = client.interaction_respond(&interaction, resp).await;
+                if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                    warn!(guild_id, error = %err, "tempvoice: failed to open kick picker");
+                }
             }
             "transfer" => {
                 let resp = build_user_picker_response(
@@ -1225,11 +1308,18 @@ impl TempVoiceService {
                         "Neuen Raumbesitzer waehlen",
                     ),
                 );
-                let _ = client.interaction_respond(&interaction, resp).await;
+                if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                    warn!(guild_id, error = %err, "tempvoice: failed to open transfer picker");
+                }
             }
             "permit" => {
                 let Some(target) = data.values.first() else {
-                    reply_ephemeral(client.as_ref(), &interaction, "No member selected.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_permit(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1237,7 +1327,12 @@ impl TempVoiceService {
             }
             "reject" => {
                 let Some(target) = data.values.first() else {
-                    reply_ephemeral(client.as_ref(), &interaction, "No member selected.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_reject(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1245,7 +1340,12 @@ impl TempVoiceService {
             }
             "kick_sel" => {
                 let Some(target) = data.values.first() else {
-                    reply_ephemeral(client.as_ref(), &interaction, "No member selected.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_kick(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1253,7 +1353,12 @@ impl TempVoiceService {
             }
             "transfer_sel" => {
                 let Some(target) = data.values.first() else {
-                    reply_ephemeral(client.as_ref(), &interaction, "No member selected.").await;
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(locale, "No member selected.", "Uye secilmedi.", "Kein Mitglied ausgewaehlt."),
+                    )
+                    .await;
                     return;
                 };
                 self.exec_transfer(client.as_ref(), &interaction, locale, guild_id, actor_id, actor_perms, target)
@@ -1277,6 +1382,9 @@ impl TempVoiceService {
 
     pub async fn handle_modal(&self, client: Arc<dyn DiscordClient>, interaction: Interaction) {
         let locale = Locale::from_interaction(&interaction);
+        if !self.require_guild(client.as_ref(), &interaction, locale).await {
+            return;
+        }
         let Some(data) = interaction.modal_submit_data() else {
             return;
         };
@@ -1379,6 +1487,29 @@ impl TempVoiceService {
                 .await;
             }
         }
+    }
+
+    async fn require_guild(
+        &self,
+        client: &dyn DiscordClient,
+        interaction: &Interaction,
+        locale: Locale,
+    ) -> bool {
+        if !interaction.guild_id.is_empty() {
+            return true;
+        }
+        reply_ephemeral(
+            client,
+            interaction,
+            pick(
+                locale,
+                "This command can only be used inside a server.",
+                "Bu komut yalnizca bir sunucu icinde kullanilabilir.",
+                "Dieser Befehl kann nur innerhalb eines Servers verwendet werden.",
+            ),
+        )
+        .await;
+        false
     }
 
     async fn require_manage_guild(
