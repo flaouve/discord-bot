@@ -1013,6 +1013,13 @@ impl SetupService {
                 };
                 svc.open_panel(client, interaction, update, "").await;
             }
+            "roles" => {
+                let Some(svc) = deps.button_roles_svc.as_ref() else {
+                    reply_ephemeral(client, interaction, not_cfg).await;
+                    return;
+                };
+                svc.open_manage_panel(client, interaction, update, "").await;
+            }
             "feedback" => {
                 let Some(svc) = deps.feedback_svc.as_ref() else {
                     reply_ephemeral(client, interaction, not_cfg).await;
@@ -1393,6 +1400,28 @@ impl SetupService {
                 ),
                 inline: true,
             });
+            if let Some(br_repo) = deps.button_roles_repo.as_ref() {
+                let panel_count = br_repo
+                    .list_panels(guild_id)
+                    .await
+                    .map(|p| p.len())
+                    .unwrap_or(0);
+                let link_count = br_repo
+                    .list_links(guild_id)
+                    .await
+                    .map(|l| l.len())
+                    .unwrap_or(0);
+                fields.push(EmbedField {
+                    name: pick(locale, "Button Roles", "Buton Rolleri", "Rollen-Buttons")
+                        .to_string(),
+                    value: format!(
+                        "{}: **{panel_count}** | {}: **{link_count}**",
+                        pick(locale, "Panels", "Paneller", "Panels"),
+                        pick(locale, "Links", "Bağlantılar", "Verknüpfungen")
+                    ),
+                    inline: true,
+                });
+            }
         }
 
         let embed = Embed {
@@ -1561,6 +1590,19 @@ impl SetupService {
                                 "Preview and apply built-in server blueprints (Admin)",
                                 "Yerleşik sunucu şablonlarını önizle ve uygula (Yönetici)",
                                 "Integrierte Server-Vorlagen ansehen & anwenden (Admin)",
+                            )
+                            .to_string(),
+                            default: false,
+                        },
+                        SelectOption {
+                            label: pick(locale, "Button Roles", "Buton Rolleri", "Rollen-Buttons")
+                                .to_string(),
+                            value: "roles".to_string(),
+                            description: pick(
+                                locale,
+                                "Self-assignable button role embeds and linked roles (Owner)",
+                                "Kendi kendine atanan buton rolleri ve bağlı roller (Sahip)",
+                                "Selbst zuweisbare Rollen-Buttons & Verknüpfungen (Besitzer)",
                             )
                             .to_string(),
                             default: false,
@@ -2101,7 +2143,14 @@ impl SetupService {
 fn is_feature_section(section: &str) -> bool {
     matches!(
         section,
-        "security" | "bypass" | "escalation" | "tickets" | "snapshots" | "templates" | "feedback"
+        "security"
+            | "bypass"
+            | "escalation"
+            | "tickets"
+            | "snapshots"
+            | "templates"
+            | "roles"
+            | "feedback"
     )
 }
 
