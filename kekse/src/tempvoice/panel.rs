@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tracing::warn;
 
 use crate::bot::embed::{sanitize_embed_bounds, status_badge};
+use crate::bot::permissions::{defer_ephemeral, reply_or_edit};
 use crate::bot::{
     apply_guild_theme, has_permission, reply_ephemeral, ActionRow, ApplicationCommandData,
     ButtonStyle, ChannelType, CommandDef, CommandOption, CommandOptionDef, CommandOptionType,
@@ -807,10 +808,13 @@ impl TempVoiceService {
                     }
                 }
 
+                let deferred = defer_ephemeral(&client, &interaction).await;
+
                 if !verify_tempvoice_channel_guild(client.as_ref(), creator_id, &guild_id).await {
-                    reply_ephemeral(
-                        client.as_ref(),
+                    reply_or_edit(
+                        &client,
                         &interaction,
+                        deferred,
                         pick(
                             locale,
                             "Selected creator channel does not belong to this server.",
@@ -825,9 +829,10 @@ impl TempVoiceService {
                 settings.creator_channel_id = creator_id.to_string();
                 if let Some(cat_id) = get_sub_channel_id(sub_opts, "category") {
                     if !verify_tempvoice_channel_guild(client.as_ref(), cat_id, &guild_id).await {
-                        reply_ephemeral(
-                            client.as_ref(),
+                        reply_or_edit(
+                            &client,
                             &interaction,
+                            deferred,
                             pick(
                                 locale,
                                 "Selected category does not belong to this server.",
@@ -842,9 +847,10 @@ impl TempVoiceService {
                 }
                 if let Some(iface_id) = get_sub_channel_id(sub_opts, "interface") {
                     if !verify_tempvoice_channel_guild(client.as_ref(), iface_id, &guild_id).await {
-                        reply_ephemeral(
-                            client.as_ref(),
+                        reply_or_edit(
+                            &client,
                             &interaction,
+                            deferred,
                             pick(
                                 locale,
                                 "Selected interface channel does not belong to this server.",
@@ -863,9 +869,10 @@ impl TempVoiceService {
 
                 if let Err(err) = self.repo.upsert_settings(&settings).await {
                     warn!(guild_id, error = %err, "tempvoice: setup upsert failed");
-                    reply_ephemeral(
-                        client.as_ref(),
+                    reply_or_edit(
+                        &client,
                         &interaction,
+                        deferred,
                         &RoomError::DbError.user_message(locale),
                     )
                     .await;
@@ -933,7 +940,7 @@ impl TempVoiceService {
                     }
                 }
 
-                reply_ephemeral(client.as_ref(), &interaction, &msg).await;
+                reply_or_edit(&client, &interaction, deferred, &msg).await;
             }
             "panel" => {
                 if !self.require_manage_guild(client.as_ref(), &interaction, locale).await {

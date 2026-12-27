@@ -677,3 +677,318 @@ async fn help_preserves_all_eight_fields_and_mentions_unified_settings() {
     assert!(emb.description.to_lowercase().contains("security"));
     assert!(emb.description.to_lowercase().contains("templates"));
 }
+
+#[tokio::test]
+async fn settings_overview_includes_confessions_summary() {
+    let db = open_memory_db();
+    let app = build_app(db, "Kekse");
+    let client = fake_client_with_members();
+
+    app.fun_repo
+        .upsert_confession_settings(kekse_bot::store::ConfessionSettings {
+            guild_id: "guild-1".to_string(),
+            channel_id: "conf-ch-1".to_string(),
+            approval_channel_id: "conf-app-1".to_string(),
+            require_approval: true,
+            allow_replies: true,
+            next_number: 1,
+        })
+        .await
+        .unwrap();
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash_cmd(
+                "guild-1",
+                "admin-1",
+                Permissions::ADMINISTRATOR,
+                "settings",
+                vec![],
+            ),
+        )
+        .await;
+    let emb = &client.responses().pop().unwrap().resp.data.unwrap().embeds[0];
+    let conf_field = emb
+        .fields
+        .iter()
+        .find(|f| f.name == "Confessions")
+        .expect("missing Confessions field on overview");
+    assert!(conf_field.value.contains("<#conf-ch-1>"));
+    assert!(conf_field.value.contains("🟢"));
+}
+
+#[tokio::test]
+async fn settings_confessions_section_controls_and_fail_closed_validation() {
+    let db = open_memory_db();
+    let app = build_app(db, "Kekse");
+    let client = fake_client_with_members();
+
+    {
+        let mut st = client.state.lock().unwrap();
+        let entry = st.channels.entry("guild-1".to_string()).or_default();
+        for id in ["conf-pub", "conf-app"] {
+            entry.push(kekse_bot::bot::ChannelInfo {
+                id: id.to_string(),
+                guild_id: "guild-1".to_string(),
+                name: id.to_string(),
+                kind: kekse_bot::bot::ChannelType::GuildText,
+                ..Default::default()
+            });
+        }
+        st.channel_guilds
+            .insert("foreign-ch".to_string(), Ok("other-guild".to_string()));
+        st.channel_guilds.insert(
+            "api-err-ch".to_string(),
+            Err(kekse_bot::bot::client::DiscordError::Api(
+                "forbidden".to_string(),
+            )),
+        );
+    }
+
+    // Open /settings section:confessions
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash_cmd(
+                "guild-1",
+                "admin-1",
+                Permissions::ADMINISTRATOR,
+                "settings",
+                vec![CommandOption {
+                    name: "section".to_string(),
+                    value: CommandOptionValue::String("confessions".to_string()),
+                }],
+            ),
+        )
+        .await;
+    let data = client.responses().pop().unwrap().resp.data.unwrap();
+    assert_discord_limits(&data.embeds[0], &data.components);
+    assert!(data.embeds[0].title.contains("Confessions"));
+    assert!(has_button(
+        &data.components,
+        "settings_ui:confess_toggle_approval"
+    ));
+    assert!(has_button(
+        &data.components,
+        "settings_ui:confess_toggle_replies"
+    ));
+    assert!(has_button(
+        &data.components,
+        "settings_ui:confess_clear_approval"
+    ));
+
+    // Toggle approval rejected when approval channel is empty
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_toggle_approval",
+                vec![],
+            ),
+        )
+        .await;
+    let resp = client.responses().pop().unwrap().resp;
+    assert_eq!(resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    let data = resp.data.unwrap();
+    assert_eq!(data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+    assert!(data.content.to_lowercase().contains("approval channel"));
+    assert!(
+        !app.fun_repo
+            .get_confession_settings("guild-1")
+            .await
+            .unwrap()
+            .require_approval
+    );
+
+    // Select valid public channel
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_ch",
+                vec!["conf-pub".to_string()],
+            ),
+        )
+        .await;
+    assert_eq!(
+        app.fun_repo
+            .get_confession_settings("guild-1")
+            .await
+            .unwrap()
+            .channel_id,
+        "conf-pub"
+    );
+
+    // Cross-guild public channel rejected
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_ch",
+                vec!["foreign-ch".to_string()],
+            ),
+        )
+        .await;
+    let resp = client.responses().pop().unwrap().resp;
+    assert_eq!(resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert_eq!(
+        app.fun_repo
+            .get_confession_settings("guild-1")
+            .await
+            .unwrap()
+            .channel_id,
+        "conf-pub"
+    );
+
+    // API Err on approval channel fails closed (not saved)
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_approval_ch",
+                vec!["api-err-ch".to_string()],
+            ),
+        )
+        .await;
+    let resp = client.responses().pop().unwrap().resp;
+    assert_eq!(resp.kind, InteractionResponseType::ChannelMessageWithSource);
+    assert!(
+        app.fun_repo
+            .get_confession_settings("guild-1")
+            .await
+            .unwrap()
+            .approval_channel_id
+            .is_empty(),
+        "API error during channel_guild_id must fail closed"
+    );
+
+    // Select valid approval channel and enable approval mode
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_approval_ch",
+                vec!["conf-app".to_string()],
+            ),
+        )
+        .await;
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_toggle_approval",
+                vec![],
+            ),
+        )
+        .await;
+    let cfg = app
+        .fun_repo
+        .get_confession_settings("guild-1")
+        .await
+        .unwrap();
+    assert_eq!(cfg.approval_channel_id, "conf-app");
+    assert!(cfg.require_approval);
+
+    // Toggle replies off then on
+    let initial_replies = cfg.allow_replies;
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_toggle_replies",
+                vec![],
+            ),
+        )
+        .await;
+    assert_eq!(
+        app.fun_repo
+            .get_confession_settings("guild-1")
+            .await
+            .unwrap()
+            .allow_replies,
+        !initial_replies
+    );
+
+    // Clear approval resets both approval_channel_id and require_approval
+    app.router
+        .handle_interaction(
+            client.clone(),
+            component_click(
+                "guild-1",
+                "admin-1",
+                Permissions::MANAGE_GUILD,
+                "settings_ui:confess_clear_approval",
+                vec![],
+            ),
+        )
+        .await;
+    let cfg = app
+        .fun_repo
+        .get_confession_settings("guild-1")
+        .await
+        .unwrap();
+    assert!(cfg.approval_channel_id.is_empty());
+    assert!(!cfg.require_approval);
+}
+
+#[tokio::test]
+async fn confess_config_returns_open_in_settings_button() {
+    let db = open_memory_db();
+    let app = build_app(db, "Kekse");
+    let client = fake_client_with_members();
+
+    {
+        let mut st = client.state.lock().unwrap();
+        st.channels
+            .entry("guild-1".to_string())
+            .or_default()
+            .push(kekse_bot::bot::ChannelInfo {
+                id: "conf-pub".to_string(),
+                guild_id: "guild-1".to_string(),
+                name: "confessions".to_string(),
+                kind: kekse_bot::bot::ChannelType::GuildText,
+                ..Default::default()
+            });
+    }
+
+    app.router
+        .handle_interaction(
+            client.clone(),
+            slash_cmd(
+                "guild-1",
+                "admin-1",
+                Permissions::ADMINISTRATOR,
+                "confess-config",
+                vec![CommandOption {
+                    name: "channel".to_string(),
+                    value: CommandOptionValue::Channel("conf-pub".to_string()),
+                }],
+            ),
+        )
+        .await;
+
+    let data = client.responses().pop().unwrap().resp.data.unwrap();
+    assert!(has_button(&data.components, "settings_ui:nav:confessions"));
+}

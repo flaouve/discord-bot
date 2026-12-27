@@ -851,3 +851,182 @@ fn tempvoice_command_def_is_guild_only() {
         Some(vec![kekse_bot::bot::InteractionContextType::Guild])
     );
 }
+
+fn seed_tempvoice_channels(client: &FakeClient, ids: &[(&str, kekse_bot::bot::ChannelType)]) {
+    let mut st = client.state.lock().unwrap();
+    let entry = st.channels.entry(GUILD_ID.to_string()).or_default();
+    for (id, kind) in ids {
+        entry.push(kekse_bot::bot::ChannelInfo {
+            id: (*id).to_string(),
+            guild_id: GUILD_ID.to_string(),
+            name: format!("ch-{id}"),
+            kind: *kind,
+            ..Default::default()
+        });
+    }
+}
+
+#[tokio::test]
+async fn setup_without_interface_does_not_publish_panel() {
+    let (_svc, repo, router, client) = setup_ui().await;
+    let mut initial = repo.get_settings(GUILD_ID).await.unwrap();
+    initial.interface_channel_id.clear();
+    initial.interface_message_id.clear();
+    repo.upsert_settings(&initial).await.unwrap();
+    seed_tempvoice_channels(
+        &client,
+        &[("901", kekse_bot::bot::ChannelType::GuildVoice)],
+    );
+
+    router
+        .handle_interaction(
+            Arc::clone(&client) as _,
+            make_cmd_interaction(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                "setup",
+                vec![CommandOption {
+                    name: "creator".to_string(),
+                    value: CommandOptionValue::Channel("901".to_string()),
+                }],
+            ),
+        )
+        .await;
+
+    let st = client.state.lock().unwrap();
+    assert!(st.complex_messages.is_empty());
+    assert!(st.edited_messages.is_empty());
+}
+
+#[tokio::test]
+async fn setup_defers_ephemeral_and_warns_when_auto_publish_fails() {
+    let (_svc, repo, router, client) = setup_ui().await;
+    seed_tempvoice_channels(
+        &client,
+        &[
+            ("901", kekse_bot::bot::ChannelType::GuildVoice),
+            ("903", kekse_bot::bot::ChannelType::GuildText),
+        ],
+    );
+    client
+        .state
+        .lock()
+        .unwrap()
+        .send_errors
+        .entry("903".to_string())
+        .or_default()
+        .push_back(Err(kekse_bot::bot::client::DiscordError::Api(
+            "missing permissions".to_string(),
+        )));
+
+    router
+        .handle_interaction(
+            Arc::clone(&client) as _,
+            make_cmd_interaction(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                "setup",
+                vec![
+                    CommandOption {
+                        name: "creator".to_string(),
+                        value: CommandOptionValue::Channel("901".to_string()),
+                    },
+                    CommandOption {
+                        name: "interface".to_string(),
+                        value: CommandOptionValue::Channel("903".to_string()),
+                    },
+                ],
+            ),
+        )
+        .await;
+
+    let s = repo.get_settings(GUILD_ID).await.unwrap();
+    assert!(s.enabled);
+    assert_eq!(s.creator_channel_id, "901");
+    assert_eq!(s.interface_channel_id, "903");
+    assert!(s.interface_message_id.is_empty());
+
+    let st = client.state.lock().unwrap();
+    let first = st.responses.first().expect("expected deferred response");
+    assert_eq!(
+        first.resp.kind,
+        InteractionResponseType::DeferredChannelMessageWithSource
+    );
+    let flags = first.resp.data.as_ref().unwrap().flags;
+    assert_eq!(flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
+
+    let reply = st
+        .edits
+        .last()
+        .expect("expected edited response after defer")
+        .content
+        .to_lowercase();
+    assert!(reply.contains("could not publish"), "got reply: {reply}");
+    assert!(reply.contains("permissions"), "got reply: {reply}");
+}
+
+#[tokio::test]
+async fn setup_changing_interface_channel_clears_message_id_and_sends_new_panel() {
+    let (_svc, repo, router, client) = setup_ui().await;
+    seed_tempvoice_channels(
+        &client,
+        &[
+            ("901", kekse_bot::bot::ChannelType::GuildVoice),
+            ("903", kekse_bot::bot::ChannelType::GuildText),
+            ("904", kekse_bot::bot::ChannelType::GuildText),
+        ],
+    );
+
+    router
+        .handle_interaction(
+            Arc::clone(&client) as _,
+            make_cmd_interaction(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                "setup",
+                vec![
+                    CommandOption {
+                        name: "creator".to_string(),
+                        value: CommandOptionValue::Channel("901".to_string()),
+                    },
+                    CommandOption {
+                        name: "interface".to_string(),
+                        value: CommandOptionValue::Channel("903".to_string()),
+                    },
+                ],
+            ),
+        )
+        .await;
+    let first_msg_id = repo.get_settings(GUILD_ID).await.unwrap().interface_message_id;
+    assert!(!first_msg_id.is_empty());
+
+    router
+        .handle_interaction(
+            Arc::clone(&client) as _,
+            make_cmd_interaction(
+                ADMIN_ID,
+                Permissions::MANAGE_GUILD,
+                "setup",
+                vec![
+                    CommandOption {
+                        name: "creator".to_string(),
+                        value: CommandOptionValue::Channel("901".to_string()),
+                    },
+                    CommandOption {
+                        name: "interface".to_string(),
+                        value: CommandOptionValue::Channel("904".to_string()),
+                    },
+                ],
+            ),
+        )
+        .await;
+    let second = repo.get_settings(GUILD_ID).await.unwrap();
+    assert_eq!(second.interface_channel_id, "904");
+    assert!(!second.interface_message_id.is_empty());
+    assert_ne!(second.interface_message_id, first_msg_id);
+
+    let st = client.state.lock().unwrap();
+    assert_eq!(st.complex_messages.len(), 2);
+    assert_eq!(st.complex_messages[1].channel_id, "904");
+    assert!(st.edited_messages.is_empty());
+}

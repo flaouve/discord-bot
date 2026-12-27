@@ -5,6 +5,18 @@ All notable changes to **Kekse** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3] - 2026-12-27
+
+### Added
+- **Confessions in `/settings`**: Added the `confessions` section, overview summary, and `Open in Settings` button from `/confess-config`, plus TempVoice and `/help` UI polish.
+- Added integration tests for Confessions `/settings` controls (including fail-closed cross-guild and API-error channel checks) and TempVoice `/tempvoice setup` auto-publish edge cases (no interface, publish failure warning, interface channel change, and deferred ACK).
+
+### Fixed
+- **Security**: Switched `confess_ch` / `confess_approval_ch` guild ownership checks in `/settings` to fail-closed via a shared `verify_selected_channel_guild` helper reused with TempVoice.
+- **Async**: Deferred `/tempvoice setup` ephemerally before channel verification GETs and `publish_control_panel` PATCH/POST calls to avoid Discord's 3-second interaction ACK timeout.
+- **Concurrency**: Wrapped Confessions `/settings` read-modify-write mutations in `guild_lock` via a shared `mutate_confession_settings` helper to prevent lost updates.
+- Logged `get_confession_settings` DB read errors with `tracing::warn!` instead of silently swallowing them, reused `SETTINGS_UI_PREFIX` in `/confess-config`, and cleaned up redundant qualifiers/indentation.
+
 ## [0.11.2] - 2026-12-27
 
 ### Fixed

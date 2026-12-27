@@ -359,7 +359,10 @@ impl ConfessService {
                 embeds: vec![embed],
                 components: vec![ActionRow {
                     components: vec![Component::Button {
-                        custom_id: "settings_ui:nav:confessions".to_string(),
+                        custom_id: format!(
+                            "{}nav:confessions",
+                            crate::setup::settings_panel::SETTINGS_UI_PREFIX
+                        ),
                         label: pick(
                             locale,
                             "Open in Settings",
