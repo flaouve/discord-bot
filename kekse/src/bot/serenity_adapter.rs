@@ -15,7 +15,8 @@ use serenity::all::{
     CreateInputText, CreateInteractionResponse, CreateInteractionResponseFollowup,
     CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateSelectMenu,
     CreateSelectMenuKind, CreateSelectMenuOption, CreateThread, CurrentUser,
-    EditGuild, EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji, EmojiId,
+    EditChannel, EditGuild, EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji,
+    EmojiId,
     EventHandler,
     GetMessages, Guild, GuildChannel, GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
     GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
@@ -53,8 +54,8 @@ use super::types::{
     InteractionData, InteractionResponse, InteractionResponseData, InteractionResponseType,
     InteractionType, Member, Message, MessageComponentData, MessageSend, ModalInputValue,
     ModalSubmitData, PermissionOverwriteData, Permissions, ResolvedUser, RoleDeleteEvent, RoleInfo,
-    RolePositionUpdate, SelectMenuKind, TextInputStyle, User, WebhookInfo, WebhookUpdateEvent,
-    EPHEMERAL_FLAG,
+    RolePositionUpdate, SelectMenuKind, TextInputStyle, User, VoiceStateUpdateEvent, WebhookInfo,
+    WebhookUpdateEvent, EPHEMERAL_FLAG,
 };
 
 pub struct SerenityAdapter {
@@ -1044,6 +1045,93 @@ impl DiscordClient for SerenityAdapter {
             .await
             .map(|_| ())
             .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_channel_edit_voice(
+        &self,
+        channel_id: &str,
+        name: Option<&str>,
+        user_limit: Option<u16>,
+        bitrate: Option<u32>,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let cid = parse_channel_id(channel_id)?;
+        let mut builder = EditChannel::new();
+        if let Some(n) = name {
+            builder = builder.name(n);
+        }
+        if let Some(ul) = user_limit {
+            builder = builder.user_limit(u32::from(ul));
+        }
+        if let Some(br) = bitrate {
+            builder = builder.bitrate(br);
+        }
+        cid.edit(http, builder)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_member_move_voice(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+        channel_id: Option<&str>,
+    ) -> Result<(), DiscordError> {
+        let http = self.http()?;
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let edit = match channel_id {
+            Some(cid_str) => EditMember::new().voice_channel(parse_channel_id(cid_str)?),
+            None => EditMember::new().disconnect_member(),
+        };
+        gid.edit_member(http, uid, edit)
+            .await
+            .map(|_| ())
+            .map_err(|e| self.map_err(e))
+    }
+
+    async fn voice_channel_members(
+        &self,
+        guild_id: &str,
+        channel_id: &str,
+    ) -> Result<Vec<String>, DiscordError> {
+        let gid = parse_guild_id(guild_id)?;
+        let cid = parse_channel_id(channel_id)?;
+        let Some(cache) = &self.cache else {
+            return Ok(Vec::new());
+        };
+        let Some(guild) = cache.guild(gid) else {
+            return Ok(Vec::new());
+        };
+        let mut members: Vec<String> = guild
+            .voice_states
+            .iter()
+            .filter(|(_, vs)| vs.channel_id == Some(cid))
+            .map(|(uid, _)| uid.get().to_string())
+            .collect();
+        members.sort();
+        Ok(members)
+    }
+
+    async fn member_voice_channel_id(
+        &self,
+        guild_id: &str,
+        user_id: &str,
+    ) -> Result<Option<String>, DiscordError> {
+        let gid = parse_guild_id(guild_id)?;
+        let uid = parse_user_id(user_id)?;
+        let Some(cache) = &self.cache else {
+            return Ok(None);
+        };
+        let Some(guild) = cache.guild(gid) else {
+            return Ok(None);
+        };
+        Ok(guild
+            .voice_states
+            .get(&uid)
+            .and_then(|vs| vs.channel_id)
+            .map(|cid| cid.get().to_string()))
     }
 
     async fn channel_permission_overwrite_set(
@@ -2413,6 +2501,43 @@ impl EventHandler for SerenityEventHandler {
         let client = self.client(&ctx);
         let ev = serenity_bridge::from_voice_state(&new, old.as_ref());
         self.log_svc.on_voice_state_update(&client, &ev).await;
+
+        let guild_id = new
+            .guild_id
+            .or_else(|| old.as_ref().and_then(|s| s.guild_id));
+        let Some(gid) = guild_id else {
+            return;
+        };
+        let member = new.member.clone().or_else(|| {
+            ctx.cache
+                .guild(gid)
+                .and_then(|g| g.members.get(&new.user_id).cloned())
+        });
+        let (username, display_name, is_bot) = if let Some(ref m) = member {
+            let disp = m
+                .nick
+                .clone()
+                .or_else(|| m.user.global_name.clone())
+                .unwrap_or_else(|| m.user.name.clone());
+            (m.user.name.clone(), disp, m.user.bot)
+        } else if let Some(u) = ctx.cache.user(new.user_id) {
+            let disp = u.global_name.clone().unwrap_or_else(|| u.name.clone());
+            (u.name.clone(), disp, u.bot)
+        } else {
+            (String::new(), String::new(), false)
+        };
+        let router_ev = VoiceStateUpdateEvent {
+            guild_id: gid.get().to_string(),
+            user_id: new.user_id.get().to_string(),
+            username,
+            display_name,
+            old_channel_id: old.and_then(|s| s.channel_id).map(|c| c.get().to_string()),
+            new_channel_id: new.channel_id.map(|c| c.get().to_string()),
+            is_bot,
+        };
+        self.router
+            .handle_voice_state_update(client, router_ev)
+            .await;
     }
 
     async fn stage_instance_create(&self, ctx: Context, stage_instance: StageInstance) {
