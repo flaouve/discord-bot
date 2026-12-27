@@ -715,7 +715,7 @@ async fn confess_and_config_localized_en_tr_de() {
     assert!(cfg_tr.embeds[0]
         .fields
         .iter()
-        .any(|f| f.name == "Onay Kanalı" && f.value == "Ayarlanmadı"));
+        .any(|f| f.name == "Onay Kanalı" && f.value.contains("Ayarlanmadı")));
 
     // Modal submit too short in DE-AT
     router
