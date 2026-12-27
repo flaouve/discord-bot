@@ -1506,7 +1506,7 @@ impl ButtonRoleService {
             },
             ActionRow {
                 components: vec![Component::Button {
-                    custom_id: format!("{ROLE_MGR_UI_PREFIX}nav:overview"),
+                    custom_id: format!("{ROLE_MGR_UI_PREFIX}panel:open:{panel_id}"),
                     label: pick(locale, "Back", "Geri", "Zurück").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
@@ -1576,7 +1576,7 @@ impl ButtonRoleService {
             },
             ActionRow {
                 components: vec![Component::Button {
-                    custom_id: format!("{ROLE_MGR_UI_PREFIX}nav:overview"),
+                    custom_id: format!("{ROLE_MGR_UI_PREFIX}panel:open:{panel_id}"),
                     label: pick(locale, "Back", "Geri", "Zurück").to_string(),
                     style: ButtonStyle::Secondary,
                     disabled: false,
@@ -2020,6 +2020,25 @@ impl ButtonRoleService {
         let locale = Locale::from_interaction(interaction);
         let guild_id = interaction.guild_id.clone();
 
+        let existing_roles = match client.guild_roles_list(&guild_id).await {
+            Ok(list) => list,
+            Err(err) => {
+                warn!(guild_id = %guild_id, error = %err, "failed to list guild roles for color preset");
+                reply_ephemeral(
+                    client,
+                    interaction,
+                    pick(
+                        locale,
+                        "Failed to load server roles. Please verify bot permissions and try again.",
+                        "Sunucu rolleri yüklenemedi. Bot yetkilerini kontrol edip tekrar deneyin.",
+                        "Serverrollen konnten nicht geladen werden. Bitte Bot-Berechtigungen prüfen.",
+                    ),
+                )
+                .await;
+                return;
+            }
+        };
+
         let panel = match self.repo.get_panel_by_slug(&guild_id, "colors").await {
             Ok(Some(existing)) => existing,
             Ok(None) => {
@@ -2049,25 +2068,6 @@ impl ButtonRoleService {
             Err(err) => {
                 let msg = user_store_error(locale, "seed_colors_get_panel", &err);
                 reply_ephemeral(client, interaction, &msg).await;
-                return;
-            }
-        };
-
-        let existing_roles = match client.guild_roles_list(&guild_id).await {
-            Ok(list) => list,
-            Err(err) => {
-                warn!(guild_id = %guild_id, error = %err, "failed to list guild roles for color preset");
-                reply_ephemeral(
-                    client,
-                    interaction,
-                    pick(
-                        locale,
-                        "Failed to load server roles. Please verify bot permissions and try again.",
-                        "Sunucu rolleri yüklenemedi. Bot yetkilerini kontrol edip tekrar deneyin.",
-                        "Serverrollen konnten nicht geladen werden. Bitte Bot-Berechtigungen prüfen.",
-                    ),
-                )
-                .await;
                 return;
             }
         };

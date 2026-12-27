@@ -523,6 +523,23 @@ async fn admin_subcommands_enforce_manage_guild_and_manage_panel() {
     }
 
     // Admin setup succeeds
+    {
+        let mut st = client.state.lock().unwrap();
+        let entry = st.channels.entry(GUILD_ID.to_string()).or_default();
+        for (id, kind) in [
+            ("901", kekse_bot::bot::ChannelType::GuildVoice),
+            ("902", kekse_bot::bot::ChannelType::GuildCategory),
+            ("903", kekse_bot::bot::ChannelType::GuildText),
+        ] {
+            entry.push(kekse_bot::bot::ChannelInfo {
+                id: id.to_string(),
+                guild_id: GUILD_ID.to_string(),
+                name: format!("ch-{id}"),
+                kind,
+                ..Default::default()
+            });
+        }
+    }
     router
         .handle_interaction(
             Arc::clone(&client) as _,
@@ -826,4 +843,14 @@ async fn empty_guild_id_is_rejected_cleanly() {
     assert_eq!(modal_data.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
     assert!(modal_data.content.to_lowercase().contains("server"));
     assert!(client.channel_edits().is_empty());
+}
+
+#[test]
+fn tempvoice_command_def_is_guild_only() {
+    let def = kekse_bot::tempvoice::tempvoice_command_def();
+    assert_eq!(def.dm_permission, Some(false));
+    assert_eq!(
+        def.contexts,
+        Some(vec![kekse_bot::bot::InteractionContextType::Guild])
+    );
 }

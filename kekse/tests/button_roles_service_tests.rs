@@ -88,7 +88,14 @@ fn setup_service() -> (Arc<ButtonRoleService>, Arc<ButtonRoleRepo>, Arc<Router>)
     let repo = Arc::new(ButtonRoleRepo::new(db.clone()));
     let guilds = Arc::new(GuildRepo::new(db));
     let router = Arc::new(Router::new());
-    let svc = button_roles::register(&router, repo.clone(), guilds, None, 0x5865F2);
+    let svc = button_roles::register_with_cooldown(
+        &router,
+        repo.clone(),
+        guilds,
+        None,
+        0x5865F2,
+        std::time::Duration::ZERO,
+    );
     (svc, repo, router)
 }
 

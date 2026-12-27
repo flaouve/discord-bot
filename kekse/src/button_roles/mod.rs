@@ -1,5 +1,6 @@
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tracing::warn;
 
@@ -16,6 +17,8 @@ use crate::store::{ButtonRoleRepo, GuildRepo};
 pub const ROLE_BTN_TOGGLE_PREFIX: &str = "role_btn:toggle:";
 pub const ROLE_MGR_UI_PREFIX: &str = "role_mgr:ui:";
 pub const ROLE_MGR_MODAL_PREFIX: &str = "role_mgr:modal:";
+const BUTTON_CLICK_COOLDOWN: Duration = Duration::from_secs(2);
+const BUTTON_COOLDOWN_MAX_ENTRIES: usize = 4096;
 
 #[derive(Clone)]
 pub struct ButtonRoleService {
@@ -23,6 +26,8 @@ pub struct ButtonRoleService {
     guilds: Arc<GuildRepo>,
     audit: Option<Arc<dyn ModAuditLogger>>,
     default_embed_color: u32,
+    button_cooldown: Duration,
+    button_cooldowns: Arc<Mutex<HashMap<(String, String), Instant>>>,
 }
 
 impl ButtonRoleService {
@@ -37,7 +42,45 @@ impl ButtonRoleService {
             guilds,
             audit,
             default_embed_color,
+            button_cooldown: Duration::ZERO,
+            button_cooldowns: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_button_cooldown(mut self, cooldown: Duration) -> Self {
+        self.button_cooldown = cooldown;
+        self
+    }
+
+    fn check_button_cooldown(&self, guild_id: &str, user_id: &str) -> bool {
+        if self.button_cooldown.is_zero() {
+            return true;
+        }
+        let now = Instant::now();
+        let mut guard = self
+            .button_cooldowns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= BUTTON_COOLDOWN_MAX_ENTRIES {
+            guard.retain(|_, ts| now.saturating_duration_since(*ts) < self.button_cooldown);
+            if guard.len() >= BUTTON_COOLDOWN_MAX_ENTRIES {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, ts)| **ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
+        }
+        let key = (guild_id.to_string(), user_id.to_string());
+        if let Some(last) = guard.get(&key) {
+            if now.saturating_duration_since(*last) < self.button_cooldown {
+                return false;
+            }
+        }
+        guard.insert(key, now);
+        true
     }
 
     pub fn repo(&self) -> &Arc<ButtonRoleRepo> {
@@ -236,6 +279,20 @@ impl ButtonRoleService {
         }
 
         let guild_id = interaction.guild_id.clone();
+        if !self.check_button_cooldown(&guild_id, &actor_id) {
+            reply_ephemeral(
+                client.as_ref(),
+                &interaction,
+                pick(
+                    locale,
+                    "Please wait a moment before clicking role buttons again.",
+                    "Rol butonlarına tekrar tıklamadan önce lütfen kısa bir süre bekleyin.",
+                    "Bitte warte einen Moment, bevor du erneut auf Rollen-Buttons klickst.",
+                ),
+            )
+            .await;
+            return;
+        }
         let item = match self.repo.get_item(&guild_id, panel_id, item_id).await {
             Ok(Some(it)) => it,
             Ok(None) => {
@@ -622,12 +679,28 @@ pub fn register(
     audit: Option<Arc<dyn ModAuditLogger>>,
     default_embed_color: u32,
 ) -> Arc<ButtonRoleService> {
-    let svc = Arc::new(ButtonRoleService::new(
+    register_with_cooldown(
+        router,
         repo,
         guilds,
         audit,
         default_embed_color,
-    ));
+        BUTTON_CLICK_COOLDOWN,
+    )
+}
+
+pub fn register_with_cooldown(
+    router: &Router,
+    repo: Arc<ButtonRoleRepo>,
+    guilds: Arc<GuildRepo>,
+    audit: Option<Arc<dyn ModAuditLogger>>,
+    default_embed_color: u32,
+    button_cooldown: Duration,
+) -> Arc<ButtonRoleService> {
+    let svc = Arc::new(
+        ButtonRoleService::new(repo, guilds, audit, default_embed_color)
+            .with_button_cooldown(button_cooldown),
+    );
 
     let svc_cmd = svc.clone();
     router.register_command(roles_command_def(), 0, move |client, interaction| {

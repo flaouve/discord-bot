@@ -408,10 +408,33 @@ impl SetupService {
                             return;
                         }
                     };
+                    match client.channel_guild_id(&ch_id).await {
+                        Ok(owner_guild) if owner_guild == interaction.guild_id => {}
+                        Err(crate::bot::client::DiscordError::NilSession) => {}
+                        _ => {
+                            reply_ephemeral(
+                                client.as_ref(),
+                                &interaction,
+                                pick(
+                                    locale,
+                                    "Selected channel does not belong to this server.",
+                                    "Seçilen kanal bu sunucuya ait değil.",
+                                    "Der ausgewählte Kanal gehört nicht zu diesem Server.",
+                                ),
+                            )
+                            .await;
+                            return;
+                        }
+                    }
                     match action {
                         "tv_creator" => tv.creator_channel_id = ch_id,
                         "tv_category" => tv.category_id = ch_id,
-                        "tv_interface" => tv.interface_channel_id = ch_id,
+                        "tv_interface" => {
+                            if tv.interface_channel_id != ch_id {
+                                tv.interface_channel_id = ch_id;
+                                tv.interface_message_id.clear();
+                            }
+                        }
                         _ => {}
                     }
                     if let Err(err) = tv_repo.upsert_settings(&tv).await {

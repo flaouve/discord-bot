@@ -26,6 +26,8 @@ pub fn tempvoice_command_def() -> CommandDef {
             "Gecici ses kanallarini yonet",
             "Temporaere Sprachkanaele verwalten",
         ),
+        dm_permission: Some(false),
+        contexts: Some(vec![crate::bot::InteractionContextType::Guild]),
         options: vec![
             CommandOptionDef {
                 kind: CommandOptionType::SubCommand,
@@ -805,12 +807,54 @@ impl TempVoiceService {
                     }
                 }
 
+                if !verify_tempvoice_channel_guild(client.as_ref(), creator_id, &guild_id).await {
+                    reply_ephemeral(
+                        client.as_ref(),
+                        &interaction,
+                        pick(
+                            locale,
+                            "Selected creator channel does not belong to this server.",
+                            "Seçilen oluşturucu kanal bu sunucuya ait değil.",
+                            "Der ausgewählte Erstellerkanal gehört nicht zu diesem Server.",
+                        ),
+                    )
+                    .await;
+                    return;
+                }
                 settings.enabled = true;
                 settings.creator_channel_id = creator_id.to_string();
                 if let Some(cat_id) = get_sub_channel_id(sub_opts, "category") {
+                    if !verify_tempvoice_channel_guild(client.as_ref(), cat_id, &guild_id).await {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Selected category does not belong to this server.",
+                                "Seçilen kategori bu sunucuya ait değil.",
+                                "Die ausgewählte Kategorie gehört nicht zu diesem Server.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
                     settings.category_id = cat_id.to_string();
                 }
                 if let Some(iface_id) = get_sub_channel_id(sub_opts, "interface") {
+                    if !verify_tempvoice_channel_guild(client.as_ref(), iface_id, &guild_id).await {
+                        reply_ephemeral(
+                            client.as_ref(),
+                            &interaction,
+                            pick(
+                                locale,
+                                "Selected interface channel does not belong to this server.",
+                                "Seçilen arayüz kanalı bu sunucuya ait değil.",
+                                "Der ausgewählte Interface-Kanal gehört nicht zu diesem Server.",
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
                     if settings.interface_channel_id != iface_id {
                         settings.interface_channel_id = iface_id.to_string();
                         settings.interface_message_id.clear();
@@ -1736,5 +1780,17 @@ impl TempVoiceService {
             }
             Err(e) => reply_ephemeral(client, interaction, &e.user_message(locale)).await,
         }
+    }
+}
+
+async fn verify_tempvoice_channel_guild(
+    client: &dyn DiscordClient,
+    channel_id: &str,
+    guild_id: &str,
+) -> bool {
+    match client.channel_guild_id(channel_id).await {
+        Ok(owner_guild) => owner_guild == guild_id,
+        Err(crate::bot::client::DiscordError::NilSession) => true,
+        Err(_) => false,
     }
 }

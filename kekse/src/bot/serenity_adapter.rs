@@ -1099,10 +1099,12 @@ impl DiscordClient for SerenityAdapter {
         let gid = parse_guild_id(guild_id)?;
         let cid = parse_channel_id(channel_id)?;
         let Some(cache) = &self.cache else {
-            return Ok(Vec::new());
+            return Err(DiscordError::NilSession);
         };
         let Some(guild) = cache.guild(gid) else {
-            return Ok(Vec::new());
+            return Err(DiscordError::Api(format!(
+                "guild {guild_id} not available in cache"
+            )));
         };
         let mut members: Vec<String> = guild
             .voice_states

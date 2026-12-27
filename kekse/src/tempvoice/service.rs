@@ -135,10 +135,26 @@ pub fn render_channel_name(template: &str, username: &str, display_name: &str) -
         "Member"
     };
 
-    let rendered = template
-        .replace("{display_name}", effective_display)
-        .replace("{username}", effective_username)
-        .replace("{user}", effective_display);
+    let rendered = {
+        let mut out = String::with_capacity(template.len());
+        let mut rest = template;
+        while !rest.is_empty() {
+            if let Some(after) = rest.strip_prefix("{display_name}") {
+                out.push_str(effective_display);
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("{username}") {
+                out.push_str(effective_username);
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("{user}") {
+                out.push_str(effective_display);
+                rest = after;
+            } else if let Some(ch) = rest.chars().next() {
+                out.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+        out
+    };
 
     sanitize_channel_name(&rendered).unwrap_or_else(|| "Room".to_string())
 }
@@ -258,6 +274,24 @@ impl TempVoiceService {
             return;
         }
 
+        // Prevent channel-limit DoS: if the user already owns an active temp room, move them back.
+        if let Ok(Some(existing)) = self
+            .repo
+            .find_owner_channel(&ev.guild_id, &ev.user_id)
+            .await
+        {
+            if existing.channel_id != settings.creator_channel_id {
+                let _ = client
+                    .guild_member_move_voice(
+                        &ev.guild_id,
+                        &ev.user_id,
+                        Some(&existing.channel_id),
+                    )
+                    .await;
+                return;
+            }
+        }
+
         let name = render_channel_name(&settings.name_template, &ev.username, &ev.display_name);
         let spec = CreateChannelSpec {
             name,
@@ -371,11 +405,20 @@ impl TempVoiceService {
             .and_then(|s| s.try_acquire_restore(guild_id));
 
         if let Err(err) = client.guild_channel_delete(&tracked.channel_id).await {
+            if !err.is_not_found() {
+                warn!(
+                    guild_id,
+                    channel_id = %tracked.channel_id,
+                    error = %err,
+                    "tempvoice: failed to delete empty voice channel on Discord; keeping DB record"
+                );
+                return;
+            }
             warn!(
                 guild_id,
                 channel_id = %tracked.channel_id,
                 error = %err,
-                "tempvoice: failed to delete empty voice channel on Discord; removing DB record"
+                "tempvoice: empty voice channel already gone on Discord; removing DB record"
             );
         }
 
@@ -665,7 +708,7 @@ impl TempVoiceService {
         let (ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id {
+        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
             return Err(RoomError::SelfTarget);
         }
 
@@ -708,7 +751,7 @@ impl TempVoiceService {
         let (ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id {
+        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
             return Err(RoomError::SelfTarget);
         }
 
@@ -745,8 +788,13 @@ impl TempVoiceService {
         let (mut ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id {
+        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
             return Err(RoomError::SelfTarget);
+        }
+        if !crate::bot::permissions::is_valid_snowflake(target_id) {
+            return Err(RoomError::InvalidInput(
+                "Target user ID is invalid.".to_string(),
+            ));
         }
 
         let ow = PermissionOverwriteData {
