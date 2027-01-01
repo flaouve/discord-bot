@@ -7,6 +7,7 @@ pub mod feedback;
 pub mod fun;
 pub mod i18n;
 pub mod logging;
+pub mod math;
 pub mod moderation;
 pub mod onboarding;
 pub mod quarantine;
