@@ -19,6 +19,16 @@ fn exact_integer_and_decimal_formatting() {
         .div(&Number::from_f64(3.0).unwrap())
         .unwrap();
     assert_eq!(div.format_human(), "2.333333");
+
+    let tiny = Number::from_f64(1e-10).unwrap().format_human();
+    assert_ne!(tiny, "0");
+    assert!(
+        tiny.contains("× 10^-10"),
+        "expected scientific notation for 1e-10, got: {tiny}"
+    );
+
+    let big_half = Number::from_f64(1_000_000_000.5).unwrap().format_human();
+    assert_eq!(big_half, "1000000000.5");
 }
 
 #[test]

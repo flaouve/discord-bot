@@ -610,7 +610,7 @@ impl Number {
                     return "0".to_string();
                 }
                 let abs = v.abs();
-                if abs < 1e15 && (v - v.round()).abs() <= 1e-9 * abs.max(1.0) {
+                if (0.5..1e15).contains(&abs) && (v - v.round()).abs() <= 1e-9 {
                     let rounded = v.round() as i64;
                     return if rounded == 0 {
                         "0".to_string()
@@ -621,24 +621,15 @@ impl Number {
                 if (1e-6..1e12).contains(&abs) {
                     return trim_decimal(format!("{v:.6}"));
                 }
-                format_sci_exact(v)
+                let sign = if v < 0.0 { "-" } else { "" };
+                format_from_log10(sign, abs.log10())
             }
             Number::Sci { sign, log10 } => {
                 if sign == 0 {
                     return "0".to_string();
                 }
-                let prefix = if sign < 0 { "-" } else { "" };
-                if log10.abs() < 1e15 {
-                    let mut exp = log10.floor() as i64;
-                    let mut mant = 10_f64.powf(log10 - exp as f64);
-                    if (mant * 1000.0).round() >= 10_000.0 {
-                        mant = 1.0;
-                        exp += 1;
-                    }
-                    format!("≈ {prefix}{mant:.3} × 10^{exp}")
-                } else {
-                    format!("≈ {prefix}10^{log10:.3e}")
-                }
+                let prefix = if sign < 0 { "≈ -" } else { "≈ " };
+                format_from_log10(prefix, log10)
             }
         }
     }
@@ -676,14 +667,16 @@ fn trim_decimal(mut s: String) -> String {
     }
 }
 
-fn format_sci_exact(v: f64) -> String {
-    let sign = if v < 0.0 { "-" } else { "" };
-    let log10 = v.abs().log10();
-    let mut exp = log10.floor() as i64;
-    let mut mant = 10_f64.powf(log10 - exp as f64);
-    if (mant * 1000.0).round() >= 10_000.0 {
-        mant = 1.0;
-        exp += 1;
+fn format_from_log10(prefix: &str, log10: f64) -> String {
+    if log10.abs() < 1e15 {
+        let mut exp = log10.floor() as i64;
+        let mut mant = 10_f64.powf(log10 - exp as f64);
+        if (mant * 1000.0).round() >= 10_000.0 {
+            mant = 1.0;
+            exp += 1;
+        }
+        format!("{prefix}{mant:.3} × 10^{exp}")
+    } else {
+        format!("{prefix}10^{log10:.3e}")
     }
-    format!("{sign}{mant:.3} × 10^{exp}")
 }
