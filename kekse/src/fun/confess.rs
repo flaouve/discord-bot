@@ -118,13 +118,8 @@ impl ConfessService {
                 components: vec![ActionRow {
                     components: vec![Component::TextInput {
                         custom_id: "content".to_string(),
-                        label: pick(
-                            locale,
-                            "Your confession",
-                            "İtirafın",
-                            "Dein Geständnis",
-                        )
-                        .to_string(),
+                        label: pick(locale, "Your confession", "İtirafın", "Dein Geständnis")
+                            .to_string(),
                         style: TextInputStyle::Paragraph,
                         placeholder: pick(
                             locale,
@@ -300,7 +295,13 @@ impl ConfessService {
         }
 
         let approval_text = if updated.approval_channel_id.is_empty() {
-            pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht festgelegt").to_string()
+            pick(
+                locale,
+                "⚪ Not set",
+                "⚪ Ayarlanmadı",
+                "⚪ Nicht festgelegt",
+            )
+            .to_string()
         } else {
             format!("🟢 <#{}>", updated.approval_channel_id)
         };
@@ -315,8 +316,13 @@ impl ConfessService {
             color: Some(self.default_embed_color),
             fields: vec![
                 EmbedField {
-                    name: pick(locale, "Public Channel", "Genel Kanal", "Öffentlicher Kanal")
-                        .to_string(),
+                    name: pick(
+                        locale,
+                        "Public Channel",
+                        "Genel Kanal",
+                        "Öffentlicher Kanal",
+                    )
+                    .to_string(),
                     value: format!("🟢 <#{}>", updated.channel_id),
                     inline: true,
                 },
@@ -1353,10 +1359,14 @@ impl ConfessService {
                         format!("Please wait {secs}s before posting another anonymous reply.")
                     }
                     Locale::Tr => {
-                        format!("Başka bir anonim yanıt göndermeden önce lütfen {secs} sn bekleyin.")
+                        format!(
+                            "Başka bir anonim yanıt göndermeden önce lütfen {secs} sn bekleyin."
+                        )
                     }
                     Locale::De => {
-                        format!("Bitte warte {secs}s, bevor du eine weitere anonyme Antwort postest.")
+                        format!(
+                            "Bitte warte {secs}s, bevor du eine weitere anonyme Antwort postest."
+                        )
                     }
                 };
                 reply_ephemeral(client.as_ref(), &interaction, &msg).await;

@@ -17,8 +17,8 @@ use kekse_bot::fun::confess::{
     register_confess, ConfessService, CONFESS_MODAL_PREFIX, CONFESS_MOD_PREFIX, CONFESS_PUB_PREFIX,
 };
 use kekse_bot::fun::games::{
-    register_games, GamesService, C4_UI_PREFIX, GUESS_MODAL_PREFIX, GUESS_UI_PREFIX,
-    RPS_UI_PREFIX, TOD_UI_PREFIX, TTT_UI_PREFIX, WYR_UI_PREFIX,
+    register_games, GamesService, C4_UI_PREFIX, GUESS_MODAL_PREFIX, GUESS_UI_PREFIX, RPS_UI_PREFIX,
+    TOD_UI_PREFIX, TTT_UI_PREFIX, WYR_UI_PREFIX,
 };
 use kekse_bot::fun::gif::GifProvider;
 use kekse_bot::fun::interactive::{
@@ -244,7 +244,14 @@ async fn interactive_hug_and_ship_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("", ALICE_ID, "interactive", 0, sub_user_opt("hug", BOB_ID), resolved.clone()),
+            guild_cmd(
+                "",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("hug", BOB_ID),
+                resolved.clone(),
+            ),
         )
         .await;
     let en_data = last_response_data(&client);
@@ -256,7 +263,14 @@ async fn interactive_hug_and_ship_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("tr", ALICE_ID, "interactive", 0, sub_user_opt("hug", BOB_ID), resolved.clone()),
+            guild_cmd(
+                "tr",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("hug", BOB_ID),
+                resolved.clone(),
+            ),
         )
         .await;
     let tr_data = last_response_data(&client);
@@ -269,13 +283,22 @@ async fn interactive_hug_and_ship_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("de-AT", ALICE_ID, "interactive", 0, sub_user_opt("hug", BOB_ID), resolved.clone()),
+            guild_cmd(
+                "de-AT",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("hug", BOB_ID),
+                resolved.clone(),
+            ),
         )
         .await;
     let de_data = last_response_data(&client);
     assert_eq!(de_data.embeds[0].title, "Umarmung");
     assert!(de_data.embeds[0].description.contains("umarmt"));
-    assert!(button_labels(&de_data).iter().any(|l| l == "Zurück umarmen"));
+    assert!(button_labels(&de_data)
+        .iter()
+        .any(|l| l == "Zurück umarmen"));
 
     // Cross-locale button error: Charlie clicks Bob's hug button with tr locale
     let (router, _, client) = setup_all();
@@ -292,7 +315,14 @@ async fn interactive_hug_and_ship_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("tr", ALICE_ID, "interactive", 0, sub_user_opt("ship", BOB_ID), resolved.clone()),
+            guild_cmd(
+                "tr",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("ship", BOB_ID),
+                resolved.clone(),
+            ),
         )
         .await;
     let tr_ship = last_response_data(&client);
@@ -303,7 +333,14 @@ async fn interactive_hug_and_ship_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("de-AT", ALICE_ID, "interactive", 0, sub_user_opt("ship", BOB_ID), resolved),
+            guild_cmd(
+                "de-AT",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("ship", BOB_ID),
+                resolved,
+            ),
         )
         .await;
     let de_ship = last_response_data(&client);
@@ -321,7 +358,14 @@ async fn interactive_adopt_and_wave_localized() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("tr", ALICE_ID, "interactive", 0, sub_opt("wave"), HashMap::new()),
+            guild_cmd(
+                "tr",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_opt("wave"),
+                HashMap::new(),
+            ),
         )
         .await;
     let tr_wave = last_response_data(&client);
@@ -332,7 +376,14 @@ async fn interactive_adopt_and_wave_localized() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("de-AT", ALICE_ID, "interactive", 0, sub_user_opt("adopt", BOB_ID), resolved),
+            guild_cmd(
+                "de-AT",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("adopt", BOB_ID),
+                resolved,
+            ),
         )
         .await;
     let de_adopt = last_response_data(&client);
@@ -346,7 +397,14 @@ async fn interactive_adopt_and_wave_localized() {
     router
         .handle_interaction(
             client.clone(),
-            guild_cmd("tr", ALICE_ID, "interactive", 0, sub_user_opt("adopt", ALICE_ID), HashMap::new()),
+            guild_cmd(
+                "tr",
+                ALICE_ID,
+                "interactive",
+                0,
+                sub_user_opt("adopt", ALICE_ID),
+                HashMap::new(),
+            ),
         )
         .await;
     let tr_err = last_response_data(&client);
@@ -368,52 +426,97 @@ async fn social_profile_and_vibe_localized_en_tr_de() {
     // Profile EN
     let (router, _, client) = setup_all();
     router
-        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "profile", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "profile", vec![], HashMap::new()),
+        )
         .await;
     let en_prof = last_response_data(&client);
     assert_eq!(en_prof.embeds[0].title, "Alice's Profile");
-    assert!(en_prof.embeds[0].fields.iter().any(|f| f.name == "Interactions"));
-    assert!(en_prof.embeds[0].fields.iter().any(|f| f.name == "Marriage" && f.value == "Currently single"));
+    assert!(en_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Interactions"));
+    assert!(en_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Marriage" && f.value == "Currently single"));
 
     // Profile TR
     let (router, _, client) = setup_all();
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "profile", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "profile", vec![], HashMap::new()),
+        )
         .await;
     let tr_prof = last_response_data(&client);
     assert_eq!(tr_prof.embeds[0].title, "Alice Profili");
-    assert!(tr_prof.embeds[0].fields.iter().any(|f| f.name == "Etkileşimler"));
-    assert!(tr_prof.embeds[0].fields.iter().any(|f| f.name == "Evlilik" && f.value == "Şu anda bekâr"));
+    assert!(tr_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Etkileşimler"));
+    assert!(tr_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Evlilik" && f.value == "Şu anda bekâr"));
 
     // Profile DE-AT
     let (router, _, client) = setup_all();
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "profile", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "profile", vec![], HashMap::new()),
+        )
         .await;
     let de_prof = last_response_data(&client);
     assert_eq!(de_prof.embeds[0].title, "Profil von Alice");
-    assert!(de_prof.embeds[0].fields.iter().any(|f| f.name == "Interaktionen"));
-    assert!(de_prof.embeds[0].fields.iter().any(|f| f.name == "Ehe" && f.value == "Derzeit ledig"));
+    assert!(de_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Interaktionen"));
+    assert!(de_prof.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Ehe" && f.value == "Derzeit ledig"));
 
     // Vibe TR
     let (router, _, client) = setup_all();
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "vibe", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "vibe", vec![], HashMap::new()),
+        )
         .await;
     let tr_vibe = last_response_data(&client);
     assert!(tr_vibe.embeds[0].title.contains("Günlük Enerji"));
-    assert!(tr_vibe.embeds[0].fields.iter().any(|f| f.name == "Aura Rengi"));
-    assert!(tr_vibe.embeds[0].fields.iter().any(|f| f.name == "Tarih (UTC)"));
+    assert!(tr_vibe.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Aura Rengi"));
+    assert!(tr_vibe.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Tarih (UTC)"));
 
     // Vibe DE-AT
     let (router, _, client) = setup_all();
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "vibe", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "vibe", vec![], HashMap::new()),
+        )
         .await;
     let de_vibe = last_response_data(&client);
     assert!(de_vibe.embeds[0].title.contains("Tages-Vibe"));
-    assert!(de_vibe.embeds[0].fields.iter().any(|f| f.name == "Aurafarbe"));
-    assert!(de_vibe.embeds[0].fields.iter().any(|f| f.name == "Datum (UTC)"));
+    assert!(de_vibe.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Aurafarbe"));
+    assert!(de_vibe.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Datum (UTC)"));
 }
 
 #[tokio::test]
@@ -426,7 +529,13 @@ async fn social_marriage_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("tr", ALICE_ID, "marriage", sub_user_opt("propose", BOB_ID), resolved),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "marriage",
+                sub_user_opt("propose", BOB_ID),
+                resolved,
+            ),
         )
         .await;
     let prop_data = last_response_data(&client);
@@ -444,7 +553,12 @@ async fn social_marriage_localized_en_tr_de() {
     };
 
     // Bob clicks Accept in de-AT -> German response!
-    let mut btn = guild_btn("de-AT", BOB_ID, 0, &format!("{MARRY_UI_PREFIX}acc:{prop_id}"));
+    let mut btn = guild_btn(
+        "de-AT",
+        BOB_ID,
+        0,
+        &format!("{MARRY_UI_PREFIX}acc:{prop_id}"),
+    );
     btn.guild_id = String::new();
     router.handle_interaction(client.clone(), btn).await;
     let acc_data = last_response_data(&client);
@@ -453,16 +567,37 @@ async fn social_marriage_localized_en_tr_de() {
 
     // Status in TR
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "marriage", sub_opt("status"), HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "marriage",
+                sub_opt("status"),
+                HashMap::new(),
+            ),
+        )
         .await;
     let status_tr = last_response_data(&client);
     assert_eq!(status_tr.embeds[0].title, "Evlilik Durumu");
     assert!(status_tr.embeds[0].fields.iter().any(|f| f.name == "Yüzük"));
-    assert!(status_tr.embeds[0].fields.iter().any(|f| f.name == "Birlikte Geçen Süre"));
+    assert!(status_tr.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Birlikte Geçen Süre"));
 
     // Divorce confirm in DE-AT
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "marriage", sub_opt("divorce"), HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd(
+                "de-AT",
+                ALICE_ID,
+                "marriage",
+                sub_opt("divorce"),
+                HashMap::new(),
+            ),
+        )
         .await;
     let div_de = last_response_data(&client);
     assert_eq!(div_de.embeds[0].title, "Scheidung bestätigen");
@@ -472,7 +607,16 @@ async fn social_marriage_localized_en_tr_de() {
     // Not married error after divorce in TR
     repo.divorce(ALICE_ID).await.unwrap();
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "marriage", sub_opt("divorce"), HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "marriage",
+                sub_opt("divorce"),
+                HashMap::new(),
+            ),
+        )
         .await;
     let nm_tr = last_response_data(&client);
     assert!(nm_tr.content.contains("evli değilsin"));
@@ -483,7 +627,10 @@ async fn confess_and_config_localized_en_tr_de() {
     // /confess modal EN
     let (router, repo, client) = setup_all();
     router
-        .handle_interaction(client.clone(), guild_cmd("", ALICE_ID, "confess", 0, vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            guild_cmd("", ALICE_ID, "confess", 0, vec![], HashMap::new()),
+        )
         .await;
     let en_modal = last_response_data(&client);
     assert_eq!(en_modal.title, "Anonymous Confession");
@@ -491,7 +638,10 @@ async fn confess_and_config_localized_en_tr_de() {
 
     // /confess modal TR
     router
-        .handle_interaction(client.clone(), guild_cmd("tr", ALICE_ID, "confess", 0, vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            guild_cmd("tr", ALICE_ID, "confess", 0, vec![], HashMap::new()),
+        )
         .await;
     let tr_modal = last_response_data(&client);
     assert_eq!(tr_modal.title, "Anonim İtiraf");
@@ -499,7 +649,10 @@ async fn confess_and_config_localized_en_tr_de() {
 
     // /confess modal DE-AT
     router
-        .handle_interaction(client.clone(), guild_cmd("de-AT", ALICE_ID, "confess", 0, vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            guild_cmd("de-AT", ALICE_ID, "confess", 0, vec![], HashMap::new()),
+        )
         .await;
     let de_modal = last_response_data(&client);
     assert_eq!(de_modal.title, "Anonymes Geständnis");
@@ -507,7 +660,10 @@ async fn confess_and_config_localized_en_tr_de() {
 
     // /confess DM error TR
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "confess", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "confess", vec![], HashMap::new()),
+        )
         .await;
     let dm_tr = last_response_data(&client);
     assert_eq!(dm_tr.flags & EPHEMERAL_FLAG, EPHEMERAL_FLAG);
@@ -552,14 +708,26 @@ async fn confess_and_config_localized_en_tr_de() {
         .await;
     let cfg_tr = last_response_data(&client);
     assert_eq!(cfg_tr.embeds[0].title, "İtiraflar Yapılandırıldı");
-    assert!(cfg_tr.embeds[0].fields.iter().any(|f| f.name == "Genel Kanal"));
-    assert!(cfg_tr.embeds[0].fields.iter().any(|f| f.name == "Onay Kanalı" && f.value == "Ayarlanmadı"));
+    assert!(cfg_tr.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Genel Kanal"));
+    assert!(cfg_tr.embeds[0]
+        .fields
+        .iter()
+        .any(|f| f.name == "Onay Kanalı" && f.value.contains("Ayarlanmadı")));
 
     // Modal submit too short in DE-AT
     router
         .handle_interaction(
             client.clone(),
-            guild_modal("de-AT", ALICE_ID, &format!("{CONFESS_MODAL_PREFIX}submit"), "content", "hi"),
+            guild_modal(
+                "de-AT",
+                ALICE_ID,
+                &format!("{CONFESS_MODAL_PREFIX}submit"),
+                "content",
+                "hi",
+            ),
         )
         .await;
     let short_de = last_response_data(&client);
@@ -597,7 +765,10 @@ async fn confess_and_config_localized_en_tr_de() {
         .filter(|m| m.channel_id == MOD_CH_ID)
         .collect();
     assert_eq!(mod_msgs.len(), 1);
-    assert_eq!(mod_msgs[0].data.embeds[0].title, "İtiraf #1 — Moderasyon Sırası");
+    assert_eq!(
+        mod_msgs[0].data.embeds[0].title,
+        "İtiraf #1 — Moderasyon Sırası"
+    );
 
     let app_cid = format!("{CONFESS_MOD_PREFIX}app:1");
     router
@@ -644,7 +815,10 @@ impl ImageFetcher for FakeImageFetcher {
 
 fn setup_media() -> (Arc<Router>, Arc<FakeClient>) {
     let router = Arc::new(Router::new());
-    let media = Arc::new(MediaService::new(Arc::new(FakeImageFetcher::new()), 0x5865F2));
+    let media = Arc::new(MediaService::new(
+        Arc::new(FakeImageFetcher::new()),
+        0x5865F2,
+    ));
     register_media(&router, media);
     let client = Arc::new(FakeClient::new(BOT_ID));
     (router, client)
@@ -1027,7 +1201,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+            dm_cmd(
+                "",
+                ALICE_ID,
+                "roulette",
+                roul_opts("red", 10),
+                HashMap::new(),
+            ),
         )
         .await;
     let en = last_response_data(&client);
@@ -1041,7 +1221,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "roulette",
+                roul_opts("red", 10),
+                HashMap::new(),
+            ),
         )
         .await;
     let tr = last_response_data(&client);
@@ -1055,7 +1241,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("de-AT", ALICE_ID, "roulette", roul_opts("red", 10), HashMap::new()),
+            dm_cmd(
+                "de-AT",
+                ALICE_ID,
+                "roulette",
+                roul_opts("red", 10),
+                HashMap::new(),
+            ),
         )
         .await;
     let de = last_response_data(&client);
@@ -1069,7 +1261,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("purple", 10), HashMap::new()),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "roulette",
+                roul_opts("purple", 10),
+                HashMap::new(),
+            ),
         )
         .await;
     let tr_bad = last_response_data(&client);
@@ -1079,7 +1277,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("de-CH", ALICE_ID, "roulette", roul_opts("purple", 10), HashMap::new()),
+            dm_cmd(
+                "de-CH",
+                ALICE_ID,
+                "roulette",
+                roul_opts("purple", 10),
+                HashMap::new(),
+            ),
         )
         .await;
     let de_bad = last_response_data(&client);
@@ -1090,7 +1294,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("tr", ALICE_ID, "roulette", roul_opts("black", 500), HashMap::new()),
+            dm_cmd(
+                "tr",
+                ALICE_ID,
+                "roulette",
+                roul_opts("black", 500),
+                HashMap::new(),
+            ),
         )
         .await;
     assert!(last_response_data(&client).content.contains("puanın var"));
@@ -1098,7 +1308,13 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            dm_cmd("de-DE", ALICE_ID, "roulette", roul_opts("black", 500), HashMap::new()),
+            dm_cmd(
+                "de-DE",
+                ALICE_ID,
+                "roulette",
+                roul_opts("black", 500),
+                HashMap::new(),
+            ),
         )
         .await;
     assert!(last_response_data(&client).content.contains("Punkte"));
@@ -1108,7 +1324,10 @@ async fn roulette_localized_en_tr_de() {
     router
         .handle_interaction(client.clone(), guild_btn("tr", ALICE_ID, 0, &cid))
         .await;
-    assert_eq!(button_labels(&last_response_data(&client)), vec!["Tekrar Çevir"]);
+    assert_eq!(
+        button_labels(&last_response_data(&client)),
+        vec!["Tekrar Çevir"]
+    );
 }
 
 #[tokio::test]
@@ -1117,7 +1336,10 @@ async fn rps_localized_en_tr_de() {
 
     // EN (fallback)
     router
-        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "rps", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "rps", vec![], HashMap::new()),
+        )
         .await;
     let en = last_response_data(&client);
     assert_eq!(en.embeds[0].title, "✊✋✌️ Rock-Paper-Scissors");
@@ -1125,7 +1347,10 @@ async fn rps_localized_en_tr_de() {
 
     // TR
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "rps", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "rps", vec![], HashMap::new()),
+        )
         .await;
     let tr = last_response_data(&client);
     assert_eq!(tr.embeds[0].title, "✊✋✌️ Taş-Kağıt-Makas");
@@ -1133,7 +1358,10 @@ async fn rps_localized_en_tr_de() {
 
     // DE-AT
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "rps", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "rps", vec![], HashMap::new()),
+        )
         .await;
     let de = last_response_data(&client);
     assert_eq!(de.embeds[0].title, "✊✋✌️ Schere-Stein-Papier");
@@ -1147,7 +1375,9 @@ async fn rps_localized_en_tr_de() {
             guild_btn("tr", BOB_ID, 0, &format!("{de_prefix}:rock")),
         )
         .await;
-    assert!(last_response_data(&client).content.contains("oyuncu değilsin"));
+    assert!(last_response_data(&client)
+        .content
+        .contains("oyuncu değilsin"));
 
     // Alice plays vs bot in TR -> reveal in TR
     router
@@ -1192,7 +1422,12 @@ async fn rps_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_btn("de-DE", ALICE_ID, 0, &format!("{RPS_UI_PREFIX}missing:rock")),
+            guild_btn(
+                "de-DE",
+                ALICE_ID,
+                0,
+                &format!("{RPS_UI_PREFIX}missing:rock"),
+            ),
         )
         .await;
     assert!(last_response_data(&client).content.contains("abgelaufen"));
@@ -1204,14 +1439,20 @@ async fn tictactoe_and_connect4_localized_en_tr_de() {
 
     // TTT EN / TR / DE
     router
-        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "tictactoe", vec![], HashMap::new()),
+        )
         .await;
     let en_ttt = last_response_data(&client);
     assert_eq!(en_ttt.embeds[0].title, "⭕ Tic-Tac-Toe");
     assert!(button_labels(&en_ttt).contains(&"Resign".to_string()));
 
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "tictactoe", vec![], HashMap::new()),
+        )
         .await;
     let tr_ttt = last_response_data(&client);
     assert_eq!(tr_ttt.embeds[0].title, "⭕ XOX");
@@ -1219,7 +1460,10 @@ async fn tictactoe_and_connect4_localized_en_tr_de() {
     assert!(button_labels(&tr_ttt).contains(&"Pes Et".to_string()));
 
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "tictactoe", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "tictactoe", vec![], HashMap::new()),
+        )
         .await;
     let de_ttt = last_response_data(&client);
     assert_eq!(de_ttt.embeds[0].title, "⭕ Tic-Tac-Toe");
@@ -1248,14 +1492,20 @@ async fn tictactoe_and_connect4_localized_en_tr_de() {
 
     // Connect 4 EN / TR / DE
     router
-        .handle_interaction(client.clone(), dm_cmd("", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("", ALICE_ID, "connect4", vec![], HashMap::new()),
+        )
         .await;
     let en_c4 = last_response_data(&client);
     assert_eq!(en_c4.embeds[0].title, "🔴🟡 Connect 4");
     assert!(button_labels(&en_c4).contains(&"Resign".to_string()));
 
     router
-        .handle_interaction(client.clone(), dm_cmd("tr", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("tr", ALICE_ID, "connect4", vec![], HashMap::new()),
+        )
         .await;
     let tr_c4 = last_response_data(&client);
     assert_eq!(tr_c4.embeds[0].title, "🔴🟡 Connect 4");
@@ -1263,7 +1513,10 @@ async fn tictactoe_and_connect4_localized_en_tr_de() {
     assert!(button_labels(&tr_c4).contains(&"Pes Et".to_string()));
 
     router
-        .handle_interaction(client.clone(), dm_cmd("de-AT", ALICE_ID, "connect4", vec![], HashMap::new()))
+        .handle_interaction(
+            client.clone(),
+            dm_cmd("de-AT", ALICE_ID, "connect4", vec![], HashMap::new()),
+        )
         .await;
     let de_c4 = last_response_data(&client);
     assert_eq!(de_c4.embeds[0].title, "🔴🟡 Vier Gewinnt");
@@ -1305,7 +1558,9 @@ async fn truthordare_and_wouldyourather_localized_en_tr_de() {
         )
         .await;
     let tr_tod = last_response_data(&client);
-    assert!(tr_tod.embeds[0].title.starts_with("🎭 Doğruluk mu Cesaret mi — "));
+    assert!(tr_tod.embeds[0]
+        .title
+        .starts_with("🎭 Doğruluk mu Cesaret mi — "));
     assert_eq!(
         button_labels(&tr_tod),
         vec!["Doğruluk", "Cesaret", "Rastgele", "Pas"]
@@ -1491,7 +1746,12 @@ async fn guess_localized_en_tr_de() {
     router
         .handle_interaction(
             client.clone(),
-            guild_btn("de-DE", ALICE_ID, 0, &format!("{GUESS_UI_PREFIX}missing:open")),
+            guild_btn(
+                "de-DE",
+                ALICE_ID,
+                0,
+                &format!("{GUESS_UI_PREFIX}missing:open"),
+            ),
         )
         .await;
     assert!(last_response_data(&client).content.contains("abgelaufen"));

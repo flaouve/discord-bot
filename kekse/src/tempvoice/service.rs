@@ -282,11 +282,7 @@ impl TempVoiceService {
         {
             if existing.channel_id != settings.creator_channel_id {
                 let _ = client
-                    .guild_member_move_voice(
-                        &ev.guild_id,
-                        &ev.user_id,
-                        Some(&existing.channel_id),
-                    )
+                    .guild_member_move_voice(&ev.guild_id, &ev.user_id, Some(&existing.channel_id))
                     .await;
                 return;
             }
@@ -422,7 +418,11 @@ impl TempVoiceService {
             );
         }
 
-        if let Err(err) = self.repo.delete_channel(guild_id, &tracked.channel_id).await {
+        if let Err(err) = self
+            .repo
+            .delete_channel(guild_id, &tracked.channel_id)
+            .await
+        {
             warn!(
                 guild_id,
                 channel_id = %tracked.channel_id,
@@ -708,7 +708,9 @@ impl TempVoiceService {
         let (ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
+        if target_id == actor_id
+            || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id())
+        {
             return Err(RoomError::SelfTarget);
         }
 
@@ -751,7 +753,9 @@ impl TempVoiceService {
         let (ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
+        if target_id == actor_id
+            || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id())
+        {
             return Err(RoomError::SelfTarget);
         }
 
@@ -788,7 +792,9 @@ impl TempVoiceService {
         let (mut ch, _) = self
             .resolve_controlled_channel(client, guild_id, actor_id, actor_perms, false)
             .await?;
-        if target_id == actor_id || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id()) {
+        if target_id == actor_id
+            || (!client.bot_user_id().is_empty() && target_id == client.bot_user_id())
+        {
             return Err(RoomError::SelfTarget);
         }
         if !crate::bot::permissions::is_valid_snowflake(target_id) {

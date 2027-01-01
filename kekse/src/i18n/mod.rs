@@ -21,7 +21,9 @@ impl Locale {
         let normalized = raw.trim().to_ascii_lowercase();
         if normalized == "tr" || normalized.starts_with("tr-") || normalized.starts_with("tr_") {
             Locale::Tr
-        } else if normalized == "de" || normalized.starts_with("de-") || normalized.starts_with("de_")
+        } else if normalized == "de"
+            || normalized.starts_with("de-")
+            || normalized.starts_with("de_")
         {
             Locale::De
         } else {

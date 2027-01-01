@@ -103,7 +103,9 @@ impl EscalationService {
                         Locale::En => format!("Failed to load member escalation points: {err}"),
                         Locale::Tr => format!("Üye kademeli ceza puanları yüklenemedi: {err}"),
                         Locale::De => {
-                            format!("Mitglieder-Eskalationspunkte konnten nicht geladen werden: {err}")
+                            format!(
+                                "Mitglieder-Eskalationspunkte konnten nicht geladen werden: {err}"
+                            )
                         }
                     };
                     reply_ephemeral(client, interaction, &msg).await;
@@ -274,7 +276,10 @@ impl EscalationService {
                         format!("Kademeli ceza şimdi {}.", status_badge_loc(enabled, locale))
                     }
                     Locale::De => {
-                        format!("Eskalation ist jetzt {}.", status_badge_loc(enabled, locale))
+                        format!(
+                            "Eskalation ist jetzt {}.",
+                            status_badge_loc(enabled, locale)
+                        )
                     }
                 };
                 self.open_panel(client.as_ref(), &interaction, true, &notice)
@@ -397,9 +402,9 @@ impl EscalationService {
                             Locale::En => {
                                 format!("No escalation tier exists at **{threshold}** points.")
                             }
-                            Locale::Tr => format!(
-                                "**{threshold}** puanda kademeli ceza seviyesi bulunmuyor."
-                            ),
+                            Locale::Tr => {
+                                format!("**{threshold}** puanda kademeli ceza seviyesi bulunmuyor.")
+                            }
                             Locale::De => format!(
                                 "Keine Eskalationsstufe bei **{threshold}** Punkten vorhanden."
                             ),
@@ -739,12 +744,12 @@ impl EscalationService {
             Locale::En => {
                 format!("Rule **#{rule_number}** now awards **{points}** escalation points.")
             }
-            Locale::Tr => format!(
-                "Kural **#{rule_number}** artık **{points}** kademeli ceza puanı veriyor."
-            ),
-            Locale::De => format!(
-                "Regel **#{rule_number}** vergibt nun **{points}** Eskalationspunkte."
-            ),
+            Locale::Tr => {
+                format!("Kural **#{rule_number}** artık **{points}** kademeli ceza puanı veriyor.")
+            }
+            Locale::De => {
+                format!("Regel **#{rule_number}** vergibt nun **{points}** Eskalationspunkte.")
+            }
         };
         self.open_panel(client, interaction, true, &notice).await;
     }
@@ -965,7 +970,13 @@ impl EscalationService {
             .default_filter_rule_number
             .map(|r| format!("🟢 #{r}"))
             .unwrap_or_else(|| {
-                pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht festgelegt").to_string()
+                pick(
+                    locale,
+                    "⚪ Not set",
+                    "⚪ Ayarlanmadı",
+                    "⚪ Nicht festgelegt",
+                )
+                .to_string()
             });
 
         let rule_points_val = if rule_points.is_empty() {
@@ -1004,7 +1015,8 @@ impl EscalationService {
             let lines: Vec<String> = tiers
                 .iter()
                 .map(|t| {
-                    let extra = format_tier_extra(&t.action, t.duration_secs, t.rule_number, locale);
+                    let extra =
+                        format_tier_extra(&t.action, t.duration_secs, t.rule_number, locale);
                     format!(
                         "• **{}** {} → `{}`{extra}",
                         t.threshold_points,

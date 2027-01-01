@@ -17,9 +17,7 @@ use crate::snapshot::templates::all_templates;
 use crate::store::{
     all_categories, ConfessionSettings, GuildSettings, LogSettings, TempVoiceSettings,
 };
-use crate::tempvoice::{
-    sanitize_channel_name, validate_bitrate_kbps, validate_user_limit,
-};
+use crate::tempvoice::{sanitize_channel_name, validate_bitrate_kbps, validate_user_limit};
 
 use super::service::{
     category_effective_enabled, sanitize_embed_bounds, truncate_summary, SetupService,
@@ -411,7 +409,12 @@ impl SetupService {
                         }
                     };
                     if !self
-                        .verify_selected_channel_guild(client.as_ref(), &interaction, &ch_id, locale)
+                        .verify_selected_channel_guild(
+                            client.as_ref(),
+                            &interaction,
+                            &ch_id,
+                            locale,
+                        )
                         .await
                     {
                         return;
@@ -419,11 +422,9 @@ impl SetupService {
                     match action {
                         "tv_creator" => tv.creator_channel_id = ch_id,
                         "tv_category" => tv.category_id = ch_id,
-                        "tv_interface" => {
-                            if tv.interface_channel_id != ch_id {
-                                tv.interface_channel_id = ch_id;
-                                tv.interface_message_id.clear();
-                            }
+                        "tv_interface" if tv.interface_channel_id != ch_id => {
+                            tv.interface_channel_id = ch_id;
+                            tv.interface_message_id.clear();
                         }
                         _ => {}
                     }
@@ -558,7 +559,12 @@ impl SetupService {
                     .filter(|s| !s.is_empty())
                 {
                     if !self
-                        .verify_selected_channel_guild(client.as_ref(), &interaction, &ch_id, locale)
+                        .verify_selected_channel_guild(
+                            client.as_ref(),
+                            &interaction,
+                            &ch_id,
+                            locale,
+                        )
                         .await
                     {
                         return;
@@ -915,8 +921,13 @@ impl SetupService {
                         )
                         .to_string(),
                         style: TextInputStyle::Short,
-                        placeholder: pick(locale, "Server Rules", "Sunucu Kuralları", "Serverregeln")
-                            .to_string(),
+                        placeholder: pick(
+                            locale,
+                            "Server Rules",
+                            "Sunucu Kuralları",
+                            "Serverregeln",
+                        )
+                        .to_string(),
                         value: cfg.rules_title,
                         required: false,
                         min_length: None,
@@ -2243,8 +2254,13 @@ impl SetupService {
                         url: None,
                     },
                     Component::Button {
-                        label: pick(locale, "Clear Message", "Mesajı Temizle", "Nachricht leeren")
-                            .to_string(),
+                        label: pick(
+                            locale,
+                            "Clear Message",
+                            "Mesajı Temizle",
+                            "Nachricht leeren",
+                        )
+                        .to_string(),
                         style: ButtonStyle::Danger,
                         custom_id: format!("{SETTINGS_UI_PREFIX}onb_clear_msg"),
                         disabled: false,
@@ -2389,8 +2405,13 @@ impl SetupService {
                     url: None,
                 },
                 Component::Button {
-                    label: pick(locale, "Reset Theme", "Temayı Sıfırla", "Design zurücksetzen")
-                        .to_string(),
+                    label: pick(
+                        locale,
+                        "Reset Theme",
+                        "Temayı Sıfırla",
+                        "Design zurücksetzen",
+                    )
+                    .to_string(),
                     style: ButtonStyle::Danger,
                     custom_id: format!("{SETTINGS_UI_PREFIX}app_reset"),
                     disabled: false,
@@ -2448,8 +2469,13 @@ impl SetupService {
                 ),
             },
             fields: vec![EmbedField {
-                name: pick(locale, "Server Nickname", "Sunucu Takma Adı", "Server-Nickname")
-                    .to_string(),
+                name: pick(
+                    locale,
+                    "Server Nickname",
+                    "Sunucu Takma Adı",
+                    "Server-Nickname",
+                )
+                .to_string(),
                 value: nick_status,
                 inline: false,
             }],
@@ -2509,22 +2535,21 @@ impl SetupService {
         locale: Locale,
     ) -> (Embed, Vec<ActionRow>) {
         let not_set = pick(locale, "⚪ Not set", "⚪ Ayarlanmadı", "⚪ Nicht gesetzt");
-        let (tv_cfg, active_rooms) = if let Some(tv_repo) =
-            self.features().and_then(|d| d.temp_voice_repo.as_ref())
-        {
-            let cfg = tv_repo
-                .get_settings(guild_id)
-                .await
-                .unwrap_or_else(|_| TempVoiceSettings::default_for(guild_id));
-            let active = tv_repo
-                .list_channels(guild_id)
-                .await
-                .map(|c| c.len())
-                .unwrap_or(0);
-            (cfg, active)
-        } else {
-            (TempVoiceSettings::default_for(guild_id), 0)
-        };
+        let (tv_cfg, active_rooms) =
+            if let Some(tv_repo) = self.features().and_then(|d| d.temp_voice_repo.as_ref()) {
+                let cfg = tv_repo
+                    .get_settings(guild_id)
+                    .await
+                    .unwrap_or_else(|_| TempVoiceSettings::default_for(guild_id));
+                let active = tv_repo
+                    .list_channels(guild_id)
+                    .await
+                    .map(|c| c.len())
+                    .unwrap_or(0);
+                (cfg, active)
+            } else {
+                (TempVoiceSettings::default_for(guild_id), 0)
+            };
 
         let creator_str = if tv_cfg.creator_channel_id.is_empty() {
             not_set.to_string()
@@ -3029,7 +3054,10 @@ impl SetupService {
         };
         let guild_mutex = self.guild_lock(&interaction.guild_id);
         let _guard = guild_mutex.lock().await;
-        let mut cfg = match fun_repo.get_confession_settings(&interaction.guild_id).await {
+        let mut cfg = match fun_repo
+            .get_confession_settings(&interaction.guild_id)
+            .await
+        {
             Ok(c) => c,
             Err(err) => {
                 error!(guild_id = %interaction.guild_id, error = %err, "confess: failed to load settings");

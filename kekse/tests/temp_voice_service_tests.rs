@@ -3,9 +3,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kekse_bot::bot::types::{
-    ChannelDeleteEvent, ChannelType, Permissions, VoiceStateUpdateEvent,
-};
+use kekse_bot::bot::types::{ChannelDeleteEvent, ChannelType, Permissions, VoiceStateUpdateEvent};
 use kekse_bot::i18n::Locale;
 use kekse_bot::store::{GuildRepo, TempVoiceChannel, TempVoiceRepo, TempVoiceSettings};
 use kekse_bot::tempvoice::{
@@ -22,11 +20,7 @@ const OWNER_ID: &str = "400";
 const OTHER_ID: &str = "500";
 const ADMIN_ID: &str = "600";
 
-async fn setup_service() -> (
-    Arc<TempVoiceService>,
-    Arc<TempVoiceRepo>,
-    Arc<FakeClient>,
-) {
+async fn setup_service() -> (Arc<TempVoiceService>, Arc<TempVoiceRepo>, Arc<FakeClient>) {
     let db = open_memory_db();
     let repo = Arc::new(TempVoiceRepo::new(db.clone()));
     let guilds = Arc::new(GuildRepo::new(db));
@@ -154,9 +148,7 @@ async fn bot_joining_creator_channel_is_ignored() {
 #[tokio::test]
 async fn cooldown_blocks_rapid_duplicate_creation_by_same_user() {
     let (svc, repo, client) = setup_service().await;
-    let svc = Arc::new(
-        TempVoiceService::clone(&svc).with_create_cooldown(Duration::from_secs(30)),
-    );
+    let svc = Arc::new(TempVoiceService::clone(&svc).with_create_cooldown(Duration::from_secs(30)));
 
     let ev = VoiceStateUpdateEvent {
         guild_id: GUILD_ID.to_string(),
@@ -432,7 +424,11 @@ async fn claim_room_requires_owner_absence() {
         .expect("claim succeeds when owner absent");
     assert_eq!(claimed.owner_id, OTHER_ID);
     assert_eq!(
-        repo.get_channel(GUILD_ID, &ch_id).await.unwrap().unwrap().owner_id,
+        repo.get_channel(GUILD_ID, &ch_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_id,
         OTHER_ID
     );
     assert!(client.overwrite_sets().iter().any(|ow| {
@@ -475,9 +471,10 @@ async fn reject_user_denies_perms_and_disconnects_and_rejects_self() {
     let expected_deny = Permissions::VIEW_CHANNEL | Permissions::CONNECT;
     assert_eq!(deny_ow.overwrite.deny & expected_deny, expected_deny);
 
-    assert!(client.member_moves().iter().any(|m| {
-        m.guild_id == GUILD_ID && m.user_id == OTHER_ID && m.channel_id.is_none()
-    }));
+    assert!(client
+        .member_moves()
+        .iter()
+        .any(|m| { m.guild_id == GUILD_ID && m.user_id == OTHER_ID && m.channel_id.is_none() }));
 }
 
 #[tokio::test]
@@ -506,9 +503,10 @@ async fn kick_user_disconnects_target_and_validates_self_and_presence() {
     svc.kick_user(client.as_ref(), GUILD_ID, OWNER_ID, 0, OTHER_ID)
         .await
         .expect("kick_user should succeed");
-    assert!(client.member_moves().iter().any(|m| {
-        m.guild_id == GUILD_ID && m.user_id == OTHER_ID && m.channel_id.is_none()
-    }));
+    assert!(client
+        .member_moves()
+        .iter()
+        .any(|m| { m.guild_id == GUILD_ID && m.user_id == OTHER_ID && m.channel_id.is_none() }));
 }
 
 #[tokio::test]
@@ -528,7 +526,11 @@ async fn transfer_ownership_updates_db_and_grants_overwrite_and_rejects_self() {
         .expect("transfer succeeds");
     assert_eq!(updated.owner_id, OTHER_ID);
     assert_eq!(
-        repo.get_channel(GUILD_ID, &ch_id).await.unwrap().unwrap().owner_id,
+        repo.get_channel(GUILD_ID, &ch_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .owner_id,
         OTHER_ID
     );
     assert!(client.overwrite_sets().iter().any(|ow| {
@@ -537,9 +539,10 @@ async fn transfer_ownership_updates_db_and_grants_overwrite_and_rejects_self() {
             && ow.overwrite.kind == 1
             && (ow.overwrite.allow & Permissions::MANAGE_CHANNELS) != 0
     }));
-    assert!(client.overwrite_deletes().iter().any(|ow| {
-        ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1
-    }));
+    assert!(client
+        .overwrite_deletes()
+        .iter()
+        .any(|ow| { ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1 }));
 }
 
 #[tokio::test]
@@ -560,9 +563,10 @@ async fn claim_room_revokes_previous_owner_overwrite() {
         .await
         .expect("claim succeeds when owner absent");
 
-    assert!(client.overwrite_deletes().iter().any(|ow| {
-        ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1
-    }));
+    assert!(client
+        .overwrite_deletes()
+        .iter()
+        .any(|ow| { ow.channel_id == ch_id && ow.target_id == OWNER_ID && ow.kind == 1 }));
 }
 
 #[tokio::test]

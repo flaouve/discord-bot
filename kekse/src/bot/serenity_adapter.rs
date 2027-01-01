@@ -14,11 +14,10 @@ use serenity::all::{
     CreateCommand, CreateCommandOption, CreateEmbed, CreateEmbedAuthor, CreateEmbedFooter,
     CreateInputText, CreateInteractionResponse, CreateInteractionResponseFollowup,
     CreateInteractionResponseMessage, CreateMessage, CreateModal, CreateSelectMenu,
-    CreateSelectMenuKind, CreateSelectMenuOption, CreateThread, CurrentUser,
-    EditChannel, EditGuild, EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji,
-    EmojiId,
-    EventHandler,
-    GetMessages, Guild, GuildChannel, GuildId, GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
+    CreateSelectMenuKind, CreateSelectMenuOption, CreateThread, CurrentUser, EditChannel,
+    EditGuild, EditInteractionResponse, EditMember, EditMessage, EditRole, Emoji, EmojiId,
+    EventHandler, GetMessages, Guild, GuildChannel, GuildId,
+    GuildMemberUpdateEvent as SGuildMemberUpdateEvent,
     GuildMembersChunkEvent as SGuildMembersChunkEvent, GuildScheduledEventUserAddEvent,
     GuildScheduledEventUserRemoveEvent, InputTextStyle as SInputTextStyle, InstallationContext,
     Integration, IntegrationId, Interaction as SInteraction, InteractionContext, InteractionId,
@@ -137,15 +136,12 @@ impl SerenityAdapter {
     ) -> Result<DiscordTemplateData, DiscordError> {
         let normalized_code = parse_template_code(code).map_err(DiscordError::Api)?;
         let url = format!("{base_url}/guilds/templates/{normalized_code}");
-        let mut resp = self
-            .template_http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| {
-                warn!(code = %normalized_code, error = %e, "failed to fetch Discord template");
-                DiscordError::Api("Failed to fetch Discord template. Please try again later.".to_string())
-            })?;
+        let mut resp = self.template_http.get(&url).send().await.map_err(|e| {
+            warn!(code = %normalized_code, error = %e, "failed to fetch Discord template");
+            DiscordError::Api(
+                "Failed to fetch Discord template. Please try again later.".to_string(),
+            )
+        })?;
 
         let status = resp.status();
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -1372,6 +1368,21 @@ impl DiscordClient for SerenityAdapter {
             .await
             .map(|_| ())
             .map_err(|e| self.map_err(e))
+    }
+
+    async fn guild_rules_channel_id(&self, guild_id: &str) -> Result<Option<String>, DiscordError> {
+        if guild_id.is_empty() {
+            return Err(DiscordError::Api("guild ID is required".to_string()));
+        }
+        let gid = parse_guild_id(guild_id)?;
+        if let Some(cache) = &self.cache {
+            if let Some(guild) = cache.guild(gid) {
+                return Ok(guild.rules_channel_id.map(|c| c.get().to_string()));
+            }
+        }
+        let http = self.http()?;
+        let partial = http.get_guild(gid).await.map_err(|e| self.map_err(e))?;
+        Ok(partial.rules_channel_id.map(|c| c.get().to_string()))
     }
 
     async fn fetch_discord_template(

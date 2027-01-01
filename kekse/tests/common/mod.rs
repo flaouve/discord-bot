@@ -196,6 +196,8 @@ pub struct FakeClientState {
     pub fail_user_dm: Option<DiscordError>,
     pub next_id_seq: u64,
     pub guild_names: HashMap<String, String>,
+    pub guild_rules_channels: HashMap<String, Option<String>>,
+    pub guild_rules_channel_error: Option<DiscordError>,
     pub channel_names: HashMap<String, String>,
     pub role_names: HashMap<(String, String), String>,
     pub guild_owners: HashMap<String, String>,
@@ -1361,6 +1363,14 @@ impl DiscordClient for FakeClient {
             .rules_channel_updates
             .push((guild_id.to_string(), channel_id.to_string()));
         Ok(())
+    }
+
+    async fn guild_rules_channel_id(&self, guild_id: &str) -> Result<Option<String>, DiscordError> {
+        let st = self.state.lock().unwrap();
+        if let Some(err) = &st.guild_rules_channel_error {
+            return Err(err.clone());
+        }
+        Ok(st.guild_rules_channels.get(guild_id).cloned().flatten())
     }
 
     async fn guild_audit_logs_list(

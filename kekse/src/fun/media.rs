@@ -541,7 +541,9 @@ async fn resolve_user_avatar(
             .map_err(|e| match locale {
                 Locale::En => format!("Could not resolve user avatar: {e}"),
                 Locale::Tr => format!("Kullanıcının avatarı çözümlenemedi: {e}"),
-                Locale::De => format!("Der Avatar des Benutzers konnte nicht aufgelöst werden: {e}"),
+                Locale::De => {
+                    format!("Der Avatar des Benutzers konnte nicht aufgelöst werden: {e}")
+                }
             })?
     };
     Ok((avatar_url, display_name))
@@ -1453,14 +1455,14 @@ async fn handle_bonkify(
         .unwrap_or(&invoker_id)
         .to_string();
 
-    let (bonker_url, _) =
-        match resolve_user_avatar(client.as_ref(), data, &bonker_id, locale).await {
-            Ok(v) => v,
-            Err(err) => {
-                reply_ephemeral(client.as_ref(), &interaction, &err).await;
-                return;
-            }
-        };
+    let (bonker_url, _) = match resolve_user_avatar(client.as_ref(), data, &bonker_id, locale).await
+    {
+        Ok(v) => v,
+        Err(err) => {
+            reply_ephemeral(client.as_ref(), &interaction, &err).await;
+            return;
+        }
+    };
     let (target_url, _) = match resolve_user_avatar(client.as_ref(), data, target_id, locale).await
     {
         Ok(v) => v,

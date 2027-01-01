@@ -1428,7 +1428,8 @@ impl TemplateService {
             }
             Err(err) => {
                 tracing::warn!(guild_id, error = %err, "failed to load guild settings during test template wiring");
-                warnings.push("Failed to load guild settings for auto-wiring; skipped.".to_string());
+                warnings
+                    .push("Failed to load guild settings for auto-wiring; skipped.".to_string());
             }
         }
 
@@ -1468,7 +1469,8 @@ impl TemplateService {
             }
             Err(err) => {
                 tracing::warn!(guild_id, error = %err, "failed to load security settings during test template wiring");
-                warnings.push("Failed to load security settings for auto-wiring; skipped.".to_string());
+                warnings
+                    .push("Failed to load security settings for auto-wiring; skipped.".to_string());
             }
         }
 
@@ -1788,7 +1790,6 @@ fn template_command_def() -> CommandDef {
                 TemplateStyle::Emoji.display_name_loc(Locale::De),
             ),
             value: TemplateStyle::Emoji.key().to_string(),
-            ..Default::default()
         },
         CommandChoice {
             name: TemplateStyle::Plain.display_name().to_string(),
@@ -1797,7 +1798,6 @@ fn template_command_def() -> CommandDef {
                 TemplateStyle::Plain.display_name_loc(Locale::De),
             ),
             value: TemplateStyle::Plain.key().to_string(),
-            ..Default::default()
         },
         CommandChoice {
             name: TemplateStyle::Ascii.display_name().to_string(),
@@ -1806,7 +1806,6 @@ fn template_command_def() -> CommandDef {
                 TemplateStyle::Ascii.display_name_loc(Locale::De),
             ),
             value: TemplateStyle::Ascii.key().to_string(),
-            ..Default::default()
         },
     ];
 
@@ -2171,20 +2170,118 @@ fn security_access_category(staff_roles: &[&'static str]) -> CategoryDraft {
 fn logs_hub_category(staff_roles: &[&'static str]) -> CategoryDraft {
     let ow = || restrict_q_j(staff_only(staff_roles));
     CategoryDraft::new("📜", "#.#", "logs-hub")
-        .ch("🛡️", "ಠ_ಠ", "mod-log", ChannelType::GuildText, "Moderation logs (ban, kick, timeout, warn)", ow())
-        .ch("🚨", "°ロ°", "security-log", ChannelType::GuildText, "Security, anti-raid, anti-nuke & honeypot alerts", ow())
-        .ch("✉️", "✎.✎", "messages-log", ChannelType::GuildText, "Message create, edit, delete & pin logs", ow())
-        .ch("😀", "^‿^", "reactions-log", ChannelType::GuildText, "Reaction add/remove/clear logs", ow())
-        .ch("🧵", "≈.≈", "threads-log", ChannelType::GuildText, "Thread create, update, delete & member logs", ow())
-        .ch("👤", "•.•", "member-log", ChannelType::GuildText, "Member join/leave, profile, role & boost logs", ow())
-        .ch("🟢", "◈.◈", "presence-log", ChannelType::GuildText, "Presence, game, music & status logs", ow())
-        .ch("⌨️", "…_…", "typing-log", ChannelType::GuildText, "Typing start logs", ow())
-        .ch("🎙️", "♪.♪", "voice-log", ChannelType::GuildText, "Voice & stage activity logs", ow())
-        .ch("🏛️", "╬.╬", "server-log", ChannelType::GuildText, "Server, channel, role, invite & emoji logs", ow())
-        .ch("📅", "★.★", "events-log", ChannelType::GuildText, "Scheduled event & RSVP logs", ow())
-        .ch("🤖", "◉.◉", "automod-log", ChannelType::GuildText, "AutoMod rule & action logs", ow())
-        .ch("🔌", "∞.∞", "integrations-log", ChannelType::GuildText, "Webhook, integration & command audit logs", ow())
-        .ch("🗂️", "¶.¶", "tickets-logs", ChannelType::GuildText, "Ticket transcript logs (.txt & HTML)", ow())
+        .ch(
+            "🛡️",
+            "ಠ_ಠ",
+            "mod-log",
+            ChannelType::GuildText,
+            "Moderation logs (ban, kick, timeout, warn)",
+            ow(),
+        )
+        .ch(
+            "🚨",
+            "°ロ°",
+            "security-log",
+            ChannelType::GuildText,
+            "Security, anti-raid, anti-nuke & honeypot alerts",
+            ow(),
+        )
+        .ch(
+            "✉️",
+            "✎.✎",
+            "messages-log",
+            ChannelType::GuildText,
+            "Message create, edit, delete & pin logs",
+            ow(),
+        )
+        .ch(
+            "😀",
+            "^‿^",
+            "reactions-log",
+            ChannelType::GuildText,
+            "Reaction add/remove/clear logs",
+            ow(),
+        )
+        .ch(
+            "🧵",
+            "≈.≈",
+            "threads-log",
+            ChannelType::GuildText,
+            "Thread create, update, delete & member logs",
+            ow(),
+        )
+        .ch(
+            "👤",
+            "•.•",
+            "member-log",
+            ChannelType::GuildText,
+            "Member join/leave, profile, role & boost logs",
+            ow(),
+        )
+        .ch(
+            "🟢",
+            "◈.◈",
+            "presence-log",
+            ChannelType::GuildText,
+            "Presence, game, music & status logs",
+            ow(),
+        )
+        .ch(
+            "⌨️",
+            "…_…",
+            "typing-log",
+            ChannelType::GuildText,
+            "Typing start logs",
+            ow(),
+        )
+        .ch(
+            "🎙️",
+            "♪.♪",
+            "voice-log",
+            ChannelType::GuildText,
+            "Voice & stage activity logs",
+            ow(),
+        )
+        .ch(
+            "🏛️",
+            "╬.╬",
+            "server-log",
+            ChannelType::GuildText,
+            "Server, channel, role, invite & emoji logs",
+            ow(),
+        )
+        .ch(
+            "📅",
+            "★.★",
+            "events-log",
+            ChannelType::GuildText,
+            "Scheduled event & RSVP logs",
+            ow(),
+        )
+        .ch(
+            "🤖",
+            "◉.◉",
+            "automod-log",
+            ChannelType::GuildText,
+            "AutoMod rule & action logs",
+            ow(),
+        )
+        .ch(
+            "🔌",
+            "∞.∞",
+            "integrations-log",
+            ChannelType::GuildText,
+            "Webhook, integration & command audit logs",
+            ow(),
+        )
+        .ch(
+            "🗂️",
+            "¶.¶",
+            "tickets-logs",
+            ChannelType::GuildText,
+            "Ticket transcript logs (.txt & HTML)",
+            ow(),
+        )
 }
 
 fn finalize_template(
@@ -2251,26 +2348,161 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Studio Lead", "Producer / Mod"];
             let cats = vec![
                 CategoryDraft::new("📢", "!", "studio-info")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome new members", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Studio & community rules", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
-                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Official studio announcements", ro())
-                    .ch("📝", ">>", "devlogs", ChannelType::GuildNews, "Development updates & patch notes", ro())
-                    .ch("🗺️", "::", "roadmap", ChannelType::GuildText, "Upcoming milestones", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome new members",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Studio & community rules",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Self-assignable role menus",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "announcements",
+                        ChannelType::GuildNews,
+                        "Official studio announcements",
+                        ro(),
+                    )
+                    .ch(
+                        "📝",
+                        ">>",
+                        "devlogs",
+                        ChannelType::GuildNews,
+                        "Development updates & patch notes",
+                        ro(),
+                    )
+                    .ch(
+                        "🗺️",
+                        "::",
+                        "roadmap",
+                        ChannelType::GuildText,
+                        "Upcoming milestones",
+                        ro(),
+                    ),
                 CategoryDraft::new("💬", ":", "community")
-                    .ch("💬", "::", "general", ChannelType::GuildText, "General community chat", pub_ch())
-                    .ch("🎨", "::", "showcase", ChannelType::GuildText, "Fan creations and screenshots", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Gameplay & feature feedback", pub_ch())
-                    .ch("🐛", "[]", "bug-reports", ChannelType::GuildForum, "Report bugs with repro steps", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands, games & image tools", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general",
+                        ChannelType::GuildText,
+                        "General community chat",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎨",
+                        "::",
+                        "showcase",
+                        ChannelType::GuildText,
+                        "Fan creations and screenshots",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Gameplay & feature feedback",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🐛",
+                        "[]",
+                        "bug-reports",
+                        ChannelType::GuildForum,
+                        "Report bugs with repro steps",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot commands, games & image tools",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🛠️", "+", "studio-internal")
-                    .ch("👥", "::", "team-chat", ChannelType::GuildText, "Internal studio discussions", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio", "QA Tester"])))
-                    .ch("⚙️", "::", "build-updates", ChannelType::GuildText, "CI & nightly build notifications", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "QA Tester"]))),
+                    .ch(
+                        "👥",
+                        "::",
+                        "team-chat",
+                        ChannelType::GuildText,
+                        "Internal studio discussions",
+                        restrict_q_j(staff_only(&[
+                            "Studio Lead",
+                            "Producer / Mod",
+                            "Developer",
+                            "Artist / Audio",
+                            "QA Tester",
+                        ])),
+                    )
+                    .ch(
+                        "⚙️",
+                        "::",
+                        "build-updates",
+                        ChannelType::GuildText,
+                        "CI & nightly build notifications",
+                        restrict_q_j(staff_only(&[
+                            "Studio Lead",
+                            "Producer / Mod",
+                            "Developer",
+                            "QA Tester",
+                        ])),
+                    ),
                 CategoryDraft::new("🔊", "=", "voice")
-                    .ch("🔊", "~=", "Community Lounge", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("💼", "~=", "Dev Standup", ChannelType::GuildVoice, "", restrict_q_j(staff_only(&["Studio Lead", "Producer / Mod", "Developer", "Artist / Audio"])))
-                    .ch("🎙️", "<))", "Playtest Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "🔊",
+                        "~=",
+                        "Community Lounge",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💼",
+                        "~=",
+                        "Dev Standup",
+                        ChannelType::GuildVoice,
+                        "",
+                        restrict_q_j(staff_only(&[
+                            "Studio Lead",
+                            "Producer / Mod",
+                            "Developer",
+                            "Artist / Audio",
+                        ])),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Playtest Stage",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2293,23 +2525,106 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Admin", "Moderator"];
             let cats = vec![
                 CategoryDraft::new("📌", "!", "information")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome new members", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Community rules", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
-                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Server news", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome new members",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Community rules",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Self-assignable role menus",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "announcements",
+                        ChannelType::GuildNews,
+                        "Server news",
+                        ro(),
+                    ),
                 CategoryDraft::new("💬", ":", "general")
-                    .ch("💬", "::", "general", ChannelType::GuildText, "General chat", pub_ch())
-                    .ch("🖼️", "::", "media", ChannelType::GuildText, "Images and clips", pub_ch())
-                    .ch("😂", "::", "memes", ChannelType::GuildText, "Off-topic fun", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Server feedback & suggestions", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot usage & mini games", pub_ch()),
-                CategoryDraft::new("🛡️", "+", "staff")
-                    .ch("👥", "::", "staff-chat", ChannelType::GuildText, "Private staff room", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general",
+                        ChannelType::GuildText,
+                        "General chat",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🖼️",
+                        "::",
+                        "media",
+                        ChannelType::GuildText,
+                        "Images and clips",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "😂",
+                        "::",
+                        "memes",
+                        ChannelType::GuildText,
+                        "Off-topic fun",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Server feedback & suggestions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot usage & mini games",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("🛡️", "+", "staff").ch(
+                    "👥",
+                    "::",
+                    "staff-chat",
+                    ChannelType::GuildText,
+                    "Private staff room",
+                    restrict_q_j(staff_only(staff)),
+                ),
                 CategoryDraft::new("🎙️", "=", "voice")
                     .ch("🔊", "~=", "Lounge", ChannelType::GuildVoice, "", pub_ch())
                     .ch("🎵", "~=", "Music", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Community Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Community Stage",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2329,27 +2644,153 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Maintainer", "Core Team"];
             let cats = vec![
                 CategoryDraft::new("📖", "!", "project")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome contributors", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Code of conduct", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
-                    .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Project announcements", ro())
-                    .ch("🚀", ">>", "releases", ChannelType::GuildNews, "Version releases & changelogs", ro())
-                    .ch("🤝", "::", "contributing", ChannelType::GuildText, "Contribution guide", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome contributors",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Code of conduct",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Self-assignable role menus",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "announcements",
+                        ChannelType::GuildNews,
+                        "Project announcements",
+                        ro(),
+                    )
+                    .ch(
+                        "🚀",
+                        ">>",
+                        "releases",
+                        ChannelType::GuildNews,
+                        "Version releases & changelogs",
+                        ro(),
+                    )
+                    .ch(
+                        "🤝",
+                        "::",
+                        "contributing",
+                        ChannelType::GuildText,
+                        "Contribution guide",
+                        ro(),
+                    ),
                 CategoryDraft::new("💻", ":", "engineering")
-                    .ch("💬", "::", "general-dev", ChannelType::GuildText, "Engineering discussion", pub_ch())
-                    .ch("❓", "[]", "help-and-support", ChannelType::GuildForum, "Community Q&A", pub_ch())
-                    .ch("🧩", "[]", "architecture-rfc", ChannelType::GuildForum, "RFCs and design proposals", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Project feedback", pub_ch())
-                    .ch("⚙️", "::", "ci-alerts", ChannelType::GuildText, "Build & test status", ro())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands & fun", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general-dev",
+                        ChannelType::GuildText,
+                        "Engineering discussion",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "❓",
+                        "[]",
+                        "help-and-support",
+                        ChannelType::GuildForum,
+                        "Community Q&A",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🧩",
+                        "[]",
+                        "architecture-rfc",
+                        ChannelType::GuildForum,
+                        "RFCs and design proposals",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Project feedback",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "⚙️",
+                        "::",
+                        "ci-alerts",
+                        ChannelType::GuildText,
+                        "Build & test status",
+                        ro(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot commands & fun",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🛡️", "+", "maintainers")
-                    .ch("👥", "::", "core-internal", ChannelType::GuildText, "Maintainer coordination", restrict_q_j(staff_only(staff)))
-                    .ch("🔐", "::", "security-reports", ChannelType::GuildText, "Vulnerability triage", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "👥",
+                        "::",
+                        "core-internal",
+                        ChannelType::GuildText,
+                        "Maintainer coordination",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "🔐",
+                        "::",
+                        "security-reports",
+                        ChannelType::GuildText,
+                        "Vulnerability triage",
+                        restrict_q_j(staff_only(staff)),
+                    ),
                 CategoryDraft::new("🔊", "=", "calls")
-                    .ch("🔊", "~=", "Office Hours", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("💻", "~=", "Pairing Room", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Release Townhall", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "🔊",
+                        "~=",
+                        "Office Hours",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💻",
+                        "~=",
+                        "Pairing Room",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Release Townhall",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2370,24 +2811,129 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Board / Yönetim", "Coordinator"];
             let cats = vec![
                 CategoryDraft::new("🏛️", "!", "kurumsal-bilgi")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Vakıf kuralları ve tüzük", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Resmi vakıf duyuruları", ro())
-                    .ch("🗓️", "::", "etkinlik-takvimi", ChannelType::GuildText, "Yaklaşan etkinlikler", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Hoş geldiniz",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Vakıf kuralları ve tüzük",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "duyurular",
+                        ChannelType::GuildNews,
+                        "Resmi vakıf duyuruları",
+                        ro(),
+                    )
+                    .ch(
+                        "🗓️",
+                        "::",
+                        "etkinlik-takvimi",
+                        ChannelType::GuildText,
+                        "Yaklaşan etkinlikler",
+                        ro(),
+                    ),
                 CategoryDraft::new("🤝", ":", "topluluk-ve-gonulluler")
-                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Topluluk sohbeti", pub_ch())
-                    .ch("📋", "::", "gönüllü-koordinasyon", ChannelType::GuildText, "Gönüllü görev dağılımı", pub_ch())
-                    .ch("📂", "[]", "projeler", ChannelType::GuildForum, "Aktif vakıf projeleri", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Öneri ve geri bildirim", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "genel-sohbet",
+                        ChannelType::GuildText,
+                        "Topluluk sohbeti",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "📋",
+                        "::",
+                        "gönüllü-koordinasyon",
+                        ChannelType::GuildText,
+                        "Gönüllü görev dağılımı",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "📂",
+                        "[]",
+                        "projeler",
+                        ChannelType::GuildForum,
+                        "Aktif vakıf projeleri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Öneri ve geri bildirim",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🗂️", "+", "yonetim")
-                    .ch("👥", "::", "yönetim-kurulu", ChannelType::GuildText, "Yönetim kurulu kanalı", restrict_q_j(staff_only(staff)))
-                    .ch("💰", "::", "finans-ve-sponsorluk", ChannelType::GuildText, "Bütçe ve sponsorluk", restrict_q_j(staff_only(&["Board / Yönetim"]))),
+                    .ch(
+                        "👥",
+                        "::",
+                        "yönetim-kurulu",
+                        ChannelType::GuildText,
+                        "Yönetim kurulu kanalı",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "💰",
+                        "::",
+                        "finans-ve-sponsorluk",
+                        ChannelType::GuildText,
+                        "Bütçe ve sponsorluk",
+                        restrict_q_j(staff_only(&["Board / Yönetim"])),
+                    ),
                 CategoryDraft::new("🎙️", "=", "toplanti")
-                    .ch("🎙️", "<))", "Genel Kurul", ChannelType::GuildStageVoice, "", pub_ch())
-                    .ch("🔊", "~=", "Çalışma Odası", ChannelType::GuildVoice, "", pub_ch()),
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Genel Kurul",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔊",
+                        "~=",
+                        "Çalışma Odası",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2408,27 +2954,150 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Clan Leader", "Officer / Coach"];
             let cats = vec![
                 CategoryDraft::new("🏆", "!", "klan-bilgi")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Klana hoş geldin", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Klan kuralları", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Klan ve turnuva duyuruları", ro())
-                    .ch("📊", ">>", "turnuva-sonuçları", ChannelType::GuildNews, "Maç skorları", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Klana hoş geldin",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Klan kuralları",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "duyurular",
+                        ChannelType::GuildNews,
+                        "Klan ve turnuva duyuruları",
+                        ro(),
+                    )
+                    .ch(
+                        "📊",
+                        ">>",
+                        "turnuva-sonuçları",
+                        ChannelType::GuildNews,
+                        "Maç skorları",
+                        ro(),
+                    ),
                 CategoryDraft::new("🎮", ":", "oyun-ve-lfg")
-                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Genel sohbet", pub_ch())
-                    .ch("🔍", "::", "takım-arama-lfg", ChannelType::GuildText, "Oyuncu ve takım arama", pub_ch())
-                    .ch("🎬", "::", "klipler-ve-highlights", ChannelType::GuildText, "En iyi anlar", pub_ch())
-                    .ch("🧠", "[]", "taktik-analiz", ChannelType::GuildForum, "Harita ve strateji tartışmaları", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Klan geri bildirim", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları & oyunlar", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "genel-sohbet",
+                        ChannelType::GuildText,
+                        "Genel sohbet",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔍",
+                        "::",
+                        "takım-arama-lfg",
+                        ChannelType::GuildText,
+                        "Oyuncu ve takım arama",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎬",
+                        "::",
+                        "klipler-ve-highlights",
+                        ChannelType::GuildText,
+                        "En iyi anlar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🧠",
+                        "[]",
+                        "taktik-analiz",
+                        ChannelType::GuildForum,
+                        "Harita ve strateji tartışmaları",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Klan geri bildirim",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları & oyunlar",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🛡️", "+", "yonetim")
-                    .ch("👥", "::", "officer-chat", ChannelType::GuildText, "Yönetici ve koç kanalı", restrict_q_j(staff_only(staff)))
-                    .ch("📅", "::", "scrim-planlama", ChannelType::GuildText, "Antrenman maçı takvimi", restrict_q_j(staff_only(&["Clan Leader", "Officer / Coach", "Pro Roster"]))),
+                    .ch(
+                        "👥",
+                        "::",
+                        "officer-chat",
+                        ChannelType::GuildText,
+                        "Yönetici ve koç kanalı",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "📅",
+                        "::",
+                        "scrim-planlama",
+                        ChannelType::GuildText,
+                        "Antrenman maçı takvimi",
+                        restrict_q_j(staff_only(&[
+                            "Clan Leader",
+                            "Officer / Coach",
+                            "Pro Roster",
+                        ])),
+                    ),
                 CategoryDraft::new("🔊", "=", "ses-kanallari")
                     .ch("🔊", "~=", "Lobby 1", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("⚔️", "~=", "Scrim Room A", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("⚔️", "~=", "Scrim Room B", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Watch Party", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "⚔️",
+                        "~=",
+                        "Scrim Room A",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "⚔️",
+                        "~=",
+                        "Scrim Room B",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Watch Party",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2449,28 +3118,157 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Game Master / Admin", "Lorekeeper / Mod"];
             let cats = vec![
                 CategoryDraft::new("📜", "!", "evren-ve-kurallar")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Evrene hoş geldiniz", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Roleplay kuralları", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("📣", ">>", "lore-announcements", ChannelType::GuildNews, "Evren güncellemeleri", ro())
-                    .ch("📖", "::", "dünya-tarihi", ChannelType::GuildText, "Evren kronolojisi", ro())
-                    .ch("✍️", "[]", "karakter-onay", ChannelType::GuildForum, "Karakter başvuruları", pub_ch()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Evrene hoş geldiniz",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Roleplay kuralları",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "lore-announcements",
+                        ChannelType::GuildNews,
+                        "Evren güncellemeleri",
+                        ro(),
+                    )
+                    .ch(
+                        "📖",
+                        "::",
+                        "dünya-tarihi",
+                        ChannelType::GuildText,
+                        "Evren kronolojisi",
+                        ro(),
+                    )
+                    .ch(
+                        "✍️",
+                        "[]",
+                        "karakter-onay",
+                        ChannelType::GuildForum,
+                        "Karakter başvuruları",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🗺️", ":", "in-character-ic")
-                    .ch("🏰", "::", "başkent-meydanı", ChannelType::GuildText, "IC ana meydan", pub_ch())
-                    .ch("🍺", "::", "han-taverna", ChannelType::GuildText, "IC han sohbeti", pub_ch())
-                    .ch("🌲", "::", "orman-sınırı", ChannelType::GuildText, "Keşif bölgesi", pub_ch()),
+                    .ch(
+                        "🏰",
+                        "::",
+                        "başkent-meydanı",
+                        ChannelType::GuildText,
+                        "IC ana meydan",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🍺",
+                        "::",
+                        "han-taverna",
+                        ChannelType::GuildText,
+                        "IC han sohbeti",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🌲",
+                        "::",
+                        "orman-sınırı",
+                        ChannelType::GuildText,
+                        "Keşif bölgesi",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("💭", ":", "out-of-character-ooc")
-                    .ch("💬", "::", "ooc-sohbet", ChannelType::GuildText, "Karakter dışı sohbet", pub_ch())
-                    .ch("🎨", "::", "sanat-ve-haritalar", ChannelType::GuildText, "Karakter çizimleri ve haritalar", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Evren & RP önerileri", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları & zarlar", pub_ch()),
-                CategoryDraft::new("🛡️", "+", "gm-alani")
-                    .ch("👥", "::", "gm-planlama", ChannelType::GuildText, "Senaryo planlama", restrict_q_j(staff_only(&["Game Master / Admin", "Lorekeeper / Mod", "Storyteller"]))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "ooc-sohbet",
+                        ChannelType::GuildText,
+                        "Karakter dışı sohbet",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎨",
+                        "::",
+                        "sanat-ve-haritalar",
+                        ChannelType::GuildText,
+                        "Karakter çizimleri ve haritalar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Evren & RP önerileri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları & zarlar",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("🛡️", "+", "gm-alani").ch(
+                    "👥",
+                    "::",
+                    "gm-planlama",
+                    ChannelType::GuildText,
+                    "Senaryo planlama",
+                    restrict_q_j(staff_only(&[
+                        "Game Master / Admin",
+                        "Lorekeeper / Mod",
+                        "Storyteller",
+                    ])),
+                ),
                 CategoryDraft::new("🎙️", "=", "ses")
-                    .ch("🎲", "~=", "RP Masa 1", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🔊", "~=", "OOC Lounge", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Büyük Meclis (IC)", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "🎲",
+                        "~=",
+                        "RP Masa 1",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔊",
+                        "~=",
+                        "OOC Lounge",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Büyük Meclis (IC)",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2491,27 +3289,149 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Creator / Admin", "Mod Ekibi"];
             let cats = vec![
                 CategoryDraft::new("📺", "!", "yayin-ve-sosyal")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Sunucu kuralları", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("🔴", ">>", "canlı-yayın-bildirim", ChannelType::GuildNews, "Yayın açıldığında bildirimler", ro())
-                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Kanal duyuruları", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Hoş geldiniz",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Sunucu kuralları",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "🔴",
+                        ">>",
+                        "canlı-yayın-bildirim",
+                        ChannelType::GuildNews,
+                        "Yayın açıldığında bildirimler",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "duyurular",
+                        ChannelType::GuildNews,
+                        "Kanal duyuruları",
+                        ro(),
+                    ),
                 CategoryDraft::new("💬", ":", "topluluk")
-                    .ch("💬", "::", "sohbet", ChannelType::GuildText, "Genel sohbet", pub_ch())
-                    .ch("💡", "[]", "yayın-önerileri", ChannelType::GuildForum, "İçerik fikirleri", pub_ch())
-                    .ch("🎨", "::", "fan-art", ChannelType::GuildText, "Topluluk çizimleri", pub_ch())
-                    .ch("🎬", "::", "klipler", ChannelType::GuildText, "Yayın klipleri", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Topluluk geri bildirim", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
-                CategoryDraft::new("⭐", "*", "abone-ozel")
-                    .ch("💎", "::", "abone-sohbet", ChannelType::GuildText, "Abone ve VIP alanı", restrict_q_j(staff_only(&["Creator / Admin", "Mod Ekibi", "Subscriber / Abone", "VIP"]))),
-                CategoryDraft::new("🛡️", "+", "moderator")
-                    .ch("👥", "::", "mod-odası", ChannelType::GuildText, "Moderatör iletişimi", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "sohbet",
+                        ChannelType::GuildText,
+                        "Genel sohbet",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💡",
+                        "[]",
+                        "yayın-önerileri",
+                        ChannelType::GuildForum,
+                        "İçerik fikirleri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎨",
+                        "::",
+                        "fan-art",
+                        ChannelType::GuildText,
+                        "Topluluk çizimleri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎬",
+                        "::",
+                        "klipler",
+                        ChannelType::GuildText,
+                        "Yayın klipleri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Topluluk geri bildirim",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("⭐", "*", "abone-ozel").ch(
+                    "💎",
+                    "::",
+                    "abone-sohbet",
+                    ChannelType::GuildText,
+                    "Abone ve VIP alanı",
+                    restrict_q_j(staff_only(&[
+                        "Creator / Admin",
+                        "Mod Ekibi",
+                        "Subscriber / Abone",
+                        "VIP",
+                    ])),
+                ),
+                CategoryDraft::new("🛡️", "+", "moderator").ch(
+                    "👥",
+                    "::",
+                    "mod-odası",
+                    ChannelType::GuildText,
+                    "Moderatör iletişimi",
+                    restrict_q_j(staff_only(staff)),
+                ),
                 CategoryDraft::new("🔊", "=", "ses")
-                    .ch("⏳", "~=", "Yayın Bekleme", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🔊", "~=", "Topluluk Sohbet", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Stage Q&A", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "⏳",
+                        "~=",
+                        "Yayın Bekleme",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔊",
+                        "~=",
+                        "Topluluk Sohbet",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Stage Q&A",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2532,24 +3452,128 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Eğitmen / Admin", "Asistan / Mod"];
             let cats = vec![
                 CategoryDraft::new("📚", "!", "duyuru-ve-mufredat")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Hoş geldiniz", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Çalışma kuralları", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("📣", ">>", "ders-duyuruları", ChannelType::GuildNews, "Ders saatleri ve duyurular", ro())
-                    .ch("📎", "::", "kaynaklar", ChannelType::GuildText, "Ders notları ve bağlantılar", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Hoş geldiniz",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Çalışma kuralları",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "ders-duyuruları",
+                        ChannelType::GuildNews,
+                        "Ders saatleri ve duyurular",
+                        ro(),
+                    )
+                    .ch(
+                        "📎",
+                        "::",
+                        "kaynaklar",
+                        ChannelType::GuildText,
+                        "Ders notları ve bağlantılar",
+                        ro(),
+                    ),
                 CategoryDraft::new("✏️", ":", "ders-ve-soru-cevap")
-                    .ch("💬", "::", "genel-çalışma", ChannelType::GuildText, "Genel sohbet", pub_ch())
-                    .ch("❓", "[]", "soru-cevap", ChannelType::GuildForum, "Ders soruları", pub_ch())
-                    .ch("📂", "::", "proje-paylaşımı", ChannelType::GuildText, "Öğrenci projeleri", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Ders & sunucu geri bildirimi", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
-                CategoryDraft::new("🛡️", "+", "egitmen-odasi")
-                    .ch("👥", "::", "eğitmen-sohbet", ChannelType::GuildText, "Eğitmen ve asistan odası", restrict_q_j(staff_only(&["Eğitmen / Admin", "Asistan / Mod", "Mentor"]))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "genel-çalışma",
+                        ChannelType::GuildText,
+                        "Genel sohbet",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "❓",
+                        "[]",
+                        "soru-cevap",
+                        ChannelType::GuildForum,
+                        "Ders soruları",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "📂",
+                        "::",
+                        "proje-paylaşımı",
+                        ChannelType::GuildText,
+                        "Öğrenci projeleri",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Ders & sunucu geri bildirimi",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("🛡️", "+", "egitmen-odasi").ch(
+                    "👥",
+                    "::",
+                    "eğitmen-sohbet",
+                    ChannelType::GuildText,
+                    "Eğitmen ve asistan odası",
+                    restrict_q_j(staff_only(&["Eğitmen / Admin", "Asistan / Mod", "Mentor"])),
+                ),
                 CategoryDraft::new("🎧", "=", "calisma-odalari")
-                    .ch("🍅", "~=", "Sessiz Çalışma (Pomodoro)", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("👥", "~=", "Grup Çalışması 1", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🎙️", "<))", "Seminer Salonu", ChannelType::GuildStageVoice, "", pub_ch()),
+                    .ch(
+                        "🍅",
+                        "~=",
+                        "Sessiz Çalışma (Pomodoro)",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "👥",
+                        "~=",
+                        "Grup Çalışması 1",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Seminer Salonu",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2569,24 +3593,136 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Founder / Admin", "Support Lead"];
             let cats = vec![
                 CategoryDraft::new("📣", "!", "urun-ve-durum")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Support guidelines", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
-                    .ch("🚀", ">>", "product-updates", ChannelType::GuildNews, "Release notes & updates", ro())
-                    .ch("🟢", ">>", "status-and-incidents", ChannelType::GuildNews, "Service status alerts", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Support guidelines",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Self-assignable role menus",
+                        ro(),
+                    )
+                    .ch(
+                        "🚀",
+                        ">>",
+                        "product-updates",
+                        ChannelType::GuildNews,
+                        "Release notes & updates",
+                        ro(),
+                    )
+                    .ch(
+                        "🟢",
+                        ">>",
+                        "status-and-incidents",
+                        ChannelType::GuildNews,
+                        "Service status alerts",
+                        ro(),
+                    ),
                 CategoryDraft::new("🛟", ":", "destek-ve-geri-bildirim")
-                    .ch("💬", "::", "general", ChannelType::GuildText, "General product chat", pub_ch())
-                    .ch("❓", "[]", "community-help", ChannelType::GuildForum, "Peer & staff help forum", pub_ch())
-                    .ch("💡", "[]", "feature-requests", ChannelType::GuildForum, "Vote & suggest features", pub_ch())
-                    .ch("🐛", "[]", "bug-reports", ChannelType::GuildForum, "Report defects", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildText, "Product feedback", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands", pub_ch()),
-                CategoryDraft::new("🔧", "+", "support-internal")
-                    .ch("📋", "::", "triage-queue", ChannelType::GuildText, "Internal triage queue", restrict_q_j(staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"]))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general",
+                        ChannelType::GuildText,
+                        "General product chat",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "❓",
+                        "[]",
+                        "community-help",
+                        ChannelType::GuildForum,
+                        "Peer & staff help forum",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💡",
+                        "[]",
+                        "feature-requests",
+                        ChannelType::GuildForum,
+                        "Vote & suggest features",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🐛",
+                        "[]",
+                        "bug-reports",
+                        ChannelType::GuildForum,
+                        "Report defects",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildText,
+                        "Product feedback",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot commands",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("🔧", "+", "support-internal").ch(
+                    "📋",
+                    "::",
+                    "triage-queue",
+                    ChannelType::GuildText,
+                    "Internal triage queue",
+                    restrict_q_j(staff_only(&[
+                        "Founder / Admin",
+                        "Support Lead",
+                        "Support Engineer",
+                    ])),
+                ),
                 CategoryDraft::new("🔊", "=", "calls")
-                    .ch("🎙️", "<))", "Customer Office Hours", ChannelType::GuildStageVoice, "", pub_ch())
-                    .ch("👥", "~=", "Support Sync", ChannelType::GuildVoice, "", restrict_q_j(staff_only(&["Founder / Admin", "Support Lead", "Support Engineer"]))),
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Customer Office Hours",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "👥",
+                        "~=",
+                        "Support Sync",
+                        ChannelType::GuildVoice,
+                        "",
+                        restrict_q_j(staff_only(&[
+                            "Founder / Admin",
+                            "Support Lead",
+                            "Support Engineer",
+                        ])),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2607,24 +3743,132 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Organizer / Admin", "Referee / Hakem"];
             let cats = vec![
                 CategoryDraft::new("📣", "!", "turnuva-merkezi")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Turnuvaya hoş geldiniz", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Resmi kurallar", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Rol seçim menüsü", ro())
-                    .ch("📣", ">>", "duyurular", ChannelType::GuildNews, "Turnuva duyuruları", ro())
-                    .ch("🗂️", "::", "fikstür-ve-bracket", ChannelType::GuildText, "Eşleşmeler ve program", ro())
-                    .ch("🏆", ">>", "sonuçlar", ChannelType::GuildNews, "Resmi maç sonuçları", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Turnuvaya hoş geldiniz",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Resmi kurallar",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Rol seçim menüsü",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "duyurular",
+                        ChannelType::GuildNews,
+                        "Turnuva duyuruları",
+                        ro(),
+                    )
+                    .ch(
+                        "🗂️",
+                        "::",
+                        "fikstür-ve-bracket",
+                        ChannelType::GuildText,
+                        "Eşleşmeler ve program",
+                        ro(),
+                    )
+                    .ch(
+                        "🏆",
+                        ">>",
+                        "sonuçlar",
+                        ChannelType::GuildNews,
+                        "Resmi maç sonuçları",
+                        ro(),
+                    ),
                 CategoryDraft::new("⚔️", ":", "katilimci-alani")
-                    .ch("💬", "::", "genel-sohbet", ChannelType::GuildText, "Turnuva sohbeti", pub_ch())
-                    .ch("✅", "::", "takım-check-in", ChannelType::GuildText, "Maç öncesi yoklama", pub_ch())
-                    .ch("👑", "::", "kaptan-iletişim", ChannelType::GuildText, "Takım kaptanları ve hakemler", restrict_q_j(staff_only(&["Organizer / Admin", "Referee / Hakem", "Team Captain"])))
-                    .ch("⚖️", "[]", "itiraz-destek", ChannelType::GuildForum, "Maç itirazları", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildForum, "Turnuva geri bildirimi", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonim itiraflar", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot komutları", pub_ch()),
-                CategoryDraft::new("🛡️", "+", "hakem-ve-organizasyon")
-                    .ch("👥", "::", "hakem-odası", ChannelType::GuildText, "Hakem karar kanalı", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "💬",
+                        "::",
+                        "genel-sohbet",
+                        ChannelType::GuildText,
+                        "Turnuva sohbeti",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "✅",
+                        "::",
+                        "takım-check-in",
+                        ChannelType::GuildText,
+                        "Maç öncesi yoklama",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "👑",
+                        "::",
+                        "kaptan-iletişim",
+                        ChannelType::GuildText,
+                        "Takım kaptanları ve hakemler",
+                        restrict_q_j(staff_only(&[
+                            "Organizer / Admin",
+                            "Referee / Hakem",
+                            "Team Captain",
+                        ])),
+                    )
+                    .ch(
+                        "⚖️",
+                        "[]",
+                        "itiraz-destek",
+                        ChannelType::GuildForum,
+                        "Maç itirazları",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Turnuva geri bildirimi",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonim itiraflar",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot komutları",
+                        pub_ch(),
+                    ),
+                CategoryDraft::new("🛡️", "+", "hakem-ve-organizasyon").ch(
+                    "👥",
+                    "::",
+                    "hakem-odası",
+                    ChannelType::GuildText,
+                    "Hakem karar kanalı",
+                    restrict_q_j(staff_only(staff)),
+                ),
                 CategoryDraft::new("🎙️", "=", "sahne-ve-mac-odalari")
-                    .ch("🎙️", "<))", "Ana Yayın Sahnesi", ChannelType::GuildStageVoice, "", pub_ch())
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Ana Yayın Sahnesi",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    )
                     .ch("🔵", "~=", "Takım A", ChannelType::GuildVoice, "", pub_ch())
                     .ch("🔴", "~=", "Takım B", ChannelType::GuildVoice, "", pub_ch()),
             ];
@@ -2647,32 +3891,186 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["Lab Lead", "Researcher / Mod"];
             let cats = vec![
                 CategoryDraft::new("🧪", "¶.¶", "labs-home")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome to LABS — experimental playground", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Lab participation rules", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Opt-in experiment & track roles", ro())
-                    .ch("📣", ">>", "featured-experiments", ChannelType::GuildNews, "New Google-Labs-style experiment launches", ro())
-                    .ch("🎓", ">>", "graduated-projects", ChannelType::GuildNews, "Experiments graduated to production", ro())
-                    .ch("🪦", ">>", "sunset-and-graveyard", ChannelType::GuildNews, "Retired experiments & post-mortems", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome to LABS — experimental playground",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Lab participation rules",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Opt-in experiment & track roles",
+                        ro(),
+                    )
+                    .ch(
+                        "📣",
+                        ">>",
+                        "featured-experiments",
+                        ChannelType::GuildNews,
+                        "New Google-Labs-style experiment launches",
+                        ro(),
+                    )
+                    .ch(
+                        "🎓",
+                        ">>",
+                        "graduated-projects",
+                        ChannelType::GuildNews,
+                        "Experiments graduated to production",
+                        ro(),
+                    )
+                    .ch(
+                        "🪦",
+                        ">>",
+                        "sunset-and-graveyard",
+                        ChannelType::GuildNews,
+                        "Retired experiments & post-mortems",
+                        ro(),
+                    ),
                 CategoryDraft::new("⚗️", "o.O", "experiment-tracks")
-                    .ch("🗂️", "[]", "experiments-directory", ChannelType::GuildForum, "Directory of all active experiments", pub_ch())
-                    .ch("🤖", "::", "ai-and-prompt-lab", ChannelType::GuildText, "AI, LLM & NotebookLM-style experiments", pub_ch())
-                    .ch("🎨", "::", "search-and-ui-labs", ChannelType::GuildText, "UI/UX & search prototypes", pub_ch())
-                    .ch("🎧", "::", "audio-and-media-labs", ChannelType::GuildText, "Audio, image & video experiments", pub_ch())
-                    .ch("🏳️", "::", "early-access-beta", ChannelType::GuildText, "Waitlists, feature flags & beta drops", pub_ch()),
+                    .ch(
+                        "🗂️",
+                        "[]",
+                        "experiments-directory",
+                        ChannelType::GuildForum,
+                        "Directory of all active experiments",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "::",
+                        "ai-and-prompt-lab",
+                        ChannelType::GuildText,
+                        "AI, LLM & NotebookLM-style experiments",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎨",
+                        "::",
+                        "search-and-ui-labs",
+                        ChannelType::GuildText,
+                        "UI/UX & search prototypes",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🎧",
+                        "::",
+                        "audio-and-media-labs",
+                        ChannelType::GuildText,
+                        "Audio, image & video experiments",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🏳️",
+                        "::",
+                        "early-access-beta",
+                        ChannelType::GuildText,
+                        "Waitlists, feature flags & beta drops",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("💬", ":", "community-and-feedback")
-                    .ch("💬", "::", "general-lab", ChannelType::GuildText, "General lab discussion", pub_ch())
-                    .ch("💭", "[]", "feedback", ChannelType::GuildForum, "Experiment surveys & structured feedback", pub_ch())
-                    .ch("🐛", "[]", "bug-bash", ChannelType::GuildForum, "Bug bashes & reproduction steps", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands, games & media tools", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general-lab",
+                        ChannelType::GuildText,
+                        "General lab discussion",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "[]",
+                        "feedback",
+                        ChannelType::GuildForum,
+                        "Experiment surveys & structured feedback",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🐛",
+                        "[]",
+                        "bug-bash",
+                        ChannelType::GuildForum,
+                        "Bug bashes & reproduction steps",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot commands, games & media tools",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🧰", "+", "labs-internal")
-                    .ch("👥", "::", "researchers-chat", ChannelType::GuildText, "Internal researcher sync", restrict_q_j(staff_only(staff)))
-                    .ch("📊", "::", "experiment-metrics", ChannelType::GuildText, "Retention, opt-in & telemetry reviews", restrict_q_j(staff_only(staff)))
-                    .ch("🚦", "::", "release-gates", ChannelType::GuildText, "Graduate or sunset decisions", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "👥",
+                        "::",
+                        "researchers-chat",
+                        ChannelType::GuildText,
+                        "Internal researcher sync",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "📊",
+                        "::",
+                        "experiment-metrics",
+                        ChannelType::GuildText,
+                        "Retention, opt-in & telemetry reviews",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "🚦",
+                        "::",
+                        "release-gates",
+                        ChannelType::GuildText,
+                        "Graduate or sunset decisions",
+                        restrict_q_j(staff_only(staff)),
+                    ),
                 CategoryDraft::new("🎙️", "=", "labs-stages-and-voice")
-                    .ch("🎙️", "<))", "Demo Day Stage", ChannelType::GuildStageVoice, "", pub_ch())
-                    .ch("🧠", "~=", "Brainstorm Room", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🧪", "~=", "Playtest Pod", ChannelType::GuildVoice, "", pub_ch()),
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Demo Day Stage",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🧠",
+                        "~=",
+                        "Brainstorm Room",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🧪",
+                        "~=",
+                        "Playtest Pod",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2693,29 +4091,169 @@ pub fn build_template_with_style(id: TemplateId, style: TemplateStyle) -> Templa
             let staff = &["CISO / Admin", "SOC Analyst"];
             let cats = vec![
                 CategoryDraft::new("🔐", "§", "cybersec-hub")
-                    .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome to CyberSec Lab", ro())
-                    .ch("📜", "§", "rules", ChannelType::GuildText, "Responsible disclosure & lab rules", ro())
-                    .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Red/Blue team & CTF role selection", ro())
-                    .ch("🏁", ">>", "ctf-announcements", ChannelType::GuildNews, "CTF events & schedules", ro())
-                    .ch("🚨", ">>", "cve-alerts", ChannelType::GuildNews, "Critical CVE & patch alerts", ro())
-                    .ch("📡", ">>", "threat-intel", ChannelType::GuildNews, "Threat intelligence feeds", ro()),
+                    .ch(
+                        "📌",
+                        ":|",
+                        "welcome",
+                        ChannelType::GuildText,
+                        "Welcome to CyberSec Lab",
+                        ro(),
+                    )
+                    .ch(
+                        "📜",
+                        "§",
+                        "rules",
+                        ChannelType::GuildText,
+                        "Responsible disclosure & lab rules",
+                        ro(),
+                    )
+                    .ch(
+                        "🏷️",
+                        ":=",
+                        "roles",
+                        ChannelType::GuildText,
+                        "Red/Blue team & CTF role selection",
+                        ro(),
+                    )
+                    .ch(
+                        "🏁",
+                        ">>",
+                        "ctf-announcements",
+                        ChannelType::GuildNews,
+                        "CTF events & schedules",
+                        ro(),
+                    )
+                    .ch(
+                        "🚨",
+                        ">>",
+                        "cve-alerts",
+                        ChannelType::GuildNews,
+                        "Critical CVE & patch alerts",
+                        ro(),
+                    )
+                    .ch(
+                        "📡",
+                        ">>",
+                        "threat-intel",
+                        ChannelType::GuildNews,
+                        "Threat intelligence feeds",
+                        ro(),
+                    ),
                 CategoryDraft::new("⚔️", ">", "operations-and-ctf")
-                    .ch("💬", "::", "general-sec", ChannelType::GuildText, "General security chat", pub_ch())
-                    .ch("📝", "[]", "ctf-writeups", ChannelType::GuildForum, "CTF challenge writeups", pub_ch())
-                    .ch("🐞", "[]", "bug-bounty-reports", ChannelType::GuildForum, "Bug bounty discussions", pub_ch())
-                    .ch("⚔️", "::", "red-vs-blue", ChannelType::GuildText, "Purple team exercises", pub_ch())
-                    .ch("🧬", "::", "malware-sandbox", ChannelType::GuildText, "Static/dynamic analysis notes (no live payloads!)", pub_ch())
-                    .ch("💭", "??", "feedback", ChannelType::GuildText, "Lab feedback", pub_ch())
-                    .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions", pub_ch())
-                    .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot commands", pub_ch()),
+                    .ch(
+                        "💬",
+                        "::",
+                        "general-sec",
+                        ChannelType::GuildText,
+                        "General security chat",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "📝",
+                        "[]",
+                        "ctf-writeups",
+                        ChannelType::GuildForum,
+                        "CTF challenge writeups",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🐞",
+                        "[]",
+                        "bug-bounty-reports",
+                        ChannelType::GuildForum,
+                        "Bug bounty discussions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "⚔️",
+                        "::",
+                        "red-vs-blue",
+                        ChannelType::GuildText,
+                        "Purple team exercises",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🧬",
+                        "::",
+                        "malware-sandbox",
+                        ChannelType::GuildText,
+                        "Static/dynamic analysis notes (no live payloads!)",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "💭",
+                        "??",
+                        "feedback",
+                        ChannelType::GuildText,
+                        "Lab feedback",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤫",
+                        "**",
+                        "confessions",
+                        ChannelType::GuildText,
+                        "Anonymous confessions",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🤖",
+                        "$_",
+                        "bot-commands",
+                        ChannelType::GuildText,
+                        "Bot commands",
+                        pub_ch(),
+                    ),
                 CategoryDraft::new("🛡️", "!", "soc-internal")
-                    .ch("📋", "::", "soc-triage", ChannelType::GuildText, "Internal alert triage", restrict_q_j(staff_only(staff)))
-                    .ch("🔥", "::", "incident-war-room", ChannelType::GuildText, "Active incident response", restrict_q_j(staff_only(staff)))
-                    .ch("🔎", "::", "forensics-notes", ChannelType::GuildText, "Forensic investigation notes", restrict_q_j(staff_only(staff))),
+                    .ch(
+                        "📋",
+                        "::",
+                        "soc-triage",
+                        ChannelType::GuildText,
+                        "Internal alert triage",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "🔥",
+                        "::",
+                        "incident-war-room",
+                        ChannelType::GuildText,
+                        "Active incident response",
+                        restrict_q_j(staff_only(staff)),
+                    )
+                    .ch(
+                        "🔎",
+                        "::",
+                        "forensics-notes",
+                        ChannelType::GuildText,
+                        "Forensic investigation notes",
+                        restrict_q_j(staff_only(staff)),
+                    ),
                 CategoryDraft::new("🔊", "=", "war-rooms")
-                    .ch("🎙️", "<))", "Security Briefing Stage", ChannelType::GuildStageVoice, "", pub_ch())
-                    .ch("🔴", "~=", "Red Team Comms", ChannelType::GuildVoice, "", pub_ch())
-                    .ch("🔵", "~=", "Blue Team SOC", ChannelType::GuildVoice, "", pub_ch()),
+                    .ch(
+                        "🎙️",
+                        "<))",
+                        "Security Briefing Stage",
+                        ChannelType::GuildStageVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔴",
+                        "~=",
+                        "Red Team Comms",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    )
+                    .ch(
+                        "🔵",
+                        "~=",
+                        "Blue Team SOC",
+                        ChannelType::GuildVoice,
+                        "",
+                        pub_ch(),
+                    ),
             ];
             finalize_template(
                 id,
@@ -2744,20 +4282,104 @@ fn build_test_template(id: TemplateId, style: TemplateStyle) -> TemplateDefiniti
 
     let cats = vec![
         CategoryDraft::new("📋", "!", "info-and-onboarding")
-            .ch("📌", ":|", "welcome", ChannelType::GuildText, "Welcome messages", pub_ch())
-            .ch("📜", "§", "rules", ChannelType::GuildText, "Server rules (read-only)", ro())
-            .ch("🏷️", ":=", "roles", ChannelType::GuildText, "Self-assignable role menus", ro())
-            .ch("📣", ">>", "announcements", ChannelType::GuildNews, "Test announcements", ro()),
+            .ch(
+                "📌",
+                ":|",
+                "welcome",
+                ChannelType::GuildText,
+                "Welcome messages",
+                pub_ch(),
+            )
+            .ch(
+                "📜",
+                "§",
+                "rules",
+                ChannelType::GuildText,
+                "Server rules (read-only)",
+                ro(),
+            )
+            .ch(
+                "🏷️",
+                ":=",
+                "roles",
+                ChannelType::GuildText,
+                "Self-assignable role menus",
+                ro(),
+            )
+            .ch(
+                "📣",
+                ">>",
+                "announcements",
+                ChannelType::GuildNews,
+                "Test announcements",
+                ro(),
+            ),
         CategoryDraft::new("💬", ":", "general-and-security-tests")
-            .ch("💬", "::", "general", ChannelType::GuildText, "General chat", pub_ch())
-            .ch("📁", "::", "file-filter-test", ChannelType::GuildText, "File extension allowlist filter test channel", pub_ch())
-            .ch("🔗", "::", "link-filter-test", ChannelType::GuildText, "Phishing & masked link filter test channel", pub_ch())
-            .ch("💭", "[]", "feedback", ChannelType::GuildForum, "Feedback & QA forum", pub_ch())
-            .ch("🤫", "**", "confessions", ChannelType::GuildText, "Anonymous confessions test channel", pub_ch())
-            .ch("🤖", "$_", "bot-commands", ChannelType::GuildText, "Bot command testing channel", pub_ch()),
+            .ch(
+                "💬",
+                "::",
+                "general",
+                ChannelType::GuildText,
+                "General chat",
+                pub_ch(),
+            )
+            .ch(
+                "📁",
+                "::",
+                "file-filter-test",
+                ChannelType::GuildText,
+                "File extension allowlist filter test channel",
+                pub_ch(),
+            )
+            .ch(
+                "🔗",
+                "::",
+                "link-filter-test",
+                ChannelType::GuildText,
+                "Phishing & masked link filter test channel",
+                pub_ch(),
+            )
+            .ch(
+                "💭",
+                "[]",
+                "feedback",
+                ChannelType::GuildForum,
+                "Feedback & QA forum",
+                pub_ch(),
+            )
+            .ch(
+                "🤫",
+                "**",
+                "confessions",
+                ChannelType::GuildText,
+                "Anonymous confessions test channel",
+                pub_ch(),
+            )
+            .ch(
+                "🤖",
+                "$_",
+                "bot-commands",
+                ChannelType::GuildText,
+                "Bot command testing channel",
+                pub_ch(),
+            ),
         CategoryDraft::new("🔊", "=", "voice-tests")
-            .ch("🔊", "~=", "QA Voice Room", ChannelType::GuildVoice, "", pub_ch())
-            .ch("🎙️", "<))", "QA Stage", ChannelType::GuildStageVoice, "", pub_ch()),
+            .ch(
+                "🔊",
+                "~=",
+                "QA Voice Room",
+                ChannelType::GuildVoice,
+                "",
+                pub_ch(),
+            )
+            .ch(
+                "🎙️",
+                "<))",
+                "QA Stage",
+                ChannelType::GuildStageVoice,
+                "",
+                pub_ch(),
+            ),
     ];
 
     finalize_template(
@@ -2900,12 +4522,16 @@ mod tests {
                 assert!(base_names.contains(&c), "{} missing channel {c}", tpl.key);
             }
             assert!(
-                tpl.channels.iter().any(|c| c.kind == ChannelType::GuildNews),
+                tpl.channels
+                    .iter()
+                    .any(|c| c.kind == ChannelType::GuildNews),
                 "{} missing announcement channel",
                 tpl.key
             );
             assert!(
-                tpl.channels.iter().any(|c| c.kind == ChannelType::GuildForum),
+                tpl.channels
+                    .iter()
+                    .any(|c| c.kind == ChannelType::GuildForum),
                 "{} missing forum channel",
                 tpl.key
             );
@@ -2944,9 +4570,21 @@ mod tests {
         assert!(ascii.categories[0].contains("〔¶.¶〕"));
         assert!(ascii.categories.last().unwrap().contains("〔#.#〕"));
 
-        let emoji_rules = emoji.channels.iter().find(|c| c.base_name == "rules").unwrap();
-        let plain_rules = plain.channels.iter().find(|c| c.base_name == "rules").unwrap();
-        let ascii_rules = ascii.channels.iter().find(|c| c.base_name == "rules").unwrap();
+        let emoji_rules = emoji
+            .channels
+            .iter()
+            .find(|c| c.base_name == "rules")
+            .unwrap();
+        let plain_rules = plain
+            .channels
+            .iter()
+            .find(|c| c.base_name == "rules")
+            .unwrap();
+        let ascii_rules = ascii
+            .channels
+            .iter()
+            .find(|c| c.base_name == "rules")
+            .unwrap();
         assert_ne!(emoji_rules.name, plain_rules.name);
         assert_ne!(plain_rules.name, ascii_rules.name);
         assert_ne!(emoji_rules.name, ascii_rules.name);
@@ -2954,9 +4592,21 @@ mod tests {
         assert_eq!(ascii_rules.name, "§.§─rules");
 
         let gs_ascii = build_template_with_style(TemplateId::GameStudio, TemplateStyle::Ascii);
-        let ann = gs_ascii.channels.iter().find(|c| c.base_name == "announcements").unwrap();
-        let stage = gs_ascii.channels.iter().find(|c| c.base_name == "Playtest Stage").unwrap();
-        let modlog = gs_ascii.channels.iter().find(|c| c.base_name == "mod-log").unwrap();
+        let ann = gs_ascii
+            .channels
+            .iter()
+            .find(|c| c.base_name == "announcements")
+            .unwrap();
+        let stage = gs_ascii
+            .channels
+            .iter()
+            .find(|c| c.base_name == "Playtest Stage")
+            .unwrap();
+        let modlog = gs_ascii
+            .channels
+            .iter()
+            .find(|c| c.base_name == "mod-log")
+            .unwrap();
         assert_eq!(ann.name, "✦.✦─announcements");
         assert_eq!(stage.name, "♪〔°▽°〕♪ Playtest Stage");
         assert_eq!(modlog.name, "ಠ_ಠ─mod-log");

@@ -809,8 +809,13 @@ fn build_log_panel(
                 inline: true,
             },
             EmbedField {
-                name: pick(locale, "Selected Category", "Seçili Kategori", "Gewählte Kategorie")
-                    .to_string(),
+                name: pick(
+                    locale,
+                    "Selected Category",
+                    "Seçili Kategori",
+                    "Gewählte Kategorie",
+                )
+                .to_string(),
                 value: format!(
                     "**{}** (`{}`)\n{status_word}: **{}** | {format_word}: **{}** ({})",
                     category_label(cat),
@@ -822,8 +827,13 @@ fn build_log_panel(
                 inline: false,
             },
             EmbedField {
-                name: pick(locale, "Selected Event", "Seçili Olay", "Gewähltes Ereignis")
-                    .to_string(),
+                name: pick(
+                    locale,
+                    "Selected Event",
+                    "Seçili Olay",
+                    "Gewähltes Ereignis",
+                )
+                .to_string(),
                 value: format!(
                     "**{}** (`{}`)\n{status_word}: **{}** | {format_word}: **{}** ({})",
                     event_label(ev),
@@ -835,8 +845,13 @@ fn build_log_panel(
                 inline: false,
             },
             EmbedField {
-                name: pick(locale, "All Categories", "Tüm Kategoriler", "Alle Kategorien")
-                    .to_string(),
+                name: pick(
+                    locale,
+                    "All Categories",
+                    "Tüm Kategoriler",
+                    "Alle Kategorien",
+                )
+                .to_string(),
                 value: status_lines.join("\n"),
                 inline: false,
             },

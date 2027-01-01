@@ -258,7 +258,9 @@ impl EscalationService {
                 let msg = match locale {
                     Locale::En => format!("Failed to load security settings: {err}"),
                     Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {err}"),
-                    Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}"),
+                    Locale::De => {
+                        format!("Sicherheitseinstellungen konnten nicht geladen werden: {err}")
+                    }
                 };
                 reply_or_edit(&client, &interaction, deferred, &msg).await;
                 return;
@@ -405,19 +407,21 @@ impl EscalationService {
             .map_err(|e| match locale {
                 Locale::En => format!("Failed to save rule escalation points: {e}"),
                 Locale::Tr => format!("Kural kademeli ceza puanları kaydedilemedi: {e}"),
-                Locale::De => format!("Regel-Eskalationspunkte konnten nicht gespeichert werden: {e}"),
+                Locale::De => {
+                    format!("Regel-Eskalationspunkte konnten nicht gespeichert werden: {e}")
+                }
             })?;
 
         Ok(match locale {
-            Locale::En => format!(
-                "Rule **#{rule_number}** now awards **{points}** escalation points."
-            ),
-            Locale::Tr => format!(
-                "Kural **#{rule_number}** artık **{points}** kademeli ceza puanı veriyor."
-            ),
-            Locale::De => format!(
-                "Regel **#{rule_number}** vergibt nun **{points}** Eskalationspunkte."
-            ),
+            Locale::En => {
+                format!("Rule **#{rule_number}** now awards **{points}** escalation points.")
+            }
+            Locale::Tr => {
+                format!("Kural **#{rule_number}** artık **{points}** kademeli ceza puanı veriyor.")
+            }
+            Locale::De => {
+                format!("Regel **#{rule_number}** vergibt nun **{points}** Eskalationspunkte.")
+            }
         })
     }
 
@@ -595,27 +599,25 @@ impl EscalationService {
             })?;
         if removed {
             Ok(match locale {
-                Locale::En => format!(
-                    "Removed escalation tier at **{threshold_points}** points."
-                ),
-                Locale::Tr => format!(
-                    "**{threshold_points}** puandaki kademeli ceza seviyesi kaldırıldı."
-                ),
-                Locale::De => format!(
-                    "Eskalationsstufe bei **{threshold_points}** Punkten entfernt."
-                ),
+                Locale::En => format!("Removed escalation tier at **{threshold_points}** points."),
+                Locale::Tr => {
+                    format!("**{threshold_points}** puandaki kademeli ceza seviyesi kaldırıldı.")
+                }
+                Locale::De => {
+                    format!("Eskalationsstufe bei **{threshold_points}** Punkten entfernt.")
+                }
             })
         } else {
             Err(match locale {
-                Locale::En => format!(
-                    "No escalation tier exists at **{threshold_points}** points."
-                ),
-                Locale::Tr => format!(
-                    "**{threshold_points}** puanda kademeli ceza seviyesi bulunmuyor."
-                ),
-                Locale::De => format!(
-                    "Keine Eskalationsstufe bei **{threshold_points}** Punkten vorhanden."
-                ),
+                Locale::En => {
+                    format!("No escalation tier exists at **{threshold_points}** points.")
+                }
+                Locale::Tr => {
+                    format!("**{threshold_points}** puanda kademeli ceza seviyesi bulunmuyor.")
+                }
+                Locale::De => {
+                    format!("Keine Eskalationsstufe bei **{threshold_points}** Punkten vorhanden.")
+                }
             })
         }
     }
@@ -626,15 +628,17 @@ impl EscalationService {
         opts: &[CommandOption],
         locale: Locale,
     ) -> Result<String, String> {
-        let mut settings = self
-            .security
-            .get_settings(guild_id)
-            .await
-            .map_err(|e| match locale {
-                Locale::En => format!("Failed to load security settings: {e}"),
-                Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {e}"),
-                Locale::De => format!("Sicherheitseinstellungen konnten nicht geladen werden: {e}"),
-            })?;
+        let mut settings =
+            self.security
+                .get_settings(guild_id)
+                .await
+                .map_err(|e| match locale {
+                    Locale::En => format!("Failed to load security settings: {e}"),
+                    Locale::Tr => format!("Güvenlik ayarları yüklenemedi: {e}"),
+                    Locale::De => {
+                        format!("Sicherheitseinstellungen konnten nicht geladen werden: {e}")
+                    }
+                })?;
 
         if let Some(enabled) = sub_bool(opts, "enabled") {
             settings.escalation_enabled = enabled;
@@ -675,7 +679,9 @@ impl EscalationService {
             .map_err(|e| match locale {
                 Locale::En => format!("Failed to save escalation config: {e}"),
                 Locale::Tr => format!("Kademeli ceza yapılandırması kaydedilemedi: {e}"),
-                Locale::De => format!("Eskalationskonfiguration konnte nicht gespeichert werden: {e}"),
+                Locale::De => {
+                    format!("Eskalationskonfiguration konnte nicht gespeichert werden: {e}")
+                }
             })?;
 
         let rule_str = default_rule
@@ -724,7 +730,9 @@ impl EscalationService {
                 .map_err(|e| match locale {
                     Locale::En => format!("Failed to load user escalation points: {e}"),
                     Locale::Tr => format!("Kullanıcı kademeli ceza puanları yüklenemedi: {e}"),
-                    Locale::De => format!("Benutzer-Eskalationspunkte konnten nicht geladen werden: {e}"),
+                    Locale::De => {
+                        format!("Benutzer-Eskalationspunkte konnten nicht geladen werden: {e}")
+                    }
                 })?;
             let tiers = self
                 .escalation
@@ -779,15 +787,15 @@ impl EscalationService {
             });
         }
 
-        let rules_pts = self
-            .escalation
-            .list_rule_points(guild_id)
-            .await
-            .map_err(|e| match locale {
-                Locale::En => format!("Failed to load rule points: {e}"),
-                Locale::Tr => format!("Kural puanları yüklenemedi: {e}"),
-                Locale::De => format!("Regelpunkte konnten nicht geladen werden: {e}"),
-            })?;
+        let rules_pts =
+            self.escalation
+                .list_rule_points(guild_id)
+                .await
+                .map_err(|e| match locale {
+                    Locale::En => format!("Failed to load rule points: {e}"),
+                    Locale::Tr => format!("Kural puanları yüklenemedi: {e}"),
+                    Locale::De => format!("Regelpunkte konnten nicht geladen werden: {e}"),
+                })?;
         let tiers = self
             .escalation
             .list_tiers(guild_id)
@@ -1207,7 +1215,15 @@ impl EscalationTrigger for EscalationService {
         reason: &str,
     ) -> Result<Option<String>, String> {
         match self
-            .process_violation(client, guild_id, user_id, actor_id, rule_number, reason, Locale::En)
+            .process_violation(
+                client,
+                guild_id,
+                user_id,
+                actor_id,
+                rule_number,
+                reason,
+                Locale::En,
+            )
             .await?
         {
             ViolationOutcome::Disabled | ViolationOutcome::NoPointsConfigured => Ok(None),
