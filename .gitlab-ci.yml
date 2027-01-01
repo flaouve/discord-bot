@@ -25,14 +25,17 @@ build-icelatte:
 qa-kekse:
   stage: qa
   image: rust:1-alpine
+  variables:
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+    CARGO_PROFILE_TEST_DEBUG: "0"
   cache:
-    key: kekse-cargo-$CI_COMMIT_REF_SLUG
+    key: kekse-cargo-v2-$CI_COMMIT_REF_SLUG
     paths:
       - .cargo/bin/
       - .cargo/registry/index/
       - .cargo/registry/cache/
       - .cargo/git/db/
-      - kekse/target/
   before_script:
     - apk add --no-cache build-base ca-certificates
     - rustup component add rustfmt clippy
