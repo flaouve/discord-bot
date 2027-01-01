@@ -9,7 +9,6 @@ pub enum MathError {
     Overflow,
     SyntaxError(String),
     UnexpectedToken(String),
-    InvalidOperator(String),
     UnknownIdentifier(String),
     ConstantReassignment(String),
     WrongArity {
@@ -68,11 +67,6 @@ impl MathError {
                 Locale::En => format!("Unexpected token: `{tok}`."),
                 Locale::Tr => format!("Beklenmeyen ifade: `{tok}`."),
                 Locale::De => format!("Unerwartetes Token: `{tok}`."),
-            },
-            MathError::InvalidOperator(op) => match locale {
-                Locale::En => format!("Invalid operator sequence: `{op}`."),
-                Locale::Tr => format!("Geçersiz operatör dizisi: `{op}`."),
-                Locale::De => format!("Ungültige Operatorfolge: `{op}`."),
             },
             MathError::UnknownIdentifier(name) => match locale {
                 Locale::En => format!("Unknown variable or function: `{name}`."),

@@ -312,6 +312,19 @@ impl Matrix {
             out.push('\n');
         }
         out.push_str("```");
+        const MAX_FIELD_LEN: usize = 1024;
+        if out.chars().count() > MAX_FIELD_LEN {
+            let suffix = "\n...\n```";
+            let keep = MAX_FIELD_LEN.saturating_sub(suffix.chars().count());
+            let mut trimmed: String = out.chars().take(keep).collect();
+            if let Some(pos) = trimmed.rfind('\n') {
+                if pos > 4 {
+                    trimmed.truncate(pos);
+                }
+            }
+            trimmed.push_str(suffix);
+            return trimmed;
+        }
         out
     }
 

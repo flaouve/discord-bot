@@ -286,11 +286,33 @@ impl Number {
                 };
                 Self::from_sci(out_sign, e * log10)
             }
-            (Number::Exact(b), Number::Sci { sign: exp_sign, .. }) => {
+            (Number::Exact(b), Number::Sci { sign: exp_sign, log10 }) => {
                 if (b - 1.0).abs() == 0.0 {
                     return Ok(Number::Exact(1.0));
                 }
+                if b == 0.0 {
+                    return if exp_sign > 0 {
+                        Ok(Number::zero())
+                    } else {
+                        Err(MathError::DivisionByZero)
+                    };
+                }
+                if log10 < -16.0 {
+                    return if b > 0.0 {
+                        Ok(Number::Exact(1.0))
+                    } else {
+                        Err(MathError::DomainError(
+                            "negative base with non-integer exponent".to_string(),
+                        ))
+                    };
+                }
                 let abs_b = b.abs();
+                if (abs_b - 1.0).abs() == 0.0 {
+                    // b == -1.0 with large |exp|: exact parity is unrepresentable in log10 space
+                    return Err(MathError::DomainError(
+                        "exponent too large for negative unit base".to_string(),
+                    ));
+                }
                 if exp_sign > 0 {
                     if abs_b > 1.0 {
                         Err(MathError::Overflow)

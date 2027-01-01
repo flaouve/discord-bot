@@ -718,24 +718,20 @@ pub fn evaluate(input: &str, angle: AngleUnit) -> Result<Value, MathError> {
     let mut last_value = None;
 
     for stmt in stmts {
-        let (assign_name, expr_tokens) =
-            if stmt.len() >= 2 && matches!((&stmt[0], &stmt[1]), (Token::Ident(_), Token::Eq)) {
-                let name = match &stmt[0] {
-                    Token::Ident(s) => s.clone(),
-                    _ => unreachable!(),
-                };
-                if is_constant(&name) {
-                    return Err(MathError::ConstantReassignment(name));
-                }
-                if is_builtin_function(&name) {
-                    return Err(MathError::SyntaxError(format!(
-                        "cannot reassign built-in function `{name}`"
-                    )));
-                }
-                (Some(name), &stmt[2..])
-            } else {
-                (None, stmt)
-            };
+        let (assign_name, expr_tokens) = if let [Token::Ident(name), Token::Eq, rest @ ..] = stmt
+        {
+            if is_constant(name) {
+                return Err(MathError::ConstantReassignment(name.clone()));
+            }
+            if is_builtin_function(name) {
+                return Err(MathError::SyntaxError(format!(
+                    "cannot reassign built-in function `{name}`"
+                )));
+            }
+            (Some(name.clone()), rest)
+        } else {
+            (None, stmt)
+        };
 
         if expr_tokens.is_empty() {
             return Err(MathError::SyntaxError(

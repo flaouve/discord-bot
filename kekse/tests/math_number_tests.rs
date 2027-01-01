@@ -162,3 +162,26 @@ fn math_error_localized_returns_non_empty_for_all_locales() {
         }
     }
 }
+
+#[test]
+fn pow_handles_tiny_and_unit_negative_sci_exponents() {
+    let tiny_pos = Number::from_sci(1, -500.0).unwrap();
+    let tiny_neg = Number::from_sci(-1, -500.0).unwrap();
+    let huge_pos = Number::from_sci(1, 500.0).unwrap();
+    let huge_neg = Number::from_sci(-1, 500.0).unwrap();
+
+    let two = Number::from_f64(2.0).unwrap();
+    let half = Number::from_f64(0.5).unwrap();
+    let neg_one = Number::from_f64(-1.0).unwrap();
+    let zero = Number::zero();
+
+    assert_eq!(two.pow(&tiny_pos).unwrap().format_human(), "1");
+    assert_eq!(half.pow(&tiny_pos).unwrap().format_human(), "1");
+    assert_eq!(two.pow(&tiny_neg).unwrap().format_human(), "1");
+    assert_eq!(half.pow(&tiny_neg).unwrap().format_human(), "1");
+
+    assert!(matches!(zero.pow(&huge_neg), Err(MathError::DivisionByZero)));
+    assert_eq!(zero.pow(&huge_pos).unwrap().format_human(), "0");
+    assert!(matches!(neg_one.pow(&huge_pos), Err(MathError::DomainError(_))));
+    assert!(matches!(neg_one.pow(&huge_neg), Err(MathError::DomainError(_))));
+}
