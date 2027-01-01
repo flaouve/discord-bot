@@ -40,6 +40,7 @@ use crate::escalation::EscalationService;
 use crate::feedback::FeedbackService;
 use crate::fun::FunService;
 use crate::logging::LoggingService;
+use crate::math::MathService;
 use crate::moderation::ModerationService;
 use crate::quarantine::QuarantineService;
 use crate::security::SecurityService;
@@ -103,6 +104,7 @@ pub struct WiredApp {
     pub feedback_svc: Arc<FeedbackService>,
     pub button_roles_svc: Arc<ButtonRoleService>,
     pub fun_svc: Arc<FunService>,
+    pub math_svc: Arc<MathService>,
     pub temp_voice_svc: Arc<TempVoiceService>,
     pub session_max_messages: usize,
 }
@@ -283,6 +285,7 @@ pub fn build_app_with_config(
         crate::bot::DEFAULT_EMBED_COLOR,
     );
     let fun_svc = fun::register(&router, fun_repo.clone(), crate::bot::DEFAULT_EMBED_COLOR);
+    let math_svc = math::register(&router, guilds.clone(), crate::bot::DEFAULT_EMBED_COLOR);
     let temp_voice_svc = tempvoice::register(
         &router,
         temp_voice_repo.clone(),
@@ -339,6 +342,7 @@ pub fn build_app_with_config(
         feedback_svc,
         button_roles_svc,
         fun_svc,
+        math_svc,
         temp_voice_svc,
         session_max_messages: effective_max_messages,
     }
@@ -513,6 +517,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         cfg.discord.default_embed_color,
     );
     let fun_svc = fun::register(&router, fun_repo.clone(), cfg.discord.default_embed_color);
+    let math_svc = math::register(&router, guilds.clone(), cfg.discord.default_embed_color);
     let temp_voice_svc = tempvoice::register(
         &router,
         temp_voice_repo.clone(),
@@ -569,6 +574,7 @@ pub fn build_app_from_config(db: SqliteDb, cfg: &config::Config) -> WiredApp {
         feedback_svc,
         button_roles_svc,
         fun_svc,
+        math_svc,
         temp_voice_svc,
         session_max_messages: effective_max_messages,
     }

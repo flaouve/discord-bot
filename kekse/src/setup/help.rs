@@ -54,7 +54,7 @@ impl SetupService {
                 },
                 EmbedField {
                     name: pick(locale, "Utility", "Yardımcı", "Nützliches").to_string(),
-                    value: "`/help` `/feedback`".to_string(),
+                    value: "`/help` `/feedback` `/math` `/calc`".to_string(),
                     inline: false,
                 },
                 EmbedField {
