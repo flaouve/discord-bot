@@ -5,6 +5,17 @@ All notable changes to **Kekse** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2027-01-01
+
+### Added
+- **`/math` and `/calc` commands (`src/math/`)**: Zero-dependency pure-Rust expression calculator available in both guilds and DMs (`guild_only: false`), public by default with optional `ephemeral` and `angle` (`rad` default / `deg`) parameters and full `en`/`tr`/`de` localization.
+- **Hybrid `f64` / log10-space big numbers**: Clean decimal formatting (`0.1+0.2` → `0.3`, `7/3` → `2.333333`) and O(1) scientific notation for overflowing powers and factorials (`51898^545`, `65849849!` via Stirling's approximation).
+- **Strict variables & bounded matrices**: Semicolon-separated assignments (`x=5; sin(x)`), explicit function parentheses, and matrix operations (`+`, `-`, `*`, scalar ops, `det`, `inv`, `transpose`/`T`, `trace`) up to `8×8` with monospace code block formatting.
+- Added `/math` and `/calc` to `/help` under `Utility`, updated `tests/app_e2e_tests.rs` command count to `58`, and added `GEMINI.md` project rules.
+
+### Security
+- Enforced hard DoS caps (`MAX_INPUT_LEN = 512`, `MAX_TOKENS = 256`, `MAX_RECURSION_DEPTH = 64`, `MAX_STATEMENTS = 16`, `MAX_MATRIX_DIM = 8`), zero `eval`, zero panicking `unwrap()`/`expect()` calls on untrusted input, and clean `MathError` handling for `0/0`, `1/0`, `(-1)!`, `sqrt(-1)`, `ln(0)`, singular matrices, and invalid operator sequences (`4-*7`).
+
 ## [0.11.3] - 2026-12-27
 
 ### Added
