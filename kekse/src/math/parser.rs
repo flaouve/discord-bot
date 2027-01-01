@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::f64::consts::{E, PI, TAU};
+use std::f64::consts::{E, GOLDEN_RATIO as PHI, PI, TAU};
 
 use super::error::MathError;
 use super::matrix::{Matrix, MAX_MATRIX_DIM};
@@ -9,8 +9,6 @@ pub const MAX_INPUT_LEN: usize = 512;
 pub const MAX_TOKENS: usize = 256;
 pub const MAX_RECURSION_DEPTH: usize = 64;
 pub const MAX_STATEMENTS: usize = 16;
-
-const PHI: f64 = 1.618_033_988_749_895;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -133,7 +131,9 @@ fn tokenize(input: &str) -> Result<Vec<Token>, MathError> {
             continue;
         }
 
-        let tok = if ch.is_ascii_digit() || (ch == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit()) {
+        let tok = if ch.is_ascii_digit()
+            || (ch == '.' && i + 1 < chars.len() && chars[i + 1].is_ascii_digit())
+        {
             let start = i;
             let mut seen_dot = false;
             while i < chars.len() {
@@ -427,7 +427,9 @@ impl<'a> Parser<'a> {
                 }
             }
             Some(other) => Err(MathError::UnexpectedToken(other.label())),
-            None => Err(MathError::SyntaxError("unexpected end of expression".to_string())),
+            None => Err(MathError::SyntaxError(
+                "unexpected end of expression".to_string(),
+            )),
         }
     }
 
@@ -483,7 +485,11 @@ impl<'a> Parser<'a> {
                     rows.push(row);
                 }
                 Some(other) => return Err(MathError::UnexpectedToken(other.label())),
-                None => return Err(MathError::SyntaxError("expected matrix row `[...]`".to_string())),
+                None => {
+                    return Err(MathError::SyntaxError(
+                        "expected matrix row `[...]`".to_string(),
+                    ))
+                }
             }
             match self.next() {
                 Some(Token::Comma) => continue,
@@ -718,8 +724,7 @@ pub fn evaluate(input: &str, angle: AngleUnit) -> Result<Value, MathError> {
     let mut last_value = None;
 
     for stmt in stmts {
-        let (assign_name, expr_tokens) = if let [Token::Ident(name), Token::Eq, rest @ ..] = stmt
-        {
+        let (assign_name, expr_tokens) = if let [Token::Ident(name), Token::Eq, rest @ ..] = stmt {
             if is_constant(name) {
                 return Err(MathError::ConstantReassignment(name.clone()));
             }

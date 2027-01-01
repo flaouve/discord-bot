@@ -66,13 +66,7 @@ impl MathService {
 
         if expression.is_empty() {
             let err = MathError::SyntaxError(
-                pick(
-                    locale,
-                    "empty expression",
-                    "boş ifade",
-                    "leerer Ausdruck",
-                )
-                .to_string(),
+                pick(locale, "empty expression", "boş ifade", "leerer Ausdruck").to_string(),
             );
             self.send_error(client.as_ref(), &interaction, locale, &err)
                 .await;
@@ -197,8 +191,9 @@ fn build_command_def(name: &str) -> CommandDef {
             CommandOptionDef {
                 kind: CommandOptionType::String,
                 name: "expression".to_string(),
-                description: "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
-                    .to_string(),
+                description:
+                    "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
+                        .to_string(),
                 description_localizations: tr_de_loc(
                     "Hesaplanacak matematiksel ifade (örn. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
                     "Der zu berechnende Ausdruck (z. B. 2+2, x=5; sin(x), [[1,2],[3,4]]).",

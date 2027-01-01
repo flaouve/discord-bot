@@ -52,20 +52,25 @@ fn pow_overflow_uses_sci_representation() {
 #[test]
 fn factorial_exact_and_stirling_sci() {
     assert_eq!(
-        Number::from_f64(0.0).unwrap().factorial().unwrap().format_human(),
+        Number::from_f64(0.0)
+            .unwrap()
+            .factorial()
+            .unwrap()
+            .format_human(),
         "1"
     );
     assert_eq!(
-        Number::from_f64(5.0).unwrap().factorial().unwrap().format_human(),
+        Number::from_f64(5.0)
+            .unwrap()
+            .factorial()
+            .unwrap()
+            .format_human(),
         "120"
     );
     let f170 = Number::from_f64(170.0).unwrap().factorial().unwrap();
     assert!(f170.to_f64().is_some_and(f64::is_finite));
 
-    let big = Number::from_f64(65_849_849.0)
-        .unwrap()
-        .factorial()
-        .unwrap();
+    let big = Number::from_f64(65_849_849.0).unwrap().factorial().unwrap();
     assert!(matches!(big, Number::Sci { .. }));
     let formatted = big.format_human();
     assert!(
@@ -100,17 +105,11 @@ fn division_by_zero_and_domain_errors() {
 
 #[test]
 fn trig_supports_rad_and_deg() {
-    let sin30 = Number::from_f64(30.0)
-        .unwrap()
-        .sin(AngleUnit::Deg)
-        .unwrap();
+    let sin30 = Number::from_f64(30.0).unwrap().sin(AngleUnit::Deg).unwrap();
     assert!((sin30.to_f64().unwrap() - 0.5).abs() < 1e-12);
     assert_eq!(sin30.format_human(), "0.5");
 
-    let cos90 = Number::from_f64(90.0)
-        .unwrap()
-        .cos(AngleUnit::Deg)
-        .unwrap();
+    let cos90 = Number::from_f64(90.0).unwrap().cos(AngleUnit::Deg).unwrap();
     assert_eq!(cos90.format_human(), "0");
     assert!(cos90.is_zero());
 
@@ -158,7 +157,10 @@ fn math_error_localized_returns_non_empty_for_all_locales() {
     for err in &errors {
         for locale in [Locale::En, Locale::Tr, Locale::De] {
             let msg = err.localized(locale);
-            assert!(!msg.trim().is_empty(), "empty message for {err:?} / {locale:?}");
+            assert!(
+                !msg.trim().is_empty(),
+                "empty message for {err:?} / {locale:?}"
+            );
         }
     }
 }
@@ -180,8 +182,17 @@ fn pow_handles_tiny_and_unit_negative_sci_exponents() {
     assert_eq!(two.pow(&tiny_neg).unwrap().format_human(), "1");
     assert_eq!(half.pow(&tiny_neg).unwrap().format_human(), "1");
 
-    assert!(matches!(zero.pow(&huge_neg), Err(MathError::DivisionByZero)));
+    assert!(matches!(
+        zero.pow(&huge_neg),
+        Err(MathError::DivisionByZero)
+    ));
     assert_eq!(zero.pow(&huge_pos).unwrap().format_human(), "0");
-    assert!(matches!(neg_one.pow(&huge_pos), Err(MathError::DomainError(_))));
-    assert!(matches!(neg_one.pow(&huge_neg), Err(MathError::DomainError(_))));
+    assert!(matches!(
+        neg_one.pow(&huge_pos),
+        Err(MathError::DomainError(_))
+    ));
+    assert!(matches!(
+        neg_one.pow(&huge_neg),
+        Err(MathError::DomainError(_))
+    ));
 }

@@ -86,14 +86,8 @@ fn add_sub_and_dimension_mismatch() {
     assert_matrix_approx_eq(&diff, &mat(&[&[-4.0, -4.0], &[-4.0, -4.0]]), 1e-12);
 
     let c = mat(&[&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0]]);
-    assert!(matches!(
-        a.add(&c),
-        Err(MathError::MatrixDimensionError(_))
-    ));
-    assert!(matches!(
-        a.sub(&c),
-        Err(MathError::MatrixDimensionError(_))
-    ));
+    assert!(matches!(a.add(&c), Err(MathError::MatrixDimensionError(_))));
+    assert!(matches!(a.sub(&c), Err(MathError::MatrixDimensionError(_))));
 }
 
 #[test]

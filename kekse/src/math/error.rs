@@ -98,7 +98,9 @@ impl MathError {
             MathError::InputTooLong { max } => match locale {
                 Locale::En => format!("Expression exceeds the maximum length of {max} characters."),
                 Locale::Tr => format!("İfade en fazla {max} karakter uzunluğunda olabilir."),
-                Locale::De => format!("Ausdruck überschreitet die maximale Länge von {max} Zeichen."),
+                Locale::De => {
+                    format!("Ausdruck überschreitet die maximale Länge von {max} Zeichen.")
+                }
             },
             MathError::TooManyTokens { max } => match locale {
                 Locale::En => format!("Expression exceeds the maximum of {max} tokens."),

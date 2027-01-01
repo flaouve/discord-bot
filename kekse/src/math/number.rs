@@ -118,18 +118,14 @@ impl Number {
     }
 
     fn require_f64(&self, context: &str) -> Result<f64, MathError> {
-        self.to_f64().ok_or_else(|| {
-            MathError::DomainError(format!("value out of range for {context}"))
-        })
+        self.to_f64()
+            .ok_or_else(|| MathError::DomainError(format!("value out of range for {context}")))
     }
 
     pub fn neg(&self) -> Self {
         match *self {
             Number::Exact(v) => Number::Exact(if v == 0.0 { 0.0 } else { -v }),
-            Number::Sci { sign, log10 } => Number::Sci {
-                sign: -sign,
-                log10,
-            },
+            Number::Sci { sign, log10 } => Number::Sci { sign: -sign, log10 },
         }
     }
 
@@ -280,13 +276,23 @@ impl Number {
                             "negative base with non-integer exponent".to_string(),
                         ));
                     }
-                    if is_odd_integer(e) { -1 } else { 1 }
+                    if is_odd_integer(e) {
+                        -1
+                    } else {
+                        1
+                    }
                 } else {
                     1
                 };
                 Self::from_sci(out_sign, e * log10)
             }
-            (Number::Exact(b), Number::Sci { sign: exp_sign, log10 }) => {
+            (
+                Number::Exact(b),
+                Number::Sci {
+                    sign: exp_sign,
+                    log10,
+                },
+            ) => {
                 if (b - 1.0).abs() == 0.0 {
                     return Ok(Number::Exact(1.0));
                 }

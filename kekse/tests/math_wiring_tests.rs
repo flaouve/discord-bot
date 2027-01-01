@@ -72,7 +72,11 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
                 .find(|c| c.name == name)
                 .unwrap_or_else(|| panic!("{label}: missing /{name}"));
             assert_eq!(cmd.kind, CommandKind::ChatInput);
-            assert_eq!(cmd.dm_permission, Some(true), "{label}: /{name} dm_permission");
+            assert_eq!(
+                cmd.dm_permission,
+                Some(true),
+                "{label}: /{name} dm_permission"
+            );
             let ctxs = cmd.contexts.as_ref().expect("contexts set");
             assert!(
                 ctxs.contains(&InteractionContextType::Guild)
@@ -80,16 +84,28 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
                     && ctxs.contains(&InteractionContextType::PrivateChannel),
                 "{label}: /{name} must support Guild, BotDm, PrivateChannel"
             );
-            let installs = cmd.integration_types.as_ref().expect("integration_types set");
+            let installs = cmd
+                .integration_types
+                .as_ref()
+                .expect("integration_types set");
             assert!(
                 installs.contains(&InstallationContextType::Guild)
                     && installs.contains(&InstallationContextType::User),
                 "{label}: /{name} must support Guild and User integration types"
             );
             let opt_names: Vec<&str> = cmd.options.iter().map(|o| o.name.as_str()).collect();
-            assert!(opt_names.contains(&"expression"), "{label}: /{name} missing expression");
-            assert!(opt_names.contains(&"angle"), "{label}: /{name} missing angle");
-            assert!(opt_names.contains(&"ephemeral"), "{label}: /{name} missing ephemeral");
+            assert!(
+                opt_names.contains(&"expression"),
+                "{label}: /{name} missing expression"
+            );
+            assert!(
+                opt_names.contains(&"angle"),
+                "{label}: /{name} missing angle"
+            );
+            assert!(
+                opt_names.contains(&"ephemeral"),
+                "{label}: /{name} missing ephemeral"
+            );
         }
     }
 }
@@ -108,8 +124,14 @@ async fn math_basic_expression_returns_public_embed() {
     assert_eq!(data.flags, 0, "default response must be public");
     assert_eq!(data.embeds.len(), 1);
     let embed = &data.embeds[0];
-    assert!(embed.fields.iter().any(|f| f.name == "Expression" && f.value.contains("2+2")));
-    assert!(embed.fields.iter().any(|f| f.name == "Result" && f.value.contains('4')));
+    assert!(embed
+        .fields
+        .iter()
+        .any(|f| f.name == "Expression" && f.value.contains("2+2")));
+    assert!(embed
+        .fields
+        .iter()
+        .any(|f| f.name == "Result" && f.value.contains('4')));
 }
 
 #[tokio::test]
@@ -135,7 +157,10 @@ async fn calc_deg_ephemeral_returns_ephemeral_embed() {
     assert_eq!(data.flags, EPHEMERAL_FLAG);
     assert_eq!(data.embeds.len(), 1);
     let embed = &data.embeds[0];
-    assert!(embed.fields.iter().any(|f| f.name == "Result" && f.value.contains("0.5")));
+    assert!(embed
+        .fields
+        .iter()
+        .any(|f| f.name == "Result" && f.value.contains("0.5")));
 }
 
 #[tokio::test]
@@ -160,11 +185,7 @@ async fn math_works_in_dm() {
 async fn invalid_operator_returns_localized_ephemeral_error_in_en_tr_de() {
     let app = build_app(open_memory_db(), "Kekse");
 
-    for (locale, expected_title_part) in [
-        ("en-US", "error"),
-        ("tr", "hata"),
-        ("de", "fehler"),
-    ] {
+    for (locale, expected_title_part) in [("en-US", "error"), ("tr", "hata"), ("de", "fehler")] {
         let client = Arc::new(FakeClient::new("bot1"));
         let ix = make_cmd_interaction("math", "g1", locale, vec![opt_str("expression", "4-*7")]);
 
@@ -173,7 +194,10 @@ async fn invalid_operator_returns_localized_ephemeral_error_in_en_tr_de() {
         let resps = client.responses();
         assert_eq!(resps.len(), 1, "locale {locale}");
         let data = resps[0].resp.data.as_ref().expect("response data");
-        assert_eq!(data.flags, EPHEMERAL_FLAG, "error must be ephemeral for {locale}");
+        assert_eq!(
+            data.flags, EPHEMERAL_FLAG,
+            "error must be ephemeral for {locale}"
+        );
         assert_eq!(data.embeds.len(), 1);
         let embed = &data.embeds[0];
         assert_eq!(embed.color, Some(0xE74C3C), "error color must be red");
@@ -262,6 +286,14 @@ async fn help_lists_math_and_calc_under_utility() {
         .iter()
         .find(|f| f.name == "Utility")
         .expect("Utility field in /help");
-    assert!(utility.value.contains("/math"), "Utility: {:?}", utility.value);
-    assert!(utility.value.contains("/calc"), "Utility: {:?}", utility.value);
+    assert!(
+        utility.value.contains("/math"),
+        "Utility: {:?}",
+        utility.value
+    );
+    assert!(
+        utility.value.contains("/calc"),
+        "Utility: {:?}",
+        utility.value
+    );
 }

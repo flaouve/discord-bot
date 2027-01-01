@@ -152,9 +152,19 @@ fn constants_and_builtins() {
     assert_close(eval_scalar("sqrt(16)", AngleUnit::Rad), 4.0, 1e-12, "sqrt");
     assert_close(eval_scalar("cbrt(27)", AngleUnit::Rad), 3.0, 1e-12, "cbrt");
     assert_close(eval_scalar("abs(-42)", AngleUnit::Rad), 42.0, 1e-12, "abs");
-    assert_close(eval_scalar("floor(3.9)", AngleUnit::Rad), 3.0, 1e-12, "floor");
+    assert_close(
+        eval_scalar("floor(3.9)", AngleUnit::Rad),
+        3.0,
+        1e-12,
+        "floor",
+    );
     assert_close(eval_scalar("ceil(3.1)", AngleUnit::Rad), 4.0, 1e-12, "ceil");
-    assert_close(eval_scalar("round(3.6)", AngleUnit::Rad), 4.0, 1e-12, "round");
+    assert_close(
+        eval_scalar("round(3.6)", AngleUnit::Rad),
+        4.0,
+        1e-12,
+        "round",
+    );
     assert_close(eval_scalar("ln(e)", AngleUnit::Rad), 1.0, 1e-12, "ln");
     assert_close(eval_scalar("log(1000)", AngleUnit::Rad), 3.0, 1e-12, "log");
     assert_close(eval_scalar("log2(8)", AngleUnit::Rad), 3.0, 1e-12, "log2");
@@ -162,19 +172,14 @@ fn constants_and_builtins() {
     assert_close(eval_scalar("sinh(0)", AngleUnit::Rad), 0.0, 1e-12, "sinh");
     assert_close(eval_scalar("cosh(0)", AngleUnit::Rad), 1.0, 1e-12, "cosh");
     assert_close(eval_scalar("tanh(0)", AngleUnit::Rad), 0.0, 1e-12, "tanh");
+    assert_close(eval_scalar("min(5,2,9)", AngleUnit::Rad), 2.0, 1e-12, "min");
+    assert_close(eval_scalar("max(5,2,9)", AngleUnit::Rad), 9.0, 1e-12, "max");
     assert_close(
-        eval_scalar("min(5,2,9)", AngleUnit::Rad),
-        2.0,
+        eval_scalar("pow(2,10)", AngleUnit::Rad),
+        1024.0,
         1e-12,
-        "min",
+        "pow",
     );
-    assert_close(
-        eval_scalar("max(5,2,9)", AngleUnit::Rad),
-        9.0,
-        1e-12,
-        "max",
-    );
-    assert_close(eval_scalar("pow(2,10)", AngleUnit::Rad), 1024.0, 1e-12, "pow");
 }
 
 #[test]
@@ -198,7 +203,12 @@ fn matrix_expressions() {
 
     match evaluate("inv([[4,7],[2,6]])", AngleUnit::Rad).expect("matrix inv") {
         Value::Matrix(m) => {
-            assert_close(m.get(0, 0).unwrap().to_f64().unwrap(), 0.6, 1e-12, "inv 0,0");
+            assert_close(
+                m.get(0, 0).unwrap().to_f64().unwrap(),
+                0.6,
+                1e-12,
+                "inv 0,0",
+            );
             assert_close(
                 m.get(0, 1).unwrap().to_f64().unwrap(),
                 -0.7,
@@ -211,7 +221,12 @@ fn matrix_expressions() {
                 1e-12,
                 "inv 1,0",
             );
-            assert_close(m.get(1, 1).unwrap().to_f64().unwrap(), 0.4, 1e-12, "inv 1,1");
+            assert_close(
+                m.get(1, 1).unwrap().to_f64().unwrap(),
+                0.4,
+                1e-12,
+                "inv 1,1",
+            );
         }
         other => panic!("expected Matrix, got {other:?}"),
     }
@@ -304,9 +319,7 @@ fn security_and_dos_limits() {
         Err(MathError::MatrixLimitExceeded { max: 8 })
     ));
 
-    let many_tokens = std::iter::repeat_n("1", 130)
-        .collect::<Vec<_>>()
-        .join("+");
+    let many_tokens = std::iter::repeat_n("1", 130).collect::<Vec<_>>().join("+");
     assert!(many_tokens.len() <= MAX_INPUT_LEN);
     assert!(matches!(
         evaluate(&many_tokens, AngleUnit::Rad),

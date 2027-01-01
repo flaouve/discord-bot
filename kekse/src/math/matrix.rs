@@ -100,15 +100,13 @@ impl Matrix {
             )));
         }
         let mut out = Vec::with_capacity(self.rows);
-        for r in 0..self.rows {
-            let mut row = Vec::with_capacity(rhs.cols);
-            for c in 0..rhs.cols {
-                let mut acc = Number::zero();
-                for k in 0..self.cols {
-                    let prod = self.data[r][k].mul(&rhs.data[k][c])?;
-                    acc = acc.add(&prod)?;
+        for lhs_row in &self.data {
+            let mut row = vec![Number::zero(); rhs.cols];
+            for (lhs_val, rhs_row) in lhs_row.iter().zip(&rhs.data) {
+                for (acc, rhs_val) in row.iter_mut().zip(rhs_row) {
+                    let prod = lhs_val.mul(rhs_val)?;
+                    *acc = acc.add(&prod)?;
                 }
-                row.push(acc);
             }
             out.push(row);
         }
@@ -117,10 +115,10 @@ impl Matrix {
 
     pub fn mul_scalar(&self, s: &Number) -> Result<Self, MathError> {
         let mut out = Vec::with_capacity(self.rows);
-        for r in 0..self.rows {
+        for row_src in &self.data {
             let mut row = Vec::with_capacity(self.cols);
-            for c in 0..self.cols {
-                row.push(self.data[r][c].mul(s)?);
+            for val in row_src {
+                row.push(val.mul(s)?);
             }
             out.push(row);
         }
@@ -132,10 +130,10 @@ impl Matrix {
             return Err(MathError::DivisionByZero);
         }
         let mut out = Vec::with_capacity(self.rows);
-        for r in 0..self.rows {
+        for row_src in &self.data {
             let mut row = Vec::with_capacity(self.cols);
-            for c in 0..self.cols {
-                row.push(self.data[r][c].div(s)?);
+            for val in row_src {
+                row.push(val.div(s)?);
             }
             out.push(row);
         }
@@ -159,8 +157,8 @@ impl Matrix {
         let mut out = Vec::with_capacity(self.cols);
         for c in 0..self.cols {
             let mut row = Vec::with_capacity(self.rows);
-            for r in 0..self.rows {
-                row.push(self.data[r][c]);
+            for row_src in &self.data {
+                row.push(row_src[c]);
             }
             out.push(row);
         }
@@ -174,8 +172,8 @@ impl Matrix {
     pub fn trace(&self) -> Result<Number, MathError> {
         self.require_square("trace")?;
         let mut acc = Number::zero();
-        for i in 0..self.rows {
-            acc = acc.add(&self.data[i][i])?;
+        for (i, row) in self.data.iter().enumerate() {
+            acc = acc.add(&row[i])?;
         }
         Ok(acc)
     }
@@ -194,8 +192,8 @@ impl Matrix {
         for col in 0..n {
             let mut pivot_row = col;
             let mut max_abs = a[col][col].abs();
-            for row in (col + 1)..n {
-                let candidate = a[row][col].abs();
+            for (row, row_vals) in a.iter().enumerate().skip(col + 1) {
+                let candidate = row_vals[col].abs();
                 if candidate > max_abs {
                     max_abs = candidate;
                     pivot_row = row;
@@ -242,8 +240,8 @@ impl Matrix {
         for col in 0..n {
             let mut pivot_row = col;
             let mut max_abs = aug[col][col].abs();
-            for row in (col + 1)..n {
-                let candidate = aug[row][col].abs();
+            for (row, row_vals) in aug.iter().enumerate().skip(col + 1) {
+                let candidate = row_vals[col].abs();
                 if candidate > max_abs {
                     max_abs = candidate;
                     pivot_row = row;
@@ -256,8 +254,8 @@ impl Matrix {
                 aug.swap(col, pivot_row);
             }
             let pivot = aug[col][col];
-            for k in 0..(2 * n) {
-                aug[col][k] /= pivot;
+            for val in &mut aug[col] {
+                *val /= pivot;
             }
             for row in 0..n {
                 if row == col {
@@ -273,10 +271,10 @@ impl Matrix {
         }
 
         let mut out = Vec::with_capacity(n);
-        for r in 0..n {
+        for aug_row in &aug {
             let mut row = Vec::with_capacity(n);
-            for c in 0..n {
-                row.push(Number::from_f64(aug[r][n + c])?);
+            for &val in &aug_row[n..] {
+                row.push(Number::from_f64(val)?);
             }
             out.push(row);
         }
