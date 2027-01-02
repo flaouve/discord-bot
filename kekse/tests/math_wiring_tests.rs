@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use common::{open_memory_db, FakeClient};
 use kekse_bot::bot::types::{
-    ApplicationCommandData, CommandKind, CommandOption, CommandOptionValue,
+    ApplicationCommandData, CommandKind, CommandOption, CommandOptionType, CommandOptionValue,
     InstallationContextType, Interaction, InteractionContextType, InteractionData, InteractionType,
     User, EPHEMERAL_FLAG,
 };
@@ -39,6 +39,13 @@ fn make_cmd_interaction(
     }
 }
 
+fn subcmd(name: &str, options: Vec<CommandOption>) -> CommandOption {
+    CommandOption {
+        name: name.to_string(),
+        value: CommandOptionValue::SubCommand(options),
+    }
+}
+
 fn opt_str(name: &str, val: &str) -> CommandOption {
     CommandOption {
         name: name.to_string(),
@@ -62,7 +69,6 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
             build_app_from_config(open_memory_db(), &Config::default()),
         ),
     ] {
-        // WiredApp exposes math_svc
         let _ = &app.math_svc;
 
         let cmds = app.router.commands();
@@ -93,28 +99,42 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
                     && installs.contains(&InstallationContextType::User),
                 "{label}: /{name} must support Guild and User integration types"
             );
-            let opt_names: Vec<&str> = cmd.options.iter().map(|o| o.name.as_str()).collect();
-            assert!(
-                opt_names.contains(&"expression"),
-                "{label}: /{name} missing expression"
-            );
-            assert!(
-                opt_names.contains(&"angle"),
-                "{label}: /{name} missing angle"
-            );
-            assert!(
-                opt_names.contains(&"ephemeral"),
-                "{label}: /{name} missing ephemeral"
-            );
+            assert_eq!(cmd.options.len(), 2, "{label}: /{name} should have 2 subcommands");
+            for sub_name in ["solve", "learn"] {
+                let sub = cmd
+                    .options
+                    .iter()
+                    .find(|o| o.name == sub_name)
+                    .unwrap_or_else(|| panic!("{label}: /{name} missing subcommand {sub_name}"));
+                assert_eq!(sub.kind, CommandOptionType::SubCommand);
+                let opt_names: Vec<&str> = sub.options.iter().map(|o| o.name.as_str()).collect();
+                assert!(
+                    opt_names.contains(&"expression"),
+                    "{label}: /{name} {sub_name} missing expression"
+                );
+                assert!(
+                    opt_names.contains(&"angle"),
+                    "{label}: /{name} {sub_name} missing angle"
+                );
+                assert!(
+                    opt_names.contains(&"ephemeral"),
+                    "{label}: /{name} {sub_name} missing ephemeral"
+                );
+            }
         }
     }
 }
 
 #[tokio::test]
-async fn math_basic_expression_returns_public_embed() {
+async fn math_solve_basic_expression_returns_public_embed() {
     let app = build_app(open_memory_db(), "Kekse");
     let client = Arc::new(FakeClient::new("bot1"));
-    let ix = make_cmd_interaction("math", "g1", "en-US", vec![opt_str("expression", "2+2")]);
+    let ix = make_cmd_interaction(
+        "math",
+        "g1",
+        "en-US",
+        vec![subcmd("solve", vec![opt_str("expression", "2+2")])],
+    );
 
     app.router.handle_interaction(client.clone(), ix).await;
 
@@ -135,6 +155,96 @@ async fn math_basic_expression_returns_public_embed() {
 }
 
 #[tokio::test]
+async fn math_learn_returns_step_by_step_embed_in_en_tr_de() {
+    let app = build_app(open_memory_db(), "Kekse");
+
+    for (locale, expected_steps_field, expected_result_field) in [
+        ("en-US", "Steps", "Result"),
+        ("tr", "Adımlar", "Sonuç"),
+        ("de", "Schritte", "Ergebnis"),
+    ] {
+        let client = Arc::new(FakeClient::new("bot1"));
+        let ix = make_cmd_interaction(
+            "math",
+            "g1",
+            locale,
+            vec![subcmd("learn", vec![opt_str("expression", "2+3*4")])],
+        );
+
+        app.router.handle_interaction(client.clone(), ix).await;
+
+        let resps = client.responses();
+        assert_eq!(resps.len(), 1, "locale {locale}");
+        let data = resps[0].resp.data.as_ref().expect("response data");
+        assert_eq!(data.flags, 0, "learn default must be public");
+        let embed = &data.embeds[0];
+        let steps_field = embed
+            .fields
+            .iter()
+            .find(|f| f.name == expected_steps_field)
+            .unwrap_or_else(|| {
+                panic!("locale {locale}: missing {expected_steps_field} in {:?}", embed.fields)
+            });
+        assert!(
+            steps_field.value.contains("1.") && steps_field.value.contains("3 * 4 = 12"),
+            "locale {locale}: unexpected steps {:?}",
+            steps_field.value
+        );
+        assert!(
+            steps_field.value.contains("2.") && steps_field.value.contains("2 + 12 = 14"),
+            "locale {locale}: unexpected steps {:?}",
+            steps_field.value
+        );
+        assert!(embed
+            .fields
+            .iter()
+            .any(|f| f.name == expected_result_field && f.value.contains("14")));
+    }
+}
+
+#[tokio::test]
+async fn calc_learn_works_in_dm_with_deg_and_ephemeral() {
+    let app = build_app(open_memory_db(), "Kekse");
+    let client = Arc::new(FakeClient::new("bot1"));
+    let ix = make_cmd_interaction(
+        "calc",
+        "",
+        "en-US",
+        vec![subcmd(
+            "learn",
+            vec![
+                opt_str("expression", "x=30; sin(x) + 1"),
+                opt_str("angle", "deg"),
+                opt_bool("ephemeral", true),
+            ],
+        )],
+    );
+
+    app.router.handle_interaction(client.clone(), ix).await;
+
+    let resps = client.responses();
+    assert_eq!(resps.len(), 1);
+    let data = resps[0].resp.data.as_ref().expect("response data");
+    assert_eq!(data.flags, EPHEMERAL_FLAG);
+    let embed = &data.embeds[0];
+    let steps_field = embed
+        .fields
+        .iter()
+        .find(|f| f.name == "Steps")
+        .expect("Steps field");
+    assert!(steps_field.value.contains("x = 30"), "{}", steps_field.value);
+    assert!(
+        steps_field.value.contains("sin(30°) = 0.5"),
+        "{}",
+        steps_field.value
+    );
+    assert!(embed
+        .fields
+        .iter()
+        .any(|f| f.name == "Result" && f.value.contains("1.5")));
+}
+
+#[tokio::test]
 async fn calc_deg_ephemeral_returns_ephemeral_embed() {
     let app = build_app(open_memory_db(), "Kekse");
     let client = Arc::new(FakeClient::new("bot1"));
@@ -142,11 +252,14 @@ async fn calc_deg_ephemeral_returns_ephemeral_embed() {
         "calc",
         "g1",
         "en-US",
-        vec![
-            opt_str("expression", "sin(30)"),
-            opt_str("angle", "deg"),
-            opt_bool("ephemeral", true),
-        ],
+        vec![subcmd(
+            "solve",
+            vec![
+                opt_str("expression", "sin(30)"),
+                opt_str("angle", "deg"),
+                opt_bool("ephemeral", true),
+            ],
+        )],
     );
 
     app.router.handle_interaction(client.clone(), ix).await;
@@ -167,7 +280,12 @@ async fn calc_deg_ephemeral_returns_ephemeral_embed() {
 async fn math_works_in_dm() {
     let app = build_app(open_memory_db(), "Kekse");
     let client = Arc::new(FakeClient::new("bot1"));
-    let ix = make_cmd_interaction("math", "", "en-US", vec![opt_str("expression", "6*7")]);
+    let ix = make_cmd_interaction(
+        "math",
+        "",
+        "en-US",
+        vec![subcmd("solve", vec![opt_str("expression", "6*7")])],
+    );
 
     app.router.handle_interaction(client.clone(), ix).await;
 
@@ -187,7 +305,12 @@ async fn invalid_operator_returns_localized_ephemeral_error_in_en_tr_de() {
 
     for (locale, expected_title_part) in [("en-US", "error"), ("tr", "hata"), ("de", "fehler")] {
         let client = Arc::new(FakeClient::new("bot1"));
-        let ix = make_cmd_interaction("math", "g1", locale, vec![opt_str("expression", "4-*7")]);
+        let ix = make_cmd_interaction(
+            "math",
+            "g1",
+            locale,
+            vec![subcmd("learn", vec![opt_str("expression", "4-*7")])],
+        );
 
         app.router.handle_interaction(client.clone(), ix).await;
 
@@ -222,7 +345,10 @@ async fn matrix_result_is_formatted_in_code_block() {
         "math",
         "g1",
         "en-US",
-        vec![opt_str("expression", "[[1,2],[3,4]]")],
+        vec![subcmd(
+            "solve",
+            vec![opt_str("expression", "[[1,2],[3,4]]")],
+        )],
     );
 
     app.router.handle_interaction(client.clone(), ix).await;
@@ -256,7 +382,12 @@ async fn guild_theme_color_and_footer_applied() {
         .expect("upsert guild settings");
 
     let client = Arc::new(FakeClient::new("bot1"));
-    let ix = make_cmd_interaction("math", "g42", "en-US", vec![opt_str("expression", "3+4")]);
+    let ix = make_cmd_interaction(
+        "math",
+        "g42",
+        "en-US",
+        vec![subcmd("solve", vec![opt_str("expression", "3+4")])],
+    );
 
     app.router.handle_interaction(client.clone(), ix).await;
 

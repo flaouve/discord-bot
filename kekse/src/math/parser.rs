@@ -9,6 +9,7 @@ pub const MAX_INPUT_LEN: usize = 512;
 pub const MAX_TOKENS: usize = 256;
 pub const MAX_RECURSION_DEPTH: usize = 64;
 pub const MAX_STATEMENTS: usize = 16;
+pub const MAX_STEPS: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -234,16 +235,31 @@ struct Parser<'a> {
     depth: usize,
     angle: AngleUnit,
     vars: &'a HashMap<String, Value>,
+    steps: Option<&'a mut Vec<String>>,
 }
 
 impl<'a> Parser<'a> {
-    fn new(tokens: &'a [Token], angle: AngleUnit, vars: &'a HashMap<String, Value>) -> Self {
+    fn new(
+        tokens: &'a [Token],
+        angle: AngleUnit,
+        vars: &'a HashMap<String, Value>,
+        steps: Option<&'a mut Vec<String>>,
+    ) -> Self {
         Self {
             tokens,
             pos: 0,
             depth: 0,
             angle,
             vars,
+            steps,
+        }
+    }
+
+    fn record_step(&mut self, line: String) {
+        if let Some(steps) = self.steps.as_mut() {
+            if steps.len() < MAX_STEPS {
+                steps.push(line);
+            }
         }
     }
 
@@ -284,12 +300,26 @@ impl<'a> Parser<'a> {
                 Token::Plus => {
                     self.next();
                     let right = self.parse_mul()?;
-                    left = eval_add(left, right)?;
+                    let res = eval_add(left.clone(), right.clone())?;
+                    self.record_step(format!(
+                        "{} + {} = {}",
+                        format_step_value(&left),
+                        format_step_value(&right),
+                        format_step_value(&res)
+                    ));
+                    left = res;
                 }
                 Token::Minus => {
                     self.next();
                     let right = self.parse_mul()?;
-                    left = eval_sub(left, right)?;
+                    let res = eval_sub(left.clone(), right.clone())?;
+                    self.record_step(format!(
+                        "{} - {} = {}",
+                        format_step_value(&left),
+                        format_step_value(&right),
+                        format_step_value(&res)
+                    ));
+                    left = res;
                 }
                 _ => break,
             }
@@ -304,17 +334,38 @@ impl<'a> Parser<'a> {
                 Token::Star => {
                     self.next();
                     let right = self.parse_unary()?;
-                    left = eval_mul(left, right)?;
+                    let res = eval_mul(left.clone(), right.clone())?;
+                    self.record_step(format!(
+                        "{} * {} = {}",
+                        format_step_value(&left),
+                        format_step_value(&right),
+                        format_step_value(&res)
+                    ));
+                    left = res;
                 }
                 Token::Slash => {
                     self.next();
                     let right = self.parse_unary()?;
-                    left = eval_div(left, right)?;
+                    let res = eval_div(left.clone(), right.clone())?;
+                    self.record_step(format!(
+                        "{} / {} = {}",
+                        format_step_value(&left),
+                        format_step_value(&right),
+                        format_step_value(&res)
+                    ));
+                    left = res;
                 }
                 Token::Percent => {
                     self.next();
                     let right = self.parse_unary()?;
-                    left = eval_rem(left, right)?;
+                    let res = eval_rem(left.clone(), right.clone())?;
+                    self.record_step(format!(
+                        "{} % {} = {}",
+                        format_step_value(&left),
+                        format_step_value(&right),
+                        format_step_value(&res)
+                    ));
+                    left = res;
                 }
                 _ => break,
             }
@@ -354,7 +405,16 @@ impl<'a> Parser<'a> {
             self.leave_recursion();
             let exp = exp_res?;
             match (base, exp) {
-                (Value::Scalar(b), Value::Scalar(e)) => Ok(Value::Scalar(b.pow(&e)?)),
+                (Value::Scalar(b), Value::Scalar(e)) => {
+                    let res = Value::Scalar(b.pow(&e)?);
+                    self.record_step(format!(
+                        "{} ^ {} = {}",
+                        b.format_human(),
+                        e.format_human(),
+                        format_step_value(&res)
+                    ));
+                    Ok(res)
+                }
                 _ => Err(MathError::TypeError(
                     "exponentiation requires scalar operands".to_string(),
                 )),
@@ -369,7 +429,15 @@ impl<'a> Parser<'a> {
         while matches!(self.peek(), Some(Token::Bang)) {
             self.next();
             val = match val {
-                Value::Scalar(n) => Value::Scalar(n.factorial()?),
+                Value::Scalar(n) => {
+                    let res = Value::Scalar(n.factorial()?);
+                    self.record_step(format!(
+                        "{}! = {}",
+                        n.format_human(),
+                        format_step_value(&res)
+                    ));
+                    res
+                }
                 Value::Matrix(_) => {
                     return Err(MathError::TypeError(
                         "factorial cannot be applied to a matrix".to_string(),
@@ -413,7 +481,33 @@ impl<'a> Parser<'a> {
                     let args_res = self.parse_args();
                     self.leave_recursion();
                     let args = args_res?;
-                    call_function(&name, args, self.angle)
+                    let arg_display = if self.steps.is_some() {
+                        let deg_trig = self.angle == AngleUnit::Deg
+                            && matches!(name.as_str(), "sin" | "cos" | "tan")
+                            && args.len() == 1;
+                        Some(
+                            args.iter()
+                                .map(|a| {
+                                    if deg_trig {
+                                        format!("{}°", format_step_value(a))
+                                    } else {
+                                        format_step_value(a)
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        )
+                    } else {
+                        None
+                    };
+                    let res = call_function(&name, args, self.angle)?;
+                    if let Some(formatted_args) = arg_display {
+                        self.record_step(format!(
+                            "{name}({formatted_args}) = {}",
+                            format_step_value(&res)
+                        ));
+                    }
+                    Ok(res)
                 } else if is_builtin_function(&name) {
                     Err(MathError::SyntaxError(format!(
                         "function `{name}` requires parentheses"
@@ -686,7 +780,40 @@ fn compare_numbers(a: &Number, b: &Number) -> Result<std::cmp::Ordering, MathErr
     })
 }
 
+fn format_step_value(val: &Value) -> String {
+    match val {
+        Value::Scalar(n) => n.format_human(),
+        Value::Matrix(m) => {
+            let mut rows = Vec::with_capacity(m.rows());
+            for r in 0..m.rows() {
+                let mut cells = Vec::with_capacity(m.cols());
+                for c in 0..m.cols() {
+                    if let Some(cell) = m.get(r, c) {
+                        cells.push(cell.format_human());
+                    }
+                }
+                rows.push(format!("[{}]", cells.join(", ")));
+            }
+            format!("[{}]", rows.join(", "))
+        }
+    }
+}
+
 pub fn evaluate(input: &str, angle: AngleUnit) -> Result<Value, MathError> {
+    evaluate_inner(input, angle, None)
+}
+
+pub fn evaluate_with_steps(input: &str, angle: AngleUnit) -> Result<(Value, Vec<String>), MathError> {
+    let mut steps = Vec::new();
+    let value = evaluate_inner(input, angle, Some(&mut steps))?;
+    Ok((value, steps))
+}
+
+fn evaluate_inner(
+    input: &str,
+    angle: AngleUnit,
+    mut steps: Option<&mut Vec<String>>,
+) -> Result<Value, MathError> {
     let tokens = tokenize(input)?;
     if tokens.is_empty() {
         return Err(MathError::SyntaxError("empty expression".to_string()));
@@ -744,13 +871,18 @@ pub fn evaluate(input: &str, angle: AngleUnit) -> Result<Value, MathError> {
             ));
         }
 
-        let mut parser = Parser::new(expr_tokens, angle, &vars);
+        let mut parser = Parser::new(expr_tokens, angle, &vars, steps.as_deref_mut());
         let value = parser.parse_expr()?;
         if let Some(extra) = parser.peek() {
             return Err(MathError::UnexpectedToken(extra.label()));
         }
 
         if let Some(name) = assign_name {
+            if let Some(s) = steps.as_mut() {
+                if s.len() < MAX_STEPS {
+                    s.push(format!("{name} = {}", format_step_value(&value)));
+                }
+            }
             vars.insert(name, value.clone());
         }
         last_value = Some(value);

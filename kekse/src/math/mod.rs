@@ -11,9 +11,10 @@ use crate::bot::client::DiscordClient;
 use crate::bot::embed::{apply_guild_theme, sanitize_embed_bounds};
 use crate::bot::router::Router;
 use crate::bot::types::{
-    CommandChoice, CommandDef, CommandKind, CommandOptionDef, CommandOptionType, Embed, EmbedField,
-    InstallationContextType, Interaction, InteractionContextType, InteractionResponse,
-    InteractionResponseData, InteractionResponseType, EPHEMERAL_FLAG,
+    CommandChoice, CommandDef, CommandKind, CommandOptionDef, CommandOptionType,
+    CommandOptionValue, Embed, EmbedField, InstallationContextType, Interaction,
+    InteractionContextType, InteractionResponse, InteractionResponseData, InteractionResponseType,
+    EPHEMERAL_FLAG,
 };
 use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{GuildRepo, GuildSettings};
@@ -21,7 +22,10 @@ use crate::store::{GuildRepo, GuildSettings};
 pub use error::MathError;
 pub use matrix::{Matrix, MAX_MATRIX_DIM};
 pub use number::{AngleUnit, Number};
-pub use parser::{evaluate, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH, MAX_STATEMENTS, MAX_TOKENS};
+pub use parser::{
+    evaluate, evaluate_with_steps, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH, MAX_STATEMENTS,
+    MAX_STEPS, MAX_TOKENS,
+};
 
 const COLOR_ERROR: u32 = 0xE74C3C;
 
@@ -57,12 +61,29 @@ impl MathService {
             return;
         };
 
-        let expression = cmd.get_string("expression").unwrap_or("").trim();
-        let angle = match cmd.get_string("angle") {
-            Some("deg") => AngleUnit::Deg,
-            _ => AngleUnit::Rad,
+        let (is_learn, expression, angle, ephemeral) = match cmd.options.first() {
+            Some(opt) => match &opt.value {
+                CommandOptionValue::SubCommand(sub_opts) => {
+                    let expr = find_str_opt(sub_opts, "expression").unwrap_or("").trim();
+                    let ang = match find_str_opt(sub_opts, "angle") {
+                        Some("deg") => AngleUnit::Deg,
+                        _ => AngleUnit::Rad,
+                    };
+                    let eph = find_bool_opt(sub_opts, "ephemeral").unwrap_or(false);
+                    (opt.name == "learn", expr, ang, eph)
+                }
+                _ => {
+                    let expr = cmd.get_string("expression").unwrap_or("").trim();
+                    let ang = match cmd.get_string("angle") {
+                        Some("deg") => AngleUnit::Deg,
+                        _ => AngleUnit::Rad,
+                    };
+                    let eph = cmd.get_bool("ephemeral").unwrap_or(false);
+                    (false, expr, ang, eph)
+                }
+            },
+            None => (false, "", AngleUnit::Rad, false),
         };
-        let ephemeral = cmd.get_bool("ephemeral").unwrap_or(false);
 
         if expression.is_empty() {
             let err = MathError::SyntaxError(
@@ -73,12 +94,23 @@ impl MathService {
             return;
         }
 
-        let value = match evaluate(expression, angle) {
-            Ok(v) => v,
-            Err(err) => {
-                self.send_error(client.as_ref(), &interaction, locale, &err)
-                    .await;
-                return;
+        let (value, steps) = if is_learn {
+            match evaluate_with_steps(expression, angle) {
+                Ok((v, s)) => (v, Some(s)),
+                Err(err) => {
+                    self.send_error(client.as_ref(), &interaction, locale, &err)
+                        .await;
+                    return;
+                }
+            }
+        } else {
+            match evaluate(expression, angle) {
+                Ok(v) => (v, None),
+                Err(err) => {
+                    self.send_error(client.as_ref(), &interaction, locale, &err)
+                        .await;
+                    return;
+                }
             }
         };
 
@@ -92,20 +124,38 @@ impl MathService {
             Value::Matrix(m) => m.format_code_block(),
         };
 
+        let mut fields = vec![EmbedField {
+            name: pick(locale, "Expression", "İfade", "Ausdruck").to_string(),
+            value: expr_display,
+            inline: false,
+        }];
+        if let Some(step_list) = steps {
+            fields.push(EmbedField {
+                name: pick(locale, "Steps", "Adımlar", "Schritte").to_string(),
+                value: format_steps(&step_list, locale),
+                inline: false,
+            });
+        }
+        fields.push(EmbedField {
+            name: pick(locale, "Result", "Sonuç", "Ergebnis").to_string(),
+            value: result_display,
+            inline: false,
+        });
+
+        let title = if is_learn {
+            pick(
+                locale,
+                "Calculator — Step by Step",
+                "Hesap Makinesi — Adım Adım",
+                "Taschenrechner — Schritt für Schritt",
+            )
+        } else {
+            pick(locale, "Calculator", "Hesap Makinesi", "Taschenrechner")
+        };
+
         let mut embed = Embed {
-            title: pick(locale, "Calculator", "Hesap Makinesi", "Taschenrechner").to_string(),
-            fields: vec![
-                EmbedField {
-                    name: pick(locale, "Expression", "İfade", "Ausdruck").to_string(),
-                    value: expr_display,
-                    inline: false,
-                },
-                EmbedField {
-                    name: pick(locale, "Result", "Sonuç", "Ergebnis").to_string(),
-                    value: result_display,
-                    inline: false,
-                },
-            ],
+            title: title.to_string(),
+            fields,
             ..Default::default()
         };
 
@@ -168,6 +218,102 @@ fn format_inline_code(text: &str) -> String {
     }
 }
 
+fn find_str_opt<'a>(opts: &'a [crate::bot::types::CommandOption], name: &str) -> Option<&'a str> {
+    opts.iter().find(|o| o.name == name).and_then(|o| match &o.value {
+        CommandOptionValue::String(s) => Some(s.as_str()),
+        _ => None,
+    })
+}
+
+fn find_bool_opt(opts: &[crate::bot::types::CommandOption], name: &str) -> Option<bool> {
+    opts.iter().find(|o| o.name == name).and_then(|o| match o.value {
+        CommandOptionValue::Boolean(b) => Some(b),
+        _ => None,
+    })
+}
+
+fn format_steps(steps: &[String], locale: Locale) -> String {
+    if steps.is_empty() {
+        return pick(
+            locale,
+            "No intermediate steps — value evaluated directly.",
+            "Ara adım yok — değer doğrudan hesaplandı.",
+            "Keine Zwischenschritte — Wert direkt ausgewertet.",
+        )
+        .to_string();
+    }
+    const MAX_FIELD_LEN: usize = 1024;
+    let mut out = String::new();
+    for (idx, step) in steps.iter().enumerate() {
+        let line = format!("{}. `{step}`", idx + 1);
+        let sep_len = usize::from(!out.is_empty());
+        if out.chars().count() + sep_len + line.chars().count() > MAX_FIELD_LEN.saturating_sub(4) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str("...");
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
+fn shared_calc_options() -> Vec<CommandOptionDef> {
+    vec![
+        CommandOptionDef {
+            kind: CommandOptionType::String,
+            name: "expression".to_string(),
+            description:
+                "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
+                    .to_string(),
+            description_localizations: tr_de_loc(
+                "Hesaplanacak matematiksel ifade (örn. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
+                "Der zu berechnende Ausdruck (z. B. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
+            ),
+            required: true,
+            ..Default::default()
+        },
+        CommandOptionDef {
+            kind: CommandOptionType::String,
+            name: "angle".to_string(),
+            description: "Angle unit for trigonometric functions (default: rad).".to_string(),
+            description_localizations: tr_de_loc(
+                "Trigonometrik fonksiyonlar için açı birimi (varsayılan: rad).",
+                "Winkeleinheit für trigonometrische Funktionen (Standard: rad).",
+            ),
+            required: false,
+            choices: vec![
+                CommandChoice {
+                    name: "Radians (rad)".to_string(),
+                    value: "rad".to_string(),
+                    name_localizations: tr_de_loc("Radyan (rad)", "Bogenmaß (rad)"),
+                },
+                CommandChoice {
+                    name: "Degrees (deg)".to_string(),
+                    value: "deg".to_string(),
+                    name_localizations: tr_de_loc("Derece (deg)", "Grad (deg)"),
+                },
+            ],
+            ..Default::default()
+        },
+        CommandOptionDef {
+            kind: CommandOptionType::Boolean,
+            name: "ephemeral".to_string(),
+            description: "Show the result only to you (default: false).".to_string(),
+            description_localizations: tr_de_loc(
+                "Sonucu yalnızca sana göster (varsayılan: false).",
+                "Ergebnis nur dir anzeigen (Standard: false).",
+            ),
+            required: false,
+            ..Default::default()
+        },
+    ]
+}
+
 fn build_command_def(name: &str) -> CommandDef {
     CommandDef {
         name: name.to_string(),
@@ -189,50 +335,25 @@ fn build_command_def(name: &str) -> CommandDef {
         ]),
         options: vec![
             CommandOptionDef {
-                kind: CommandOptionType::String,
-                name: "expression".to_string(),
-                description:
-                    "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
-                        .to_string(),
+                kind: CommandOptionType::SubCommand,
+                name: "solve".to_string(),
+                description: "Calculate the final result directly.".to_string(),
                 description_localizations: tr_de_loc(
-                    "Hesaplanacak matematiksel ifade (örn. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
-                    "Der zu berechnende Ausdruck (z. B. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
+                    "Nihai sonucu doğrudan hesapla.",
+                    "Berechne das Endergebnis direkt.",
                 ),
-                required: true,
+                options: shared_calc_options(),
                 ..Default::default()
             },
             CommandOptionDef {
-                kind: CommandOptionType::String,
-                name: "angle".to_string(),
-                description: "Angle unit for trigonometric functions (default: rad).".to_string(),
+                kind: CommandOptionType::SubCommand,
+                name: "learn".to_string(),
+                description: "Show step-by-step how the expression is evaluated.".to_string(),
                 description_localizations: tr_de_loc(
-                    "Trigonometrik fonksiyonlar için açı birimi (varsayılan: rad).",
-                    "Winkeleinheit für trigonometrische Funktionen (Standard: rad).",
+                    "İfadenin nasıl hesaplandığını adım adım göster.",
+                    "Zeige Schritt für Schritt, wie der Ausdruck berechnet wird.",
                 ),
-                required: false,
-                choices: vec![
-                    CommandChoice {
-                        name: "Radians (rad)".to_string(),
-                        value: "rad".to_string(),
-                        name_localizations: tr_de_loc("Radyan (rad)", "Bogenmaß (rad)"),
-                    },
-                    CommandChoice {
-                        name: "Degrees (deg)".to_string(),
-                        value: "deg".to_string(),
-                        name_localizations: tr_de_loc("Derece (deg)", "Grad (deg)"),
-                    },
-                ],
-                ..Default::default()
-            },
-            CommandOptionDef {
-                kind: CommandOptionType::Boolean,
-                name: "ephemeral".to_string(),
-                description: "Show the result only to you (default: false).".to_string(),
-                description_localizations: tr_de_loc(
-                    "Sonucu yalnızca sana göster (varsayılan: false).",
-                    "Ergebnis nur dir anzeigen (Standard: false).",
-                ),
-                required: false,
+                options: shared_calc_options(),
                 ..Default::default()
             },
         ],

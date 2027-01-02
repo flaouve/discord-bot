@@ -1,7 +1,8 @@
 use kekse_bot::math::error::MathError;
 use kekse_bot::math::number::AngleUnit;
 use kekse_bot::math::parser::{
-    evaluate, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH, MAX_STATEMENTS, MAX_TOKENS,
+    evaluate, evaluate_with_steps, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH, MAX_STATEMENTS,
+    MAX_STEPS, MAX_TOKENS,
 };
 
 fn eval_scalar(input: &str, angle: AngleUnit) -> f64 {
@@ -325,4 +326,56 @@ fn security_and_dos_limits() {
         evaluate(&many_tokens, AngleUnit::Rad),
         Err(MathError::TooManyTokens { max: 256 })
     ));
+}
+
+#[test]
+fn evaluate_with_steps_records_intermediate_steps() {
+    let (val, steps) = evaluate_with_steps("2+3*4", AngleUnit::Rad).expect("2+3*4 with steps");
+    assert_eq!(val.format_display(), "14");
+    assert_eq!(steps.len(), 2, "steps: {steps:?}");
+    assert_eq!(steps[0], "3 * 4 = 12");
+    assert_eq!(steps[1], "2 + 12 = 14");
+
+    let (val, steps) =
+        evaluate_with_steps("x=5; sin(30) + x", AngleUnit::Deg).expect("assign + trig steps");
+    assert_eq!(val.format_display(), "5.5");
+    assert!(
+        steps.iter().any(|s| s == "x = 5"),
+        "expected assignment step, got {steps:?}"
+    );
+    assert!(
+        steps.iter().any(|s| s.contains("sin(30°) = 0.5")),
+        "expected deg trig step, got {steps:?}"
+    );
+    assert!(
+        steps.iter().any(|s| s == "0.5 + 5 = 5.5"),
+        "expected addition step, got {steps:?}"
+    );
+}
+
+#[test]
+fn evaluate_with_steps_handles_factorial_and_matrix_and_caps_steps() {
+    let (val, steps) = evaluate_with_steps("5! + 1", AngleUnit::Rad).expect("factorial steps");
+    assert_eq!(val.format_display(), "121");
+    assert!(
+        steps.iter().any(|s| s == "5! = 120"),
+        "expected factorial step, got {steps:?}"
+    );
+
+    let (val, steps) =
+        evaluate_with_steps("det([[1,2],[3,4]])", AngleUnit::Rad).expect("matrix det steps");
+    assert_eq!(val.format_display(), "-2");
+    assert!(
+        steps.iter().any(|s| s.starts_with("det(") && s.ends_with("= -2")),
+        "expected det step, got {steps:?}"
+    );
+
+    let long_chain = std::iter::repeat_n("1", 40).collect::<Vec<_>>().join("+");
+    let (val, steps) = evaluate_with_steps(&long_chain, AngleUnit::Rad).expect("long chain");
+    assert_eq!(val.format_display(), "40");
+    assert!(
+        steps.len() <= MAX_STEPS,
+        "expected <= {MAX_STEPS} steps, got {}",
+        steps.len()
+    );
 }
