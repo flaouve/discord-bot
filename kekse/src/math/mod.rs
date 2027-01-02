@@ -1,4 +1,5 @@
 pub mod error;
+pub mod graph;
 pub mod matrix;
 pub mod number;
 pub mod parser;
@@ -8,11 +9,11 @@ use std::sync::Arc;
 use tracing::error;
 
 use crate::bot::client::DiscordClient;
-use crate::bot::embed::{apply_guild_theme, sanitize_embed_bounds};
+use crate::bot::embed::{apply_guild_theme, parse_hex_color, sanitize_embed_bounds};
 use crate::bot::router::Router;
 use crate::bot::types::{
     CommandChoice, CommandDef, CommandKind, CommandOptionDef, CommandOptionType,
-    CommandOptionValue, Embed, EmbedField, InstallationContextType, Interaction,
+    CommandOptionValue, Embed, EmbedField, EmbedImage, InstallationContextType, Interaction,
     InteractionContextType, InteractionResponse, InteractionResponseData, InteractionResponseType,
     EPHEMERAL_FLAG,
 };
@@ -20,11 +21,12 @@ use crate::i18n::{pick, tr_de_loc, Locale};
 use crate::store::{GuildRepo, GuildSettings};
 
 pub use error::MathError;
+pub use graph::render_function_graph;
 pub use matrix::{Matrix, MAX_MATRIX_DIM};
 pub use number::{AngleUnit, Number};
 pub use parser::{
-    evaluate, evaluate_with_steps, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH, MAX_STATEMENTS,
-    MAX_STEPS, MAX_TOKENS,
+    evaluate, evaluate_with_steps, evaluate_with_vars, Value, MAX_INPUT_LEN, MAX_RECURSION_DEPTH,
+    MAX_STATEMENTS, MAX_STEPS, MAX_TOKENS,
 };
 
 const COLOR_ERROR: u32 = 0xE74C3C;
@@ -61,7 +63,7 @@ impl MathService {
             return;
         };
 
-        let (is_learn, expression, angle, ephemeral) = match cmd.options.first() {
+        let (is_learn, expression, angle, ephemeral, graph) = match cmd.options.first() {
             Some(opt) => match &opt.value {
                 CommandOptionValue::SubCommand(sub_opts) => {
                     let expr = find_str_opt(sub_opts, "expression").unwrap_or("").trim();
@@ -70,7 +72,8 @@ impl MathService {
                         _ => AngleUnit::Rad,
                     };
                     let eph = find_bool_opt(sub_opts, "ephemeral").unwrap_or(false);
-                    (opt.name == "learn", expr, ang, eph)
+                    let gr = find_bool_opt(sub_opts, "graph").unwrap_or(false);
+                    (opt.name == "learn", expr, ang, eph, gr)
                 }
                 _ => {
                     let expr = cmd.get_string("expression").unwrap_or("").trim();
@@ -79,10 +82,11 @@ impl MathService {
                         _ => AngleUnit::Rad,
                     };
                     let eph = cmd.get_bool("ephemeral").unwrap_or(false);
-                    (false, expr, ang, eph)
+                    let gr = cmd.get_bool("graph").unwrap_or(false);
+                    (false, expr, ang, eph, gr)
                 }
             },
-            None => (false, "", AngleUnit::Rad, false),
+            None => (false, "", AngleUnit::Rad, false, false),
         };
 
         if expression.is_empty() {
@@ -91,6 +95,53 @@ impl MathService {
             );
             self.send_error(client.as_ref(), &interaction, locale, &err)
                 .await;
+            return;
+        }
+
+        let theme = self
+            .load_guild_settings_best_effort(&interaction.guild_id)
+            .await;
+
+        let flags = if ephemeral { EPHEMERAL_FLAG } else { 0 };
+
+        if graph {
+            let accent = parse_hex_color(&theme.embed_color, self.default_embed_color)
+                .unwrap_or(self.default_embed_color);
+            let png = match render_function_graph(expression, angle, accent) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    self.send_error(client.as_ref(), &interaction, locale, &err)
+                        .await;
+                    return;
+                }
+            };
+
+            let mut embed = Embed {
+                image: Some(EmbedImage {
+                    url: "attachment://graph.png".to_string(),
+                }),
+                ..Default::default()
+            };
+            apply_guild_theme(
+                &mut embed,
+                &theme.embed_color,
+                &theme.embed_footer,
+                self.default_embed_color,
+            );
+            sanitize_embed_bounds(&mut embed);
+
+            let resp = InteractionResponse {
+                kind: InteractionResponseType::ChannelMessageWithSource,
+                data: Some(InteractionResponseData {
+                    embeds: vec![embed],
+                    files: vec![("graph.png".to_string(), png)],
+                    flags,
+                    ..Default::default()
+                }),
+            };
+            if let Err(err) = client.interaction_respond(&interaction, resp).await {
+                error!(error = %err, "failed to send math graph response");
+            }
             return;
         }
 
@@ -113,10 +164,6 @@ impl MathService {
                 }
             }
         };
-
-        let theme = self
-            .load_guild_settings_best_effort(&interaction.guild_id)
-            .await;
 
         let expr_display = format_inline_code(expression);
         let result_display = match value {
@@ -167,7 +214,6 @@ impl MathService {
         );
         sanitize_embed_bounds(&mut embed);
 
-        let flags = if ephemeral { EPHEMERAL_FLAG } else { 0 };
         let resp = InteractionResponse {
             kind: InteractionResponseType::ChannelMessageWithSource,
             data: Some(InteractionResponseData {
@@ -307,6 +353,17 @@ fn shared_calc_options() -> Vec<CommandOptionDef> {
             description_localizations: tr_de_loc(
                 "Sonucu yalnızca sana göster (varsayılan: false).",
                 "Ergebnis nur dir anzeigen (Standard: false).",
+            ),
+            required: false,
+            ..Default::default()
+        },
+        CommandOptionDef {
+            kind: CommandOptionType::Boolean,
+            name: "graph".to_string(),
+            description: "Render the function as a graph image only (default: false).".to_string(),
+            description_localizations: tr_de_loc(
+                "Fonksiyonu yalnızca grafik görseli olarak çiz (varsayılan: false).",
+                "Zeichne die Funktion nur als Diagramm (Standard: false).",
             ),
             required: false,
             ..Default::default()

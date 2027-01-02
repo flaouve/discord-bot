@@ -800,12 +800,20 @@ fn format_step_value(val: &Value) -> String {
 }
 
 pub fn evaluate(input: &str, angle: AngleUnit) -> Result<Value, MathError> {
-    evaluate_inner(input, angle, None)
+    evaluate_inner(input, angle, None, None)
+}
+
+pub fn evaluate_with_vars(
+    input: &str,
+    angle: AngleUnit,
+    initial_vars: &HashMap<String, Value>,
+) -> Result<Value, MathError> {
+    evaluate_inner(input, angle, None, Some(initial_vars))
 }
 
 pub fn evaluate_with_steps(input: &str, angle: AngleUnit) -> Result<(Value, Vec<String>), MathError> {
     let mut steps = Vec::new();
-    let value = evaluate_inner(input, angle, Some(&mut steps))?;
+    let value = evaluate_inner(input, angle, Some(&mut steps), None)?;
     Ok((value, steps))
 }
 
@@ -813,6 +821,7 @@ fn evaluate_inner(
     input: &str,
     angle: AngleUnit,
     mut steps: Option<&mut Vec<String>>,
+    initial_vars: Option<&HashMap<String, Value>>,
 ) -> Result<Value, MathError> {
     let tokens = tokenize(input)?;
     if tokens.is_empty() {
@@ -847,7 +856,7 @@ fn evaluate_inner(
         });
     }
 
-    let mut vars = HashMap::new();
+    let mut vars = initial_vars.cloned().unwrap_or_default();
     let mut last_value = None;
 
     for stmt in stmts {

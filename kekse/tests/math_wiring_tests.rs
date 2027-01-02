@@ -120,6 +120,10 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
                     opt_names.contains(&"ephemeral"),
                     "{label}: /{name} {sub_name} missing ephemeral"
                 );
+                assert!(
+                    opt_names.contains(&"graph"),
+                    "{label}: /{name} {sub_name} missing graph"
+                );
             }
         }
     }
@@ -426,5 +430,46 @@ async fn help_lists_math_and_calc_under_utility() {
         utility.value.contains("/calc"),
         "Utility: {:?}",
         utility.value
+    );
+}
+
+#[tokio::test]
+async fn math_graph_true_returns_only_graph_image_attachment() {
+    let app = build_app(open_memory_db(), "Kekse");
+    let client = Arc::new(FakeClient::new("bot1"));
+    let ix = make_cmd_interaction(
+        "math",
+        "g1",
+        "tr",
+        vec![subcmd(
+            "learn",
+            vec![
+                opt_str("expression", "f(x) = x^2 - 4"),
+                opt_bool("graph", true),
+            ],
+        )],
+    );
+
+    app.router.handle_interaction(client.clone(), ix).await;
+
+    let resps = client.responses();
+    assert_eq!(resps.len(), 1);
+    let data = resps[0].resp.data.as_ref().expect("response data");
+    assert_eq!(data.flags, 0, "default graph response must be public");
+    assert_eq!(data.files.len(), 1, "expected 1 PNG attachment");
+    assert_eq!(data.files[0].0, "graph.png");
+    assert!(data.files[0]
+        .1
+        .starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+
+    let embed = &data.embeds[0];
+    assert!(
+        embed.fields.is_empty(),
+        "graph:true must show only the graph, got fields: {:?}",
+        embed.fields
+    );
+    assert_eq!(
+        embed.image.as_ref().map(|i| i.url.as_str()),
+        Some("attachment://graph.png")
     );
 }
