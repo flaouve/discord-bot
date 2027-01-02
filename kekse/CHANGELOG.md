@@ -5,6 +5,14 @@ All notable changes to **Kekse** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2027-01-02
+
+### Added
+- **`/math` and `/calc` `solve` / `learn` subcommands**: Added `evaluate_with_steps` (`MAX_STEPS = 32`) in `src/math/parser.rs` and converted both `/math` and `/calc` to `solve` (direct result) and `learn` (numbered step-by-step breakdown) subcommands with full `en`/`tr`/`de` localization and DM support.
+- **Function Graphing (`graph: true`)**: Added zero-dependency PNG function plotting (`src/math/graph.rs`) using `image` and `ab_glyph` (`crate::fun::fonts`), supporting `f(x) = ...`, `y = ...`, variable assignments (`a=2; b=3; a*x + b`), `sin(x)` (`rad`/`deg`), and asymptote/discontinuity handling (`tan(x)`, `1/x`). When `graph: true`, only the rendered `graph.png` embed image is returned.
+- Updated `/help` Utility entry to list `/math solve`, `/math learn`, `/calc solve`, and `/calc learn`.
+- Added `tests/math_graph_tests.rs` and expanded `tests/math_parser_tests.rs` and `tests/math_wiring_tests.rs`.
+
 ## [0.12.0] - 2027-01-01
 
 ### Added
