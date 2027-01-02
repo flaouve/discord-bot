@@ -265,17 +265,21 @@ fn format_inline_code(text: &str) -> String {
 }
 
 fn find_str_opt<'a>(opts: &'a [crate::bot::types::CommandOption], name: &str) -> Option<&'a str> {
-    opts.iter().find(|o| o.name == name).and_then(|o| match &o.value {
-        CommandOptionValue::String(s) => Some(s.as_str()),
-        _ => None,
-    })
+    opts.iter()
+        .find(|o| o.name == name)
+        .and_then(|o| match &o.value {
+            CommandOptionValue::String(s) => Some(s.as_str()),
+            _ => None,
+        })
 }
 
 fn find_bool_opt(opts: &[crate::bot::types::CommandOption], name: &str) -> Option<bool> {
-    opts.iter().find(|o| o.name == name).and_then(|o| match o.value {
-        CommandOptionValue::Boolean(b) => Some(b),
-        _ => None,
-    })
+    opts.iter()
+        .find(|o| o.name == name)
+        .and_then(|o| match o.value {
+            CommandOptionValue::Boolean(b) => Some(b),
+            _ => None,
+        })
 }
 
 fn format_steps(steps: &[String], locale: Locale) -> String {
@@ -313,9 +317,8 @@ fn shared_calc_options() -> Vec<CommandOptionDef> {
         CommandOptionDef {
             kind: CommandOptionType::String,
             name: "expression".to_string(),
-            description:
-                "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
-                    .to_string(),
+            description: "The math expression to evaluate (e.g. 2+2, x=5; sin(x), [[1,2],[3,4]])."
+                .to_string(),
             description_localizations: tr_de_loc(
                 "Hesaplanacak matematiksel ifade (örn. 2+2, x=5; sin(x), [[1,2],[3,4]]).",
                 "Der zu berechnende Ausdruck (z. B. 2+2, x=5; sin(x), [[1,2],[3,4]]).",

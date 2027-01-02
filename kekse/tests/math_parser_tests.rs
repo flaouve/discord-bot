@@ -366,7 +366,9 @@ fn evaluate_with_steps_handles_factorial_and_matrix_and_caps_steps() {
         evaluate_with_steps("det([[1,2],[3,4]])", AngleUnit::Rad).expect("matrix det steps");
     assert_eq!(val.format_display(), "-2");
     assert!(
-        steps.iter().any(|s| s.starts_with("det(") && s.ends_with("= -2")),
+        steps
+            .iter()
+            .any(|s| s.starts_with("det(") && s.ends_with("= -2")),
         "expected det step, got {steps:?}"
     );
 

@@ -811,7 +811,10 @@ pub fn evaluate_with_vars(
     evaluate_inner(input, angle, None, Some(initial_vars))
 }
 
-pub fn evaluate_with_steps(input: &str, angle: AngleUnit) -> Result<(Value, Vec<String>), MathError> {
+pub fn evaluate_with_steps(
+    input: &str,
+    angle: AngleUnit,
+) -> Result<(Value, Vec<String>), MathError> {
     let mut steps = Vec::new();
     let value = evaluate_inner(input, angle, Some(&mut steps), None)?;
     Ok((value, steps))

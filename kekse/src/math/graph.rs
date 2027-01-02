@@ -154,8 +154,10 @@ pub fn render_function_graph(
 
     fill_rect(&mut img, PAD_LEFT, PAD_TOP, plot_w, plot_h, PLOT_BG);
 
-    let map_x = |x: f64| -> f64 { PAD_LEFT as f64 + ((x - X_MIN) / (X_MAX - X_MIN)) * plot_w as f64 };
-    let map_y = |y: f64| -> f64 { PAD_TOP as f64 + ((y_max - y) / (y_max - y_min)) * plot_h as f64 };
+    let map_x =
+        |x: f64| -> f64 { PAD_LEFT as f64 + ((x - X_MIN) / (X_MAX - X_MIN)) * plot_w as f64 };
+    let map_y =
+        |y: f64| -> f64 { PAD_TOP as f64 + ((y_max - y) / (y_max - y_min)) * plot_h as f64 };
 
     let label_scale = PxScale::from(13.0);
     let label_font = sans();
@@ -410,10 +412,8 @@ fn draw_text(
     let mut caret_x = x as f32;
     for ch in text.chars() {
         let glyph_id = scaled.glyph_id(ch);
-        let glyph = glyph_id.with_scale_and_position(
-            scale,
-            ab_glyph::point(caret_x, baseline_y as f32),
-        );
+        let glyph =
+            glyph_id.with_scale_and_position(scale, ab_glyph::point(caret_x, baseline_y as f32));
         if let Some(outlined) = font.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             outlined.draw(|gx, gy, cov| {

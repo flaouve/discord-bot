@@ -99,7 +99,11 @@ fn math_and_calc_registered_in_both_builders_with_dm_support() {
                     && installs.contains(&InstallationContextType::User),
                 "{label}: /{name} must support Guild and User integration types"
             );
-            assert_eq!(cmd.options.len(), 2, "{label}: /{name} should have 2 subcommands");
+            assert_eq!(
+                cmd.options.len(),
+                2,
+                "{label}: /{name} should have 2 subcommands"
+            );
             for sub_name in ["solve", "learn"] {
                 let sub = cmd
                     .options
@@ -187,7 +191,10 @@ async fn math_learn_returns_step_by_step_embed_in_en_tr_de() {
             .iter()
             .find(|f| f.name == expected_steps_field)
             .unwrap_or_else(|| {
-                panic!("locale {locale}: missing {expected_steps_field} in {:?}", embed.fields)
+                panic!(
+                    "locale {locale}: missing {expected_steps_field} in {:?}",
+                    embed.fields
+                )
             });
         assert!(
             steps_field.value.contains("1.") && steps_field.value.contains("3 * 4 = 12"),
@@ -236,7 +243,11 @@ async fn calc_learn_works_in_dm_with_deg_and_ephemeral() {
         .iter()
         .find(|f| f.name == "Steps")
         .expect("Steps field");
-    assert!(steps_field.value.contains("x = 30"), "{}", steps_field.value);
+    assert!(
+        steps_field.value.contains("x = 30"),
+        "{}",
+        steps_field.value
+    );
     assert!(
         steps_field.value.contains("sin(30°) = 0.5"),
         "{}",
